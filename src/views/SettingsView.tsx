@@ -151,6 +151,9 @@ export function SettingsView() {
           <Row title="Open terminals in tmux" hint="New terminals run inside tmux (sessions orbital-1, orbital-2, …), so a long command keeps going when the connection drops, and opening a terminal again picks the session up. Needs tmux on the server; without it you get a normal shell.">
             <input type="checkbox" className="switch" checked={st.terminalTmux} onChange={(e) => st.set({ terminalTmux: e.target.checked })} />
           </Row>
+          <Row title="Show typing at once" hint="What you type at a shell prompt appears immediately, without waiting for the server, so a distant server feels like a local one. The server's own echo then confirms it; if it differs, the server's version replaces it. Not used for passwords (they aren't echoed), in full-screen programs like vim or htop, or for keys other than plain characters.">
+            <input type="checkbox" className="switch" checked={st.terminalLocalEcho} onChange={(e) => st.set({ terminalLocalEcho: e.target.checked })} />
+          </Row>
           <Row title="Suggest commands" hint="Under the terminal: commands from the server's shell history that start with what you typed, and common next steps (after nginx -t, reload nginx). → or a click types one; Enter is always yours. History lines that look like they hold a password are left out.">
             <input type="checkbox" className="switch" checked={st.terminalSuggestions} onChange={(e) => st.set({ terminalSuggestions: e.target.checked })} />
           </Row>

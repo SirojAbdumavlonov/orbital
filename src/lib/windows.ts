@@ -32,11 +32,11 @@ export const start: WindowStart = typeof location === "undefined" ? { attach: nu
 export const isMainWindow = !start.attach && !start.connect && !(typeof location !== "undefined" && new URLSearchParams(location.search).has("window"));
 
 /** Opens this server (and tab) in a window of its own, on the same connection. */
-export function openServerWindow(sessionId: string, tab: string | null, title: string) {
-  return api.openWindow({ attach: sessionId, tab, title: `${title} — Orbital` });
+export function openServerWindow(sessionId: string, tab: string | null, title: string, at?: { x: number; y: number }) {
+  return api.openWindow({ attach: sessionId, tab, title: `${title} — Orbital`, at });
 }
 
 /** Opens a saved server in a new window, connecting there. */
-export function openProfileWindow(profileId: string, title: string) {
-  return api.openWindow({ connect: profileId, title: `${title} — Orbital` });
+export function openProfileWindow(profileId: string, title: string, at?: { x: number; y: number }) {
+  return api.openWindow({ connect: profileId, title: `${title} — Orbital`, at });
 }

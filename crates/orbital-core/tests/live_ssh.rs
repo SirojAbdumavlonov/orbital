@@ -226,6 +226,29 @@ async fn full_workflow_password_auth() {
     let r = session.safe_write(&cfg, "mode=whatever\n", Some(always_fail), false, None).await;
     assert!(matches!(r, Err(Error::ValidationFailed { .. })));
     assert_eq!(engine.read_file(&sid, &cfg).await.unwrap().content, "mode=ok-v2\n", "rolled back");
+    // A new, empty file saved for the first time leaves no empty backup beside it,
+    // and a failed check after saving it empties it again (it isn't deleted).
+    let fresh = format!("{dir}/fresh.conf");
+    engine.run_command(&sid, &format!(": > {fresh}"), false).await.unwrap();
+    let rep = session.safe_write(&fresh, "hello\n", None, false, None).await.unwrap();
+    assert!(rep.backup_path.is_none(), "{rep:?}");
+    let left = engine
+        .run_command(&sid, &format!("ls {dir} | grep -c 'fresh.conf.orbital-bak' || true"), false)
+        .await
+        .unwrap();
+    assert_eq!(left.stdout.trim(), "0", "no empty backup");
+    engine.run_command(&sid, &format!(": > {fresh}"), false).await.unwrap();
+    let fail = Validator {
+        name: "false".into(),
+        command: "false".into(),
+        stage: ValidateStage::PostInstall,
+    };
+    assert!(session.safe_write(&fresh, "x\n", Some(fail), false, None).await.is_err());
+    let back = engine
+        .run_command(&sid, &format!("test -f {fresh} && wc -c < {fresh}"), false)
+        .await
+        .unwrap();
+    assert_eq!(back.stdout.trim(), "0", "still there, empty again");
 
     // --- sudo (password via stdin) ---
     let o = engine.run_command(&sid, "id -u", true).await.unwrap();

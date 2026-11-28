@@ -43,6 +43,7 @@ import { isPaneKey, usePanes } from "./lib/panes";
 import { useFailedPolling } from "./lib/health";
 import { useHistoryMigration } from "./lib/metricHistory";
 import { useRememberFolders } from "./lib/startFolder";
+import { ContextMenuHost } from "./components/ContextMenu";
 import { isMainWindow, start as windowStart } from "./lib/windows";
 import { useZoom } from "./lib/zoom";
 import { useFleetUpdates } from "./lib/fleet";
@@ -296,6 +297,7 @@ export default function App() {
     {isMainWindow && <MainWindowJobs />}
     <Toasts />
     <CommandMenu />
+    <ContextMenuHost />
     <ShortcutSheet />
     <StatsPrompt />
     <WhatsNewDialog />

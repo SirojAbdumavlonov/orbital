@@ -1671,14 +1671,20 @@ export function install() {
         return "t1";
       }
       case "terminal_write": {
+        // A far-away server: the echo comes back 250 ms later (local echo hides it).
         const d: string = args.data;
-        if (d === "\r") {
-          const out = line.trim() === "docker ps --format '{{.Names}}'" ? containers.map((c) => c.names).join("\r\n") + "\r\n" : line.trim() ? `${line.trim()}: demo shell\r\n` : "";
-          termCb?.({ type: "data", data: b64(`\r\n${out}${prompt}`) });
-          line = "";
-        } else {
-          line += d;
-          termCb?.({ type: "data", data: b64(d) });
+        const lag = Number(localStorage.getItem("orbital.demoLag") ?? 250) || 0;
+        const later = (out: string) => setTimeout(() => termCb?.({ type: "data", data: b64(out) }), lag);
+        for (const part of d.split(/(\r)/).filter(Boolean)) {
+          if (part === "\r") {
+            const cmd = line.trim();
+            const out = cmd === "docker ps --format '{{.Names}}'" ? containers.map((c) => c.names).join("\r\n") + "\r\n" : cmd ? `${cmd}: demo shell\r\n` : "";
+            later(`\r\n${out}${prompt}`);
+            line = "";
+          } else {
+            line += part;
+            later(part);
+          }
         }
         return null;
       }

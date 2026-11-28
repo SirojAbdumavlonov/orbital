@@ -1,4 +1,4 @@
-import { AppWindow, Archive, Bot, FileSearch, Layers, LogIn, NotebookPen, HardDrive, PackageCheck, Stethoscope, ArrowLeftRight, Rocket, ScrollText, Users as UsersIcon, KeyRound, Radar, Download, ListTree, PackageSearch } from "lucide-react";
+import { AppWindow, Archive, X as CloseIcon, Unplug, Bot, FileSearch, Layers, LogIn, NotebookPen, HardDrive, PackageCheck, Stethoscope, ArrowLeftRight, Rocket, ScrollText, Users as UsersIcon, KeyRound, Radar, Download, ListTree, PackageSearch } from "lucide-react";
 import { Activity, Boxes, Cable, Clock, Cpu, Database, FolderTree, Gauge, Globe, ListChecks, LockKeyhole, Network, PanelRightClose, PanelRightOpen, Plus, RefreshCw, ShieldCheck, SquareTerminal, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, asApiError, DetectedTool, InstallOption } from "../lib/api";
@@ -10,6 +10,8 @@ import { usePanes } from "../lib/panes";
 import { FavouriteAdd, FavouriteBar } from "./Favourites";
 import { KEYS } from "../lib/platform";
 import { openServerWindow } from "../lib/windows";
+import { Point, useTearOff } from "../lib/tearOff";
+import { openContextMenu, TearGhost } from "./ContextMenu";
 import { ALWAYS_TOOLS, DEDICATED_TOOLS, isSsh, SessionState, Tab, useStore } from "../store";
 import { PROTOCOL_NAMES } from "./ProfileDialog";
 import { confirm, LiveNumber, Modal, Sparkline, StateDot } from "./ui";
@@ -212,6 +214,28 @@ export function ServerHeader({ s, hasPane }: { s: SessionState; hasPane?: boolea
   // Keep the selected tab visible when the strip scrolls.
   useEffect(() => { strip.current?.querySelector(".tab.on")?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [s.tab, s.toolTabs.length]);
 
+  // A tab opens in its own window (same connection) when dragged away from the
+  // row, like a browser tab, or from its right-click menu. A torn-off tool tab
+  // moves there; the fixed tabs stay here too.
+  const inWindow = (sid: string, tab: string, at?: Point, move = false) => {
+    const target = sessions[sid];
+    if (!target) return;
+    void openServerWindow(sid, tab, target.profile.name, at)
+      .then(() => { if (move && tab.startsWith("tool:")) closeTool(sid, tab.slice(5)); })
+      .catch((e) => useStore.getState().toast({ kind: "error", title: "Couldn't open a window", body: asApiError(e).message }));
+  };
+  const tabTear = useTearOff(".tabs", (tab, at) => inWindow(s.info.id, tab, at, true));
+  const chipTear = useTearOff(".session-strip", (sid, at) => inWindow(sid, sessions[sid]?.tab ?? "files", at));
+  const tabMenu = (e: React.MouseEvent, tab: string, toolId?: string) => openContextMenu(e, [
+    { label: "Open in new window", icon: AppWindow, run: () => inWindow(s.info.id, tab) },
+    ...(toolId ? [{ label: "Close tab", icon: CloseIcon, run: () => closeTool(s.info.id, toolId) }] : []),
+  ]);
+  const tabLabel = (tab: string) => {
+    if (!tab.startsWith("tool:")) return TABS.find((t) => t.id === tab)?.label ?? tab;
+    const id = tab.slice(5);
+    return tabName(id, s.tools?.find((t) => t.id === id));
+  };
+
   return (
     <header className="header">
       {order.length > 1 && (
@@ -219,7 +243,11 @@ export function ServerHeader({ s, hasPane }: { s: SessionState; hasPane?: boolea
           {/* Its own scroll area, so many servers scroll here instead of sliding under the window buttons. */}
           <div className="session-chips" data-tauri-drag-region>
           {order.map((id) => (
-            <div key={id} className={`session-chip ${id === active ? "on" : ""}`} onClick={() => setActive(id)}>
+            <div key={id} className={`session-chip ${id === active ? "on" : ""}`} onClick={() => setActive(id)} data-tear-id={id} {...chipTear.handlers}
+              onContextMenu={(e) => openContextMenu(e, [
+                { label: "Open in new window", icon: AppWindow, run: () => inWindow(id, sessions[id].tab ?? "files") },
+                { label: "Disconnect", icon: Unplug, danger: true, run: () => disconnect(id) },
+              ])}>
               {sessions[id].profile.name}
               <button className="icon-btn" style={{ width: 20, height: 20 }} aria-label="Disconnect" onClick={(e) => { e.stopPropagation(); disconnect(id); }}>
                 <X size={12} />
@@ -277,7 +305,8 @@ export function ServerHeader({ s, hasPane }: { s: SessionState; hasPane?: boolea
       <nav className="tabs" role="tablist">
         <div className="tab-scroll" ref={strip}>
         {TABS.filter((t) => (!isSsh(s) ? t.id === "files" || t.id === "activity" : t.id === "services" ? s.info.hasSystemd : true)).map((t) => (
-          <button key={t.id} role="tab" aria-selected={s.tab === t.id} className={`tab ${s.tab === t.id ? "on" : ""}`} onClick={() => setTab(s.info.id, t.id)}>
+          <button key={t.id} role="tab" aria-selected={s.tab === t.id} className={`tab ${s.tab === t.id ? "on" : ""} ${tabTear.ghost?.id === t.id ? "dragging" : ""}`} onClick={() => setTab(s.info.id, t.id)}
+            data-tear-id={t.id} {...tabTear.handlers} onContextMenu={(e) => tabMenu(e, t.id)}>
             <t.icon size={15} />
             {t.label}
             {t.id === "terminal" && s.terminals.length > 0 && <span className="count">{s.terminals.length}</span>}
@@ -289,7 +318,8 @@ export function ServerHeader({ s, hasPane }: { s: SessionState; hasPane?: boolea
           const Icon = BUILTIN[id]?.icon ?? toolIcon(tool);
           const tab = `tool:${id}` as Tab;
           return (
-            <button key={id} role="tab" aria-selected={s.tab === tab} className={`tab ${s.tab === tab ? "on" : ""}`} onClick={() => setTab(s.info.id, tab)}>
+            <button key={id} role="tab" aria-selected={s.tab === tab} className={`tab ${s.tab === tab ? "on" : ""} ${tabTear.ghost?.id === tab ? "dragging" : ""}`} onClick={() => setTab(s.info.id, tab)}
+              data-tear-id={tab} {...tabTear.handlers} onContextMenu={(e) => tabMenu(e, tab, id)}>
               <Icon size={15} />
               {tabName(id, tool)}
               <span className="tab-close" role="button" aria-label={`Close ${tabName(id, tool)} tab`} title="Close tab" onClick={(e) => { e.stopPropagation(); closeTool(s.info.id, id); }}>
@@ -302,13 +332,11 @@ export function ServerHeader({ s, hasPane }: { s: SessionState; hasPane?: boolea
         {isSsh(s) && <AddToolMenu s={s} />}
         <span className="tabs-end">
           <FavouriteAdd s={s} />
-          <button className="icon-btn" aria-label="Open this tab in a new window" title="Open this tab in a new window (same connection)"
-            onClick={() => void openServerWindow(s.info.id, s.tab, s.profile.name).catch((e) => useStore.getState().toast({ kind: "error", title: "Couldn't open a window", body: asApiError(e).message }))}>
-            <AppWindow size={15} />
-          </button>
           {hasPane && <PaneToggle tab={s.tab} />}
         </span>
       </nav>
+      <TearGhost ghost={tabTear.ghost} label={tabTear.ghost ? tabLabel(tabTear.ghost.id) : ""} />
+      <TearGhost ghost={chipTear.ghost} label={chipTear.ghost ? sessions[chipTear.ghost.id]?.profile.name ?? "" : ""} />
     </header>
   );
 }

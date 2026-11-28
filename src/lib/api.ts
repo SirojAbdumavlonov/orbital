@@ -1527,8 +1527,8 @@ export const api = {
   /** An open session's details (for a second window on the same server). */
   sessionInfo: (sessionId: string) => invoke<SessionInfo>("session_info", { sessionId }),
   /** Another Orbital window: on an open server (`attach`), connecting to a saved one (`connect`), or empty. */
-  openWindow: (w: { attach?: string | null; connect?: string | null; tab?: string | null; title?: string }) =>
-    invoke<void>("open_window", { attach: w.attach ?? null, connect: w.connect ?? null, tab: w.tab ?? null, title: w.title ?? null }),
+  openWindow: (w: { attach?: string | null; connect?: string | null; tab?: string | null; title?: string; at?: { x: number; y: number } | null }) =>
+    invoke<void>("open_window", { attach: w.attach ?? null, connect: w.connect ?? null, tab: w.tab ?? null, title: w.title ?? null, x: w.at?.x ?? null, y: w.at?.y ?? null }),
   notifyChannels: () => invoke<NotifyChannel[]>("notify_channels"),
   saveNotifyChannel: (id: string | null, input: NotifyChannelInput) => invoke<NotifyChannel>("save_notify_channel", { id, input }),
   deleteNotifyChannel: (id: string) => invoke<void>("delete_notify_channel", { id }),

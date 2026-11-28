@@ -1319,6 +1319,14 @@ fn window_query(attach: Option<&str>, connect: Option<&str>, tab: Option<&str>) 
     Ok(q.join("&"))
 }
 
+/// Where to put a window dropped at `x, y` (screen points): its title bar
+/// under the pointer. Nothing for missing or unreasonable values.
+fn window_position(x: Option<f64>, y: Option<f64>) -> Option<(f64, f64)> {
+    let (x, y) = (x?, y?);
+    let ok = |v: f64| v.is_finite() && (-20_000.0..=20_000.0).contains(&v);
+    (ok(x) && ok(y)).then(|| ((x - 160.0).max(0.0), (y - 20.0).max(0.0)))
+}
+
 /// Opens another Orbital window, on a server (and tab) or empty. Windows share
 /// the engine: an attached window uses the same connection.
 #[tauri::command]
@@ -1328,6 +1336,8 @@ pub fn open_window(
     connect: Option<String>,
     tab: Option<String>,
     title: Option<String>,
+    x: Option<f64>,
+    y: Option<f64>,
 ) -> R<()> {
     let q = window_query(attach.as_deref(), connect.as_deref(), tab.as_deref())?;
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
@@ -1348,6 +1358,10 @@ pub fn open_window(
         .title(title)
         .inner_size(1240.0, 820.0)
         .min_inner_size(980.0, 620.0);
+    // A tab dragged out of a window opens where it was dropped.
+    if let Some((x, y)) = window_position(x, y) {
+        b = b.position(x, y);
+    }
     #[cfg(target_os = "macos")]
     {
         b = b
@@ -1370,6 +1384,15 @@ mod window_tests {
         assert_eq!(super::window_query(None, None, None).unwrap(), "");
         assert!(super::window_query(Some("x&connect=y"), None, None).is_err());
         assert!(super::window_query(None, None, Some("files#<script>")).is_err());
+    }
+
+    #[test]
+    fn dropped_windows_open_under_the_pointer() {
+        assert_eq!(super::window_position(Some(500.0), Some(300.0)), Some((340.0, 280.0)));
+        assert_eq!(super::window_position(Some(10.0), Some(5.0)), Some((0.0, 0.0)));
+        assert_eq!(super::window_position(None, Some(5.0)), None);
+        assert_eq!(super::window_position(Some(f64::NAN), Some(5.0)), None);
+        assert_eq!(super::window_position(Some(1e9), Some(5.0)), None);
     }
 }
 

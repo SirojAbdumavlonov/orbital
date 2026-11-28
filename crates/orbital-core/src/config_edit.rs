@@ -188,10 +188,12 @@ impl SshSession {
         let (f, t) = (quote(path), quote(&tmp));
         let backup = format!("{path}.orbital-bak-{ts}");
         let b = quote(&backup);
+        // An empty file (one just made with New file, say) has nothing worth keeping: no backup.
         let script = format!(
             "set -e; trap 'rm -f -- {t}' EXIT; \
-             if [ -e {f} ]; then cp -p -- {f} {b}; cat -- {t} > {f}; echo BACKUP; \
+             if [ -s {f} ]; then cp -p -- {f} {b}; cat -- {t} > {f}; echo BACKUP; \
              ls -1t -- {f}.orbital-bak-* 2>/dev/null | tail -n +6 | while IFS= read -r old; do rm -f -- \"$old\"; done; \
+             elif [ -e {f} ]; then cat -- {t} > {f}; echo EMPTY; \
              else mkdir -p -- {d}; cp -- {t} {f}; chmod 644 -- {f}; echo NEW; fi",
             d = quote(&parent(path))
         );
@@ -208,6 +210,7 @@ impl SshSession {
             });
         }
         let backup_path = out.stdout.contains("BACKUP").then(|| backup.clone());
+        let was_empty = out.stdout.contains("EMPTY");
 
         // 5. post-install validation with automatic rollback.
         if let Some(val) = validator.as_ref().filter(|v| v.stage == ValidateStage::PostInstall) {
@@ -217,6 +220,8 @@ impl SshSession {
             if !o.ok() {
                 let rollback = match &backup_path {
                     Some(_) => format!("cat -- {b} > {f} && rm -f -- {b}"),
+                    // It was there but empty: empty it again, keeping the file.
+                    None if was_empty => format!(": > {f}"),
                     None => format!("rm -f -- {f}"),
                 };
                 let rb = self.run_maybe_privileged(&rollback, privileged).await?;

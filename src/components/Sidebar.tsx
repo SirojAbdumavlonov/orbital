@@ -6,6 +6,8 @@ import { useResolvedTheme, useSettings } from "../lib/settings";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { asApiError, Profile } from "../lib/api";
 import { openProfileWindow, openServerWindow } from "../lib/windows";
+import { Point, useTearOff } from "../lib/tearOff";
+import { openContextMenu, TearGhost } from "./ContextMenu";
 import { sshCommand } from "../lib/sshCommand";
 import { goTo, useStore } from "../store";
 import { useSessionHealth } from "../lib/health";
@@ -28,6 +30,29 @@ export function Sidebar() {
   const activeProfile = active ? sessions[active]?.profile.id : null;
   const theme = useResolvedTheme();
   const setPref = useSettings((x) => x.set);
+
+  // A server opens in its own window when dragged out of the list or from its right-click menu.
+  const inWindow = (profileId: string, at?: Point) => {
+    const p = profiles.find((x) => x.id === profileId);
+    if (!p) return;
+    const sid = live[p.id];
+    const fail = (err: unknown) => useStore.getState().toast({ kind: "error", title: "Couldn't open a window", body: asApiError(err).message });
+    if (sid) void openServerWindow(sid, sessions[sid]?.tab ?? null, p.name, at).catch(fail);
+    else void openProfileWindow(p.id, p.name, at).catch(fail);
+  };
+  const tear = useTearOff(".sidebar-scroll", (id, at) => inWindow(id, at), "x");
+  const serverMenu = (e: React.MouseEvent, p: (typeof profiles)[number]) => {
+    const sid = live[p.id];
+    const cmd = sshCommand(p, profiles);
+    openContextMenu(e, [
+      { label: sid ? "Show" : "Connect", icon: sid ? Home : Plus, run: () => connect(p.id) },
+      { label: "Open in new window", icon: AppWindow, run: () => inWindow(p.id) },
+      "separator",
+      ...(cmd ? [{ label: "Copy ssh command", icon: SquareTerminal, run: () => { void navigator.clipboard?.writeText(cmd).catch(() => {}); useStore.getState().toast({ kind: "success", title: "ssh command copied", body: cmd }); } }] : []),
+      { label: "Edit…", icon: Pencil, run: () => setEditing(p) },
+      ...(sid ? ["separator" as const, { label: "Disconnect", icon: Unplug, danger: true, run: () => disconnect(sid) }] : []),
+    ]);
+  };
 
   return (
     <aside className="sidebar">
@@ -59,6 +84,9 @@ export function Sidebar() {
                   className={`server ${activeProfile === p.id && !globalView ? "active" : ""}`}
                   onClick={() => connect(p.id)}
                   onDoubleClick={() => setEditing(p)}
+                  onContextMenu={(e) => serverMenu(e, p)}
+                  data-tear-id={p.id}
+                  {...tear.handlers}
                   title={`${p.username}@${p.host}:${p.port}`}
                 >
                   {sid ? <HealthDot sid={sid} /> : <span className="dot" style={p.color ? { background: p.color } : undefined} />}
@@ -85,14 +113,6 @@ export function Sidebar() {
                           <SquareTerminal size={13} />
                         </button>
                       )}
-                      <button className="icon-btn" aria-label={`Open ${p.name} in a new window`} title="Open in a new window" onClick={(e) => {
-                        e.stopPropagation();
-                        const fail = (err: unknown) => useStore.getState().toast({ kind: "error", title: "Couldn't open a window", body: asApiError(err).message });
-                        if (sid) void openServerWindow(sid, sessions[sid]?.tab ?? null, p.name).catch(fail);
-                        else void openProfileWindow(p.id, p.name).catch(fail);
-                      }}>
-                        <AppWindow size={13} />
-                      </button>
                       <button className="icon-btn" aria-label="Edit server" title="Edit" onClick={(e) => { e.stopPropagation(); setEditing(p); }}>
                         <Pencil size={13} />
                       </button>
@@ -141,6 +161,7 @@ export function Sidebar() {
           </button>
         </div>
       </div>
+      <TearGhost ghost={tear.ghost} label={tear.ghost ? profiles.find((x) => x.id === tear.ghost!.id)?.name ?? "" : ""} />
     </aside>
   );
 }

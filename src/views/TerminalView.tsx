@@ -9,6 +9,7 @@ import { relativeTime } from "../lib/format";
 import { useAccentColor, useResolvedTheme, useSettings } from "../lib/settings";
 import { SessionState, TermTab, useStore } from "../store";
 import { LineTracker, suggest } from "../lib/suggest";
+import { keySender, Typeahead } from "../lib/typeahead";
 import { broadcastFrom, registerTerminal, unregisterTerminal, useBroadcast, useLiveTerminals } from "../lib/broadcast";
 
 export function TerminalView({ s }: { s: SessionState }) {
@@ -265,6 +266,7 @@ function TerminalPane({ sid, tab, visible, label, area }: { sid: string; tab: Te
   const [sugg, setSugg] = useState<string[]>([]);
   const suggRef = useRef<string[]>([]);
   const tracker = useRef(new LineTracker());
+  const sendRef = useRef<(d: string) => void>(() => {});
   const typed = useRef<string[]>([]);
   const history = useRef<string[]>([]);
 
@@ -295,7 +297,7 @@ function TerminalPane({ sid, tab, visible, label, area }: { sid: string; tab: Te
     if (!tid || !cmd.startsWith(t.line)) return;
     const rest = cmd.slice(t.line.length);
     if (rest) {
-      api.terminalWrite(tid, rest);
+      sendRef.current(rest);
       t.feed(rest);
     }
     termRef.current?.focus();
@@ -337,10 +339,19 @@ function TerminalPane({ sid, tab, visible, label, area }: { sid: string; tab: Te
     void document.fonts?.ready.then(() => { if (!disposed) { gpu.refresh(); try { fit.fit(); } catch { /* hidden */ } } });
 
     const recordThis = useSettings.getState().recordTerminals;
+    // Keys go out one call at a time, in order; typed keys are drawn at once
+    // (local echo) and the server's echo of them is skipped.
+    const ahead = new Typeahead();
+    let stale = 0;
+    const send = keySender((d) => (tidRef.current ? api.terminalWrite(tidRef.current, d) : Promise.resolve()));
+    sendRef.current = send;
     api
       .openTerminal(sid, term.cols || 100, term.rows || 30, tab.cwd, tab.root, (m) => {
-        if (m.type === "data") term.write(decode(m.data));
-        else term.write(`\r\n\x1b[2m[session ended${m.code != null ? ` with code ${m.code}` : ""}]\x1b[0m\r\n`);
+        if (m.type === "data") {
+          const out = ahead.received(decode(m.data));
+          if (out.length) term.write(out);
+          if (!ahead.waiting) clearTimeout(stale);
+        } else term.write(`\r\n\x1b[2m[session ended${m.code != null ? ` with code ${m.code}` : ""}]\x1b[0m\r\n`);
       }, tab.launch, recordThis)
       .then((tid) => {
         if (disposed) return api.terminalClose(tid);
@@ -369,7 +380,17 @@ function TerminalPane({ sid, tab, visible, label, area }: { sid: string; tab: Te
       const shown = !!t.line && cursorText(term).before.endsWith(t.line);
       const done = t.feed(d);
       if (done && shown) typed.current = [...typed.current.filter((c) => c !== done), done].slice(-200);
-      api.terminalWrite(tidRef.current, d);
+      if (useSettings.getState().terminalLocalEcho) {
+        const b = term.buffer.active;
+        const { before, after } = cursorText(term);
+        const now = ahead.typed(d, { normal: b.type === "normal", before, after, room: term.cols - b.cursorX });
+        if (now) {
+          term.write(now);
+          clearTimeout(stale);
+          stale = window.setTimeout(() => { const undo = ahead.expire(); if (undo.length) term.write(undo); }, 3000);
+        }
+      } else ahead.reset();
+      send(d);
       broadcastFrom(paneId, d);
       later();
     });
@@ -382,7 +403,11 @@ function TerminalPane({ sid, tab, visible, label, area }: { sid: string; tab: Te
       }
       return true;
     });
-    const resize = term.onResize(({ cols, rows }) => tidRef.current && api.terminalResize(tidRef.current, cols, rows));
+    const resize = term.onResize(({ cols, rows }) => {
+      // The shell redraws its line at the new width; guesses no longer line up.
+      ahead.reset();
+      if (tidRef.current) void api.terminalResize(tidRef.current, cols, rows);
+    });
     const ro = new ResizeObserver(() => {
       if (!disposed && host.current && host.current.offsetWidth > 0) try { fit.fit(); } catch { /* ignore */ }
     });
@@ -394,6 +419,7 @@ function TerminalPane({ sid, tab, visible, label, area }: { sid: string; tab: Te
       input.dispose();
       parsed.dispose();
       cancelAnimationFrame(frame);
+      clearTimeout(stale);
       resize.dispose();
       unregisterTerminal(paneId);
       if (tidRef.current) api.terminalClose(tidRef.current);
