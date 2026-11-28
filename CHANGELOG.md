@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 1.12.1 (2026-11-28)
+
 ### Added
 - **Typing in the terminal appears at once**, even on a far-away server: what you type at a shell prompt is drawn immediately instead of after a round trip, and the server's own echo confirms it (if it shows something else, its version wins). Never used for passwords, which aren't echoed, or in full-screen programs like vim and htop; Settings → Terminal → Show typing at once turns it off. Keys also go out in order, several at a time when typed quickly.
 - **Drag a tab out to open it in its own window**, as in a browser: pull a tab (or a server in the sidebar or the server strip) away and let go, and it opens in a new window right there on the same connection. Right-click a tab or a server for Open in new window, Close tab, Copy ssh command, Edit and Disconnect. The new-window buttons are gone.
