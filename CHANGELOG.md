@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 1.14.0 (2026-11-29)
+
 ### Added
 - **Container limits** (Docker → a container → Limits…): cap a container's memory and CPU and choose whether Docker starts it again (never, when it fails, or always), changed live without a restart. For a Compose container it says that the compose file wins on the next `up`. Docker can't take a limit away once set, so the dialog says so and suggests a higher value instead.
 - **Restart later** (System tab): schedule a server restart in so many minutes or at a time of day, with an optional message for everyone logged in, and cancel it until then. The tab shows a pending restart with a countdown.
