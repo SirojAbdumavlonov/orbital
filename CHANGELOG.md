@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 1.13.0 (2026-11-29)
+
 ### Added
 - **Docker images and volumes** (Docker tab → Images & volumes): every image and volume with its size and the containers that use it, plus the build cache. Pull an image, remove one, or clean up untagged or all unused images and the build cache, with the space freed shown afterwards. Volumes hold data, so they're deleted one at a time, only when no container uses them, after typing the name; Show files opens one to look at or download.
 - **System tab** (from the "+" menu): change the server's name (`/etc/hosts` follows, so sudo keeps resolving it), its time zone (with a preview of the time there), and whether its clock is kept in sync. It also warns when the server's clock is off from yours.
