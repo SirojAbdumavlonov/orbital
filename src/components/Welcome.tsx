@@ -1,4 +1,5 @@
-import { Bell, BellOff, FileInput, Loader2, NotebookPen, Plus } from "lucide-react";
+import { Bell, BellOff, FileInput, Loader2, NotebookPen, Plus, FileText } from "lucide-react";
+import { useState } from "react";
 import { isSsh, SessionState, useStore } from "../store";
 import { Profile } from "../lib/api";
 import { useHealthMute, useSessionHealth } from "../lib/health";
@@ -6,6 +7,7 @@ import { diskForecast, useRangeHistory } from "../lib/metricHistory";
 import { label, useRange } from "../lib/range";
 import { RangePicker } from "./RangePicker";
 import { CompareServers } from "./CompareChart";
+import { FleetReportDialog } from "./FleetReport";
 import { certText, updatesText, useFleet } from "../lib/fleet";
 import { noteTitle, readNote, useNotes } from "../lib/notes";
 import { Sparkline } from "./ui";
@@ -41,6 +43,7 @@ const WEEK = { preset: "7d" } as const;
 /** Every saved server at a glance: connected ones first with their numbers and anything that needs attention. */
 function Overview() {
   const { profiles, sessions } = useStore();
+  const [report, setReport] = useState(false);
   const live: Record<string, SessionState> = {};
   for (const x of Object.values(sessions)) if (!x.lost) live[x.profile.id] = x;
   const list = [...profiles].sort((a, b) => Number(!!live[b.id]) - Number(!!live[a.id]) || when(b) - when(a) || a.name.localeCompare(b.name));
@@ -48,12 +51,14 @@ function Overview() {
     <div className="overview">
       <div className="overview-head">
         <span className="faint overview-title">Your servers · {Object.keys(live).length} of {profiles.length} connected</span>
+        <button className="btn ghost" title="All servers in one table, to save as CSV or Markdown" onClick={() => setReport(true)}><FileText size={13} /> Report…</button>
         <RangePicker />
       </div>
       <div className="overview-grid">
         {list.map((p) => <ServerCard key={p.id} p={p} s={live[p.id]} />)}
       </div>
       <CompareServers profiles={list} />
+      {report && <FleetReportDialog onClose={() => setReport(false)} />}
     </div>
   );
 }

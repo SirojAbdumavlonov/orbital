@@ -558,13 +558,19 @@ export interface TunnelInfo {
 
 export interface DockerImage { id: string; reference: string | null; size: number; created: string; usedBy: string[]; running: boolean }
 export interface DockerVolume { name: string; driver: string; mountpoint: string; created: string; size: number | null; usedBy: string[]; project: string | null }
-export interface DockerStorage { installed: boolean; images: DockerImage[]; volumes: DockerVolume[]; buildCache: number | null; error: string | null }
+export interface DockerNetwork { id: string; name: string; driver: string; scope: string; project: string | null; usedBy: string[]; builtin: boolean }
+export interface DockerStorage { installed: boolean; images: DockerImage[]; volumes: DockerVolume[]; networks?: DockerNetwork[]; buildCache: number | null; error: string | null }
+export interface ContainerLimits { memoryMb?: number | null; cpus?: number | null; restart?: string | null; maxRetries?: number | null }
+export interface ContainerLimitsState { limits: ContainerLimits; composeProject: string | null }
+export type RebootWhen = { kind: "inMinutes"; minutes: number } | { kind: "at"; time: string };
 export type ImageAction =
   | { kind: "pull"; reference: string }
   | { kind: "remove"; id: string }
   | { kind: "pruneDangling" }
   | { kind: "pruneUnused" }
-  | { kind: "pruneBuildCache" };
+  | { kind: "pruneBuildCache" }
+  | { kind: "removeNetwork"; name: string }
+  | { kind: "pruneNetworks" };
 export interface ImageResult { output: string; reclaimed: number | null; storage: DockerStorage }
 
 export interface SystemSettings {
@@ -579,6 +585,8 @@ export interface SystemSettings {
   /** Server clock minus this computer's, in seconds. */
   skewSecs: number | null;
   timezones: string[];
+  /** A restart or shutdown already scheduled. */
+  scheduled: { at: number; mode: string } | null;
 }
 
 export interface ServiceLimits {
@@ -1562,6 +1570,11 @@ export const api = {
   /** A SOCKS5 proxy on 127.0.0.1 through this server (1080 when free). */
   openSocksProxy: (sessionId: string, localPort: number | null, label: string | null) =>
     invoke<TunnelInfo>("open_socks_proxy", { sessionId, localPort, label }),
+  containerLimits: (sessionId: string, id: string) => invoke<ContainerLimitsState>("container_limits", { sessionId, id }),
+  /** docker update: memory/CPU caps and restart policy, live. */
+  setContainerLimits: (sessionId: string, id: string, limits: ContainerLimits) => invoke<ContainerLimitsState>("set_container_limits", { sessionId, id, limits }),
+  scheduleReboot: (sessionId: string, when: RebootWhen, message: string) => invoke<SystemSettings>("schedule_reboot", { sessionId, when, message }),
+  cancelReboot: (sessionId: string) => invoke<SystemSettings>("cancel_reboot", { sessionId }),
   serviceLimits: (sessionId: string, unit: string) => invoke<LimitsState>("service_limits", { sessionId, unit }),
   /** Write Orbital's limits drop-in (empty removes it); sshd needs force. A job. */
   setServiceLimits: (sessionId: string, unit: string, limits: ServiceLimits, restart: boolean, force: boolean, onProgress?: OnProgress) =>

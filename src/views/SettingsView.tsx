@@ -120,6 +120,12 @@ export function SettingsView() {
               ))}
             </div>
           </Row>
+          <Row title="Density" hint="Compact puts more rows, tabs and buttons on screen; comfortable gives them more room.">
+            <div className="segmented">
+              <button className={st.density !== "compact" ? "on" : ""} onClick={() => st.set({ density: "comfortable" })}>Comfortable</button>
+              <button className={st.density === "compact" ? "on" : ""} onClick={() => st.set({ density: "compact" })}>Compact</button>
+            </div>
+          </Row>
           <Row title="Interface size" hint={`Everything in Orbital's window. Or ${KEYS.zoomIn} and ${KEYS.zoomOut} anywhere outside a terminal or the editor; ${KEYS.zoomReset} goes back to 100 %.`}>
             <Stepper value={Math.round(st.uiZoom * 10)} min={7} max={16} unit="%" show={(v) => `${v * 10} %`} onChange={(v) => st.set({ uiZoom: v / 10 })} />
           </Row>

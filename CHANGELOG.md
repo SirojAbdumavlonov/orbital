@@ -4,6 +4,17 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+### Added
+- **Container limits** (Docker → a container → Limits…): cap a container's memory and CPU and choose whether Docker starts it again (never, when it fails, or always), changed live without a restart. For a Compose container it says that the compose file wins on the next `up`. Docker can't take a limit away once set, so the dialog says so and suggests a higher value instead.
+- **Restart later** (System tab): schedule a server restart in so many minutes or at a time of day, with an optional message for everyone logged in, and cancel it until then. The tab shows a pending restart with a countdown.
+- **Docker networks** (Images & volumes): every network with its driver, Compose project and attached containers; remove one nobody uses, or all unused custom networks at once. Docker's own (bridge, host, none) are kept.
+- **Server report** (Home → Report…): every saved server in one table (OS, CPUs, memory, fullest disk, uptime, updates, security updates, restart needed, addresses), saved as CSV for a spreadsheet or Markdown for a wiki, or copied as a Markdown table.
+
+### Changed
+- **Many tabs fit better**: the tab row fades at the edge where more tabs are hidden, scrolls sideways with the mouse wheel, and brings the tab you pick into view.
+- **Fold server groups** in the sidebar: click a group's name to fold it (the open server stays visible); folded groups show how many servers they hold and are remembered.
+- **Compact density** (Settings → Appearance): tighter rows, tabs and buttons, and one line per server in the sidebar, to see more at once.
+
 ## 1.13.0 (2026-11-29)
 
 ### Added

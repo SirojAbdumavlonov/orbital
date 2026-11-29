@@ -25,6 +25,8 @@ export interface Settings {
   accent: Accent;
   /** The whole interface's size (1 = 100 %), ⌘+ ⌘− ⌘0 outside the terminal and editor. */
   uiZoom: number;
+  /** Comfortable (default) or compact rows, buttons and tabs: more on screen. */
+  density: "comfortable" | "compact";
   editorFontSize: number;
   editorWordWrap: boolean;
   editorMinimap: boolean;
@@ -62,6 +64,7 @@ const DEFAULTS: Settings = {
   theme: "system",
   accent: "amber",
   uiZoom: 1,
+  density: "comfortable",
   editorFontSize: 13,
   editorWordWrap: false,
   editorMinimap: false,
@@ -129,10 +132,12 @@ export function useResolvedTheme(): "light" | "dark" {
 export function useApplyTheme() {
   const theme = useResolvedTheme();
   const accent = useSettings((s) => s.accent);
+  const density = useSettings((s) => s.density);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.dataset.accent = accent;
-  }, [theme, accent]);
+    document.documentElement.dataset.density = density ?? "comfortable";
+  }, [theme, accent, density]);
 }
 
 /** The accent colour in effect, for places that need a value rather than a CSS variable (the terminal). */

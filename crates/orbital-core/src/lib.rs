@@ -10,6 +10,7 @@ pub mod backups;
 pub mod certbot;
 pub mod cleanup;
 pub mod config_edit;
+pub mod containerlimits;
 pub mod cron;
 pub mod databases;
 pub mod db;

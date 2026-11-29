@@ -1,6 +1,7 @@
-import { AlertTriangle, Truck, Cable, SquareTerminal, ArrowDownWideNarrow, ArrowUpNarrowWide, Braces, Download, FileCode2, Pause, Pencil, Play, RefreshCw, RotateCw, ScrollText, Search, Square, Trash2, Upload } from "lucide-react";
+import { AlertTriangle, Gauge, Truck, Cable, SquareTerminal, ArrowDownWideNarrow, ArrowUpNarrowWide, Braces, Download, FileCode2, Pause, Pencil, Play, RefreshCw, RotateCw, ScrollText, Search, Square, Trash2, Upload } from "lucide-react";
 import { ReactNode, useEffect, useMemo, useState } from "react";
 import { DockerImages } from "./DockerImages";
+import { ContainerLimitsDialog } from "../components/ContainerLimitsDialog";
 import { confirm, StateDot, DrawerClose, Skeleton } from "../components/ui";
 import { Modal } from "../components/ui";
 import { api, asApiError, ComposeAction, ComposeTarget, Container, ContainerAction, ContainerStats, ExecOutput } from "../lib/api";
@@ -132,6 +133,7 @@ function ContainersView({ s, modeSwitch }: { s: SessionState; modeSwitch: ReactN
   const [busy, setBusy] = useState(false);
   // Kept too, so the Move dialog survives connecting the target (which switches servers for a moment).
   const [movingId, setMovingId] = useKept<string | null>(`${s.info.id}:docker:moving`, null);
+  const [limitsFor, setLimitsFor] = useState<Container | null>(null);
 
   const load = async () => {
     if (!s.info.dockerVersion) return;
@@ -305,6 +307,7 @@ function ContainersView({ s, modeSwitch }: { s: SessionState; modeSwitch: ReactN
                     <SquareTerminal size={13} /> Shell
                   </button>
                 )}
+                <button className="btn" title="Memory and CPU caps, and whether Docker starts it again" onClick={() => setLimitsFor(cur)}><Gauge size={13} /> Limits…</button>
                 <button className="btn" title="Recreate it on another server: image, volumes, files, network and options" onClick={() => setMovingId(cur.id)}><Truck size={13} /> Move to server…</button>
               </div>
               {cur.state === "running" && publishedPorts(cur.ports).length > 0 && (
@@ -343,6 +346,7 @@ function ContainersView({ s, modeSwitch }: { s: SessionState; modeSwitch: ReactN
         </aside>
       </div>
       {moving && <MoveContainerDialog s={s} c={moving} onClose={() => setMovingId(null)} />}
+      {limitsFor && <ContainerLimitsDialog s={s} id={limitsFor.id} name={limitsFor.names} onClose={() => { setLimitsFor(null); load(); }} />}
     </div>
   );
 }

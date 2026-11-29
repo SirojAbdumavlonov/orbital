@@ -3588,3 +3588,135 @@ async fn service_limits_are_written_applied_and_removed() {
     engine.remove_service(&s.id, &name).await.unwrap();
     engine.disconnect(&s.id).await.unwrap();
 }
+
+/// A restart is scheduled (with a message) and cancelled again; bad times are refused.
+#[tokio::test]
+async fn reboot_is_scheduled_and_cancelled() {
+    use orbital_core::system::RebootWhen;
+    let Some(e) = env() else { return };
+    if std::env::var("ORBITAL_IT_USERS").is_err() || std::env::var("ORBITAL_IT_NO_PASSWORD").is_ok() {
+        eprintln!("skipped: set ORBITAL_IT_USERS=1 on a disposable machine with systemd");
+        return;
+    }
+    let engine = engine();
+    let s = sudo_session(&engine, &e).await;
+    if !s.has_systemd {
+        eprintln!("skipped: no systemd here");
+        return;
+    }
+    assert!(engine
+        .schedule_reboot(&s.id, &RebootWhen::At { time: "25:00".into() }, "")
+        .await
+        .is_err());
+    assert!(engine
+        .schedule_reboot(&s.id, &RebootWhen::InMinutes { minutes: 30 }, "a\nb")
+        .await
+        .is_err());
+    let st = match engine
+        .schedule_reboot(&s.id, &RebootWhen::InMinutes { minutes: 600 }, "Orbital test, cancelled right away")
+        .await
+    {
+        Err(Error::InvalidInput(m)) if m.contains("systemd-logind") => {
+            eprintln!("skipped: {m}");
+            return;
+        }
+        other => other.unwrap(),
+    };
+    // Cancel before asserting, so a failed assertion never leaves a restart pending.
+    let cancelled = engine.cancel_reboot(&s.id).await.unwrap();
+    let sched = st.scheduled.expect("scheduled");
+    assert_eq!(sched.mode, "reboot");
+    assert!((sched.at - st.now - 600 * 60).abs() < 120, "{sched:?} now {}", st.now);
+    assert!(cancelled.scheduled.is_none(), "{cancelled:?}");
+    engine.disconnect(&s.id).await.unwrap();
+}
+
+/// Container limits change live and come back from inspect; networks no
+/// container uses are removed. Pulls busybox, so it needs the internet.
+#[tokio::test]
+async fn container_limits_and_networks() {
+    use orbital_core::containerlimits::ContainerLimits;
+    use orbital_core::images::ImageAction;
+    let Some(e) = env() else { return };
+    if std::env::var("ORBITAL_IT_NO_PASSWORD").is_ok() {
+        return;
+    }
+    let engine = engine();
+    let s = sudo_session(&engine, &e).await;
+    if s.docker_version.is_none() {
+        eprintln!("skipped: no Docker here");
+        return;
+    }
+    let tag = std::process::id();
+    let (net, name) = (format!("orbital-it-net-{tag}"), format!("orbital-it-lim-{tag}"));
+    engine
+        .run_command(&s.id, &format!("docker network create {net} >/dev/null"), true)
+        .await
+        .unwrap()
+        .check()
+        .unwrap();
+    let st = engine.docker_storage(&s.id).await.unwrap();
+    assert!(
+        st.networks.iter().any(|n| n.name == net && n.used_by.is_empty() && !n.builtin),
+        "{:?}",
+        st.networks
+    );
+    assert!(st.networks.iter().any(|n| n.name == "bridge" && n.builtin));
+    assert!(engine
+        .image_action(&s.id, &ImageAction::RemoveNetwork { name: "bridge".into() })
+        .await
+        .is_err());
+    let r = engine
+        .image_action(&s.id, &ImageAction::RemoveNetwork { name: net.clone() })
+        .await
+        .unwrap();
+    assert!(!r.storage.networks.iter().any(|n| n.name == net));
+
+    let pulled = engine
+        .run_command(&s.id, "docker pull -q busybox:1.36 >/dev/null 2>&1 && echo ok", true)
+        .await
+        .unwrap();
+    if !pulled.stdout.contains("ok") {
+        eprintln!("skipped the container part: busybox couldn't be pulled (no internet?)");
+        engine.disconnect(&s.id).await.unwrap();
+        return;
+    }
+    engine
+        .run_command(
+            &s.id,
+            &format!("docker run -d --name {name} busybox:1.36 sleep 600 >/dev/null"),
+            true,
+        )
+        .await
+        .unwrap()
+        .check()
+        .unwrap();
+    let wanted = ContainerLimits {
+        memory_mb: Some(64),
+        cpus: Some(0.5),
+        restart: Some("on-failure".into()),
+        max_retries: Some(3),
+    };
+    let set = engine.set_container_limits(&s.id, &name, &wanted).await;
+    let raised = ContainerLimits {
+        memory_mb: Some(128),
+        cpus: Some(1.0),
+        restart: Some("unless-stopped".into()),
+        max_retries: None,
+    };
+    let changed = engine.set_container_limits(&s.id, &name, &raised).await;
+    // Docker can't take a limit away again: refused in plain words, nothing sent.
+    let removed = engine.set_container_limits(&s.id, &name, &ContainerLimits::default()).await;
+    engine
+        .run_command(&s.id, &format!("docker rm -f {name} >/dev/null"), true)
+        .await
+        .unwrap();
+    assert_eq!(set.unwrap().limits, wanted);
+    assert_eq!(changed.unwrap().limits, raised);
+    assert!(
+        matches!(removed, Err(Error::InvalidInput(ref m)) if m.contains("can't remove")),
+        "{removed:?}"
+    );
+    assert!(engine.set_container_limits(&s.id, "x;id", &wanted).await.is_err());
+    engine.disconnect(&s.id).await.unwrap();
+}

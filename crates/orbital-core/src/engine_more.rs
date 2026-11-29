@@ -245,4 +245,76 @@ impl Engine {
         }
         self.service_limits(sid, &unit).await
     }
+
+    // ---------- container limits ----------
+
+    pub async fn container_limits(&self, sid: &str, id: &str) -> Result<crate::containerlimits::ContainerLimitsState> {
+        let v = self.session(sid).await?.inspect_container(id).await?;
+        Ok(crate::containerlimits::read(&v))
+    }
+
+    /// Change a container's memory/CPU caps and restart policy live (`docker update`).
+    pub async fn set_container_limits(
+        &self,
+        sid: &str,
+        id: &str,
+        limits: &crate::containerlimits::ContainerLimits,
+    ) -> Result<crate::containerlimits::ContainerLimitsState> {
+        let s = self.session(sid).await?;
+        const ACTION: &str = "docker.update";
+        let args = crate::containerlimits::update_args(id, limits).map_err(|e| self.refused_as(&s, Category::Docker, ACTION, id, e))?;
+        let current = crate::containerlimits::read(&s.inspect_container(id).await?).limits;
+        if let Some(why) = crate::containerlimits::removal_refused(&current, limits) {
+            return Err(self.refused_as(&s, Category::Docker, ACTION, id, Error::InvalidInput(why)));
+        }
+        let o = self.docker_audited(&s, ACTION, id, &args).await?;
+        if !o.ok() {
+            let text = o.combined();
+            let why = if text.contains("Minimum memory limit") {
+                "Docker needs at least 6 MB".to_string()
+            } else if text.contains("kernel does not support") || text.contains("swap limit capabilities") {
+                format!("this server's kernel can't limit that (cgroup support missing): {}", text.trim())
+            } else {
+                text.trim().to_string()
+            };
+            return Err(Error::Remote {
+                code: o.exit_code,
+                stderr: why,
+            });
+        }
+        self.container_limits(sid, id).await
+    }
+
+    // ---------- scheduled restart ----------
+
+    /// Restart the server later (`shutdown -r`), telling logged-in users.
+    pub async fn schedule_reboot(&self, sid: &str, when: &system::RebootWhen, message: &str) -> Result<SystemSettings> {
+        let s = self.session(sid).await?;
+        const ACTION: &str = "server.reboot.schedule";
+        let target = match when {
+            system::RebootWhen::InMinutes { minutes } => format!("in {minutes} min"),
+            system::RebootWhen::At { time } => format!("at {time}"),
+        };
+        let cmd = system::reboot_command(when, message).map_err(|e| self.refused_as(&s, Category::Command, ACTION, &target, e))?;
+        let o = self.system_exec(&s, ACTION, &target, &cmd, SHORT).await?;
+        if !o.ok() {
+            let text = o.combined();
+            return Err(match system::shutdown_hint(&text) {
+                Some(h) => Error::InvalidInput(h.into()),
+                None => Error::Remote {
+                    code: o.exit_code,
+                    stderr: text.trim().to_string(),
+                },
+            });
+        }
+        self.system_settings(sid).await
+    }
+
+    pub async fn cancel_reboot(&self, sid: &str) -> Result<SystemSettings> {
+        let s = self.session(sid).await?;
+        self.system_exec(&s, "server.reboot.cancel", &s.profile.host, system::CANCEL_REBOOT, SHORT)
+            .await?
+            .check()?;
+        self.system_settings(sid).await
+    }
 }

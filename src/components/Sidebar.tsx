@@ -1,7 +1,7 @@
 import { PROTOCOL_NAMES } from "./ProfileDialog";
 import { Animated } from "./ui";
 import { JobsMenu } from "./JobsMenu";
-import { Activity, AppWindow, HeartPulse, SquareCode, ChevronLeft, ChevronRight, FileInput, Globe, Home, KeyRound, LifeBuoy, Loader2, MessageSquare, Moon, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Settings, Sparkles, SquareTerminal, Sun, Unplug } from "lucide-react";
+import { Activity, AppWindow, HeartPulse, SquareCode, ChevronDown, ChevronLeft, ChevronRight, FileInput, Globe, Home, KeyRound, LifeBuoy, Loader2, MessageSquare, Moon, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Settings, Sparkles, SquareTerminal, Sun, Unplug } from "lucide-react";
 import { isMac, KEYS } from "../lib/platform";
 import { useResolvedTheme, useSettings } from "../lib/settings";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -41,6 +41,14 @@ export function Sidebar() {
     if (sid) void openServerWindow(sid, sessions[sid]?.tab ?? null, p.name, at).catch(fail);
     else void openProfileWindow(p.id, p.name, at).catch(fail);
   };
+  const [collapsed, setCollapsed] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem("orbital.foldedGroups") ?? "[]"); } catch { return []; }
+  });
+  const fold = (name: string) => {
+    const next = collapsed.includes(name) ? collapsed.filter((g) => g !== name) : [...collapsed, name];
+    setCollapsed(next);
+    try { localStorage.setItem("orbital.foldedGroups", JSON.stringify(next)); } catch { /* private mode */ }
+  };
   const tear = useTearOff(".sidebar-scroll", (id, at) => inWindow(id, at), "x");
   const serverMenu = (e: React.MouseEvent, p: (typeof profiles)[number]) => {
     const sid = live[p.id];
@@ -76,8 +84,12 @@ export function Sidebar() {
         {groups.length === 0 && <p className="faint" style={{ padding: "8px" }}>No servers yet.</p>}
         {groups.map(([name, list]) => (
           <Animated key={name}>
-            <div className="group-name">{name}</div>
-            {list.map((p) => {
+            <button className={`group-name ${collapsed.includes(name) ? "folded" : ""}`} aria-expanded={!collapsed.includes(name)} onClick={() => fold(name)} title={collapsed.includes(name) ? "Show these servers" : "Fold this group"}>
+              <ChevronDown size={12} className="group-chevron" />
+              <span>{name}</span>
+              <span className="group-count">{list.filter((p) => live[p.id]).length ? `${list.filter((p) => live[p.id]).length}/` : ""}{list.length}</span>
+            </button>
+            {list.filter((p) => !collapsed.includes(name) || activeProfile === p.id).map((p) => {
               const sid = live[p.id];
               return (
                 <div

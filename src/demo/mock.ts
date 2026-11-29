@@ -645,10 +645,20 @@ let demoVolumes: any[] = [
   { name: "4c7e1f0a9b2d", driver: "local", mountpoint: "/var/lib/docker/volumes/4c7e1f0a9b2d/_data", created: "2026-06-01T10:00:00Z", size: 4096, usedBy: [], project: null },
 ];
 let demoBuildCache = 1_480_000_000;
-const demoStorage = () => ({ installed: true, images: demoImages.map((i) => ({ ...i })), volumes: demoVolumes.map((v) => ({ ...v })), buildCache: demoBuildCache, error: null });
+let demoNetworks: any[] = [
+  { id: "n1", name: "bridge", driver: "bridge", scope: "local", project: null, usedBy: ["migrate-once"], builtin: true },
+  { id: "n2", name: "host", driver: "host", scope: "local", project: null, usedBy: [], builtin: true },
+  { id: "n3", name: "none", driver: "null", scope: "local", project: null, usedBy: [], builtin: true },
+  { id: "n4", name: "observability_default", driver: "bridge", scope: "local", project: "observability", usedBy: ["grafana", "loki"], builtin: false },
+  { id: "n5", name: "shop_default", driver: "bridge", scope: "local", project: "shop", usedBy: ["shop-web-1", "shop-api-1", "shop-worker-1"], builtin: false },
+  { id: "n6", name: "test_net", driver: "bridge", scope: "local", project: null, usedBy: [], builtin: false },
+];
+const demoContainerLimits: Record<string, any> = {};
+let demoScheduled: { at: number; mode: string } | null = null;
+const demoStorage = () => ({ installed: true, images: demoImages.map((i) => ({ ...i })), volumes: demoVolumes.map((v) => ({ ...v })), networks: demoNetworks.map((n) => ({ ...n })), buildCache: demoBuildCache, error: null });
 let demoSystem: any = { hostname: "prod-web-01", hostsHasName: true, timezone: "Asia/Tashkent", timedatectl: true, ntp: true, synchronized: true, syncService: "systemd-timesyncd", skewSecs: 0 };
 const ZONES = ["Africa/Cairo", "America/Chicago", "America/Los_Angeles", "America/New_York", "America/Sao_Paulo", "Asia/Dubai", "Asia/Kolkata", "Asia/Singapore", "Asia/Tashkent", "Asia/Tokyo", "Australia/Sydney", "Europe/Berlin", "Europe/Istanbul", "Europe/London", "Europe/Moscow", "Europe/Paris", "UTC"];
-const systemNow = () => ({ ...demoSystem, now: Math.floor(Date.now() / 1000) + demoSystem.skewSecs, timezones: ZONES });
+const systemNow = () => ({ ...demoSystem, now: Math.floor(Date.now() / 1000) + demoSystem.skewSecs, timezones: ZONES, scheduled: demoScheduled });
 const demoLimits: Record<string, any> = { "shop-api.service": { restart: "on-failure", restartSec: 5, memoryMax: "1G" } };
 function limitsState(unit: string) {
   const l = demoLimits[unit] ?? {};
@@ -971,6 +981,9 @@ export function install() {
         if (a.kind === "pruneDangling") drop((i) => i.reference || i.usedBy.length);
         if (a.kind === "pruneUnused") drop((i) => i.usedBy.length);
         if (a.kind === "pruneBuildCache") { freed = demoBuildCache; demoBuildCache = 0; }
+        if (a.kind === "removeNetwork") demoNetworks = demoNetworks.filter((n) => n.name !== a.name);
+        if (a.kind === "pruneNetworks") demoNetworks = demoNetworks.filter((n) => n.builtin || n.usedBy.length);
+        if (a.kind === "removeNetwork" || a.kind === "pruneNetworks") return { output: "", reclaimed: null, storage: demoStorage() };
         return { output: "", reclaimed: a.kind === "remove" ? null : freed, storage: demoStorage() };
       }
       case "remove_volume": {
@@ -981,6 +994,28 @@ export function install() {
         demoVolumes = demoVolumes.filter((x) => x.name !== args.name);
         return demoStorage();
       }
+      case "container_limits": {
+        const c = containers.find((x: any) => x.id === args.id);
+        return { limits: demoContainerLimits[args.id] ?? { memoryMb: null, cpus: null, restart: c?.composeProject ? "unless-stopped" : "no", maxRetries: null }, composeProject: c?.composeProject ?? null };
+      }
+      case "set_container_limits": {
+        const l = args.limits;
+        if (l.memoryMb != null && l.memoryMb < 6) throw { kind: "InvalidInput", message: "memory goes from 6 MB (Docker's smallest) to 4 TB" };
+        await new Promise((r) => setTimeout(r, 400));
+        demoContainerLimits[args.id] = { ...l };
+        const c = containers.find((x: any) => x.id === args.id);
+        return { limits: demoContainerLimits[args.id], composeProject: c?.composeProject ?? null };
+      }
+      case "schedule_reboot": {
+        await new Promise((r) => setTimeout(r, 400));
+        const w = args.when;
+        let at: number;
+        if (w.kind === "inMinutes") at = Math.floor(Date.now() / 1000) + w.minutes * 60;
+        else { const [h, m] = w.time.split(":").map(Number); const d = new Date(); d.setHours(h, m, 0, 0); if (d.getTime() < Date.now()) d.setDate(d.getDate() + 1); at = Math.floor(d.getTime() / 1000); }
+        demoScheduled = { at, mode: "reboot" };
+        return systemNow();
+      }
+      case "cancel_reboot": await new Promise((r) => setTimeout(r, 300)); demoScheduled = null; return systemNow();
       case "system_settings": await new Promise((r) => setTimeout(r, 300)); return systemNow();
       case "set_hostname": {
         const n = String(args.name).trim().toLowerCase();

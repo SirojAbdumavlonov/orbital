@@ -1460,3 +1460,32 @@ kbd { font-family: var(--mono); font-size: 11.5px; padding: 1px 6px; border: 1px
   *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }
   .btn:active:not(:disabled), .icon-btn:active:not(:disabled), .chip:active:not(:disabled) { transform: none; }
 }
+
+/* ---- tab strip overflow: fades where more tabs hide ---- */
+.tab-scroll.more-right { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent); }
+.tab-scroll.more-left { -webkit-mask-image: linear-gradient(90deg, transparent, #000 36px); mask-image: linear-gradient(90deg, transparent, #000 36px); }
+.tab-scroll.more-left.more-right { -webkit-mask-image: linear-gradient(90deg, transparent, #000 36px, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(90deg, transparent, #000 36px, #000 calc(100% - 36px), transparent); }
+
+/* ---- foldable sidebar groups ---- */
+button.group-name { display: flex; align-items: center; gap: 5px; width: 100%; border: 0; background: none; text-align: left; cursor: pointer; border-radius: var(--radius-s); }
+button.group-name:hover { color: var(--ink-2); }
+.group-chevron { transition: transform var(--dur) var(--ease-out); flex: none; }
+.group-name.folded .group-chevron { transform: rotate(-90deg); }
+.group-count { margin-left: auto; font-size: 11px; color: var(--ink-3); font-variant-numeric: tabular-nums; opacity: 0; transition: opacity var(--dur-fast); }
+button.group-name:hover .group-count, .group-name.folded .group-count { opacity: 1; }
+
+/* ---- section heads with actions ---- */
+.section-head { display: flex; align-items: center; gap: 8px; padding-right: 12px; }
+.section-head .section-title { display: flex; align-items: center; gap: 6px; }
+.fleet-table { max-height: 55vh; overflow: auto; }
+
+/* ---- compact density ---- */
+:root[data-density="compact"] .table td { padding-top: 4px; padding-bottom: 4px; }
+:root[data-density="compact"] .table th { padding-top: 5px; padding-bottom: 5px; }
+:root[data-density="compact"] .btn { height: 26px; padding-left: 9px; padding-right: 9px; }
+:root[data-density="compact"] .tab { padding: 6px 10px 7px; }
+:root[data-density="compact"] .server { padding-top: 4px; padding-bottom: 4px; }
+:root[data-density="compact"] .server .addr { display: none; }
+:root[data-density="compact"] .toolbar { padding-top: 6px; padding-bottom: 6px; }
+:root[data-density="compact"] .modal-body { gap: 10px; }
+:root[data-density="compact"] .group-name { padding-top: 6px; }

@@ -1904,3 +1904,35 @@ pub async fn set_service_limits(
     )
     .await
 }
+
+// ---------- container limits, scheduled restart ----------
+
+#[tauri::command]
+pub async fn container_limits(engine: Eng<'_>, session_id: String, id: String) -> R<orbital_core::containerlimits::ContainerLimitsState> {
+    engine.container_limits(&session_id, &id).await
+}
+
+#[tauri::command]
+pub async fn set_container_limits(
+    engine: Eng<'_>,
+    session_id: String,
+    id: String,
+    limits: orbital_core::containerlimits::ContainerLimits,
+) -> R<orbital_core::containerlimits::ContainerLimitsState> {
+    engine.set_container_limits(&session_id, &id, &limits).await
+}
+
+#[tauri::command]
+pub async fn schedule_reboot(
+    engine: Eng<'_>,
+    session_id: String,
+    when: orbital_core::system::RebootWhen,
+    message: String,
+) -> R<orbital_core::system::SystemSettings> {
+    engine.schedule_reboot(&session_id, &when, &message).await
+}
+
+#[tauri::command]
+pub async fn cancel_reboot(engine: Eng<'_>, session_id: String) -> R<orbital_core::system::SystemSettings> {
+    engine.cancel_reboot(&session_id).await
+}

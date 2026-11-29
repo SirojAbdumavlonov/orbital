@@ -1,4 +1,4 @@
-import { Download, FolderOpen, HardDrive, Layers, RefreshCw, Search, Trash2 } from "lucide-react";
+import { Download, FolderOpen, HardDrive, Network, Layers, RefreshCw, Search, Trash2 } from "lucide-react";
 import { ReactNode, useEffect, useMemo, useState } from "react";
 import { confirm, Modal, Rows, Skeleton } from "../components/ui";
 import { api, asApiError, DockerImage, DockerStorage, ImageAction } from "../lib/api";
@@ -93,6 +93,8 @@ export function DockerImages({ s, modeSwitch }: { s: SessionState; modeSwitch: R
 
   const needle = q.trim().toLowerCase();
   const images = useMemo(() => (st?.images ?? []).filter((i) => !needle || (i.reference ?? "").toLowerCase().includes(needle) || i.id.includes(needle) || i.usedBy.some((u) => u.toLowerCase().includes(needle))), [st, needle]);
+  const networks = useMemo(() => (st?.networks ?? []).filter((n) => !needle || n.name.toLowerCase().includes(needle) || (n.project ?? "").toLowerCase().includes(needle) || n.usedBy.some((u) => u.toLowerCase().includes(needle))), [st, needle]);
+  const unusedNets = (st?.networks ?? []).filter((n) => !n.builtin && n.usedBy.length === 0);
   const volumes = useMemo(() => (st?.volumes ?? []).filter((v) => !needle || v.name.toLowerCase().includes(needle) || (v.project ?? "").toLowerCase().includes(needle) || v.usedBy.some((u) => u.toLowerCase().includes(needle))), [st, needle]);
   const imageTotal = uniqueBytes(st?.images ?? []);
   const volumeTotal = (st?.volumes ?? []).reduce((n, v) => n + (v.size ?? 0), 0);
@@ -179,6 +181,33 @@ export function DockerImages({ s, modeSwitch }: { s: SessionState; modeSwitch: R
           </table>
         </div>
         {st && volumes.length === 0 && <p className="faint" style={{ padding: "0 16px" }}>{st.volumes.length ? "No volumes match." : "No volumes on this server."}</p>}
+        <div className="section-head">
+          <h4 className="section-title"><Network size={13} /> Networks</h4>
+          <span className="spacer" />
+          <button className="btn ghost" disabled={busy || unusedNets.length === 0} onClick={async () => {
+            if (await confirm({ title: "Remove unused networks?", body: <>Custom networks no container is attached to: <span className="mono">{unusedNets.map((n) => n.name).join(", ")}</span>. Compose creates its own again on the next <span className="mono">up</span>.</>, confirmLabel: "Remove unused networks", danger: true })) void run({ kind: "pruneNetworks" }, "Remove unused networks");
+          }}>Remove unused ({unusedNets.length})</button>
+        </div>
+        <div className="panel-table">
+          <table className="table">
+            <thead><tr><th>Network</th><th>Driver</th><th>Project</th><th>Containers</th><th /></tr></thead>
+            <Rows>
+              {networks.map((n) => (
+                <tr key={n.id}>
+                  <td className="mono nowrap">{n.name}{n.builtin && <span className="faint" style={{ fontFamily: "var(--sans)" }}> · Docker's own</span>}</td>
+                  <td className="faint">{n.driver}{n.scope !== "local" ? ` · ${n.scope}` : ""}</td>
+                  <td className="faint">{n.project ?? "—"}</td>
+                  <td>{n.usedBy.length ? n.usedBy.join(", ") : <span className="faint">none</span>}</td>
+                  <td className="row-actions">
+                    {!n.builtin && <button className="icon-btn" aria-label="Remove network" title={n.usedBy.length ? `${n.usedBy.join(", ")} is attached` : "Remove this network"} disabled={busy || n.usedBy.length > 0} onClick={async () => {
+                      if (await confirm({ title: `Remove network ${n.name}?`, body: "No container is attached to it. Compose recreates its project networks on the next up.", confirmLabel: "Remove network", danger: true })) void run({ kind: "removeNetwork", name: n.name }, `Remove ${n.name}`);
+                    }}><Trash2 size={13} /></button>}
+                  </td>
+                </tr>
+              ))}
+            </Rows>
+          </table>
+        </div>
         <p className="footnote">Volumes are never cleaned up in bulk: delete one only when you're sure its data isn't needed.</p>
       </div>
       {pulling && <PullDialog onClose={() => setPulling(false)} onPull={(ref) => { setPulling(false); void run({ kind: "pull", reference: ref }, `Pull ${ref}`); }} />}

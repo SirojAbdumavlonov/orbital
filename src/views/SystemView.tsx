@@ -1,7 +1,7 @@
-import { Clock, Globe2, RefreshCw, Server } from "lucide-react";
+import { Clock, Globe2, Power, RefreshCw, Server } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { confirm, Skeleton } from "../components/ui";
-import { api, asApiError, SystemSettings } from "../lib/api";
+import { api, asApiError, RebootWhen, SystemSettings } from "../lib/api";
 import { SessionState, useStore } from "../store";
 
 /** "2 s ahead", "3 min behind", or null when the clocks agree (within 2 s). */
@@ -139,9 +139,71 @@ export function SystemView({ s }: { s: SessionState }) {
                 <p>This server has no timedatectl (no systemd), so time sync is managed by its own tools.</p>
               )}
             </section>
+
+            <RestartCard s={s} st={st} busy={busy} change={change} />
           </div>
         </div>
       )}
     </div>
+  );
+}
+
+/** "in 25 min" / "in 3 h 10 min" / "in 2 days" from now to `at` (Unix seconds). */
+export function untilText(at: number, now: number): string {
+  const m = Math.max(0, Math.floor((at - now) / 60));
+  if (m < 1) return "in less than a minute";
+  if (m < 60) return `in ${m} min`;
+  if (m < 48 * 60) return `in ${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
+  return `in ${Math.round(m / 1440)} days`;
+}
+
+function RestartCard({ s, st, busy, change }: { s: SessionState; st: SystemSettings; busy: boolean; change: (what: string, call: () => Promise<SystemSettings>) => Promise<void> }) {
+  const sid = s.info.id;
+  const [mode, setMode] = useState<"in" | "at">("in");
+  const [minutes, setMinutes] = useState("15");
+  const [time, setTime] = useState("03:30");
+  const [message, setMessage] = useState("");
+  const when: RebootWhen = mode === "in" ? { kind: "inMinutes", minutes: Number(minutes) } : { kind: "at", time };
+  const ok = mode === "in" ? /^\d+$/.test(minutes) && Number(minutes) >= 1 && Number(minutes) <= 10080 : /^([01]\d|2[0-3]):[0-5]\d$/.test(time);
+  const sched = st.scheduled;
+  const now = Math.floor(Date.now() / 1000) + (st.skewSecs ?? 0);
+
+  async function schedule() {
+    const what = mode === "in" ? `in ${minutes} minutes` : `at ${time} (server time)`;
+    const go = await confirm({
+      title: `Restart ${s.profile.name} ${what}?`,
+      body: <>Everyone logged in gets a notice{message.trim() ? " with your message" : ""}, and new logins are refused in the last 5 minutes. Your connection drops when it restarts; Orbital reconnects when the server is back. You can cancel until then.</>,
+      confirmLabel: "Schedule restart",
+      danger: true,
+    });
+    if (go) await change(`Restart scheduled ${what}`, () => api.scheduleReboot(sid, when, message));
+  }
+
+  return (
+    <section className="system-card">
+      <h4><Power size={14} /> Restart later</h4>
+      {sched ? (
+        <>
+          <div className="big"><span className="warn-text">{sched.mode === "poweroff" ? "Shutdown" : "Restart"} {untilText(sched.at, now)}</span></div>
+          <p>At {new Date(sched.at * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })} (your time).</p>
+          <div className="row"><button className="btn" disabled={busy} onClick={() => void change("The restart is cancelled", () => api.cancelReboot(sid))}>Cancel it</button></div>
+        </>
+      ) : (
+        <>
+          <div className="segmented">
+            <button className={mode === "in" ? "on" : ""} onClick={() => setMode("in")}>In minutes</button>
+            <button className={mode === "at" ? "on" : ""} onClick={() => setMode("at")}>At a time</button>
+          </div>
+          <div className="row">
+            {mode === "in"
+              ? <input className="input mono" inputMode="numeric" aria-label="Minutes from now" value={minutes} onChange={(e) => setMinutes(e.target.value.replace(/\D/g, ""))} />
+              : <input className="input mono" type="time" aria-label="Time on the server" value={time} onChange={(e) => setTime(e.target.value)} />}
+            <button className="btn danger" disabled={busy || !ok} onClick={() => void schedule()}>Schedule</button>
+          </div>
+          <input className="input" placeholder="Message for logged-in users (optional)" value={message} maxLength={200} onChange={(e) => setMessage(e.target.value)} />
+          <p>For a kernel update in a quiet hour. {mode === "at" && st.timezone ? `The time is the server's (${st.timezone}).` : "Restarting now is in the Updates tab."}</p>
+        </>
+      )}
+    </section>
   );
 }

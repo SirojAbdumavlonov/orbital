@@ -42,6 +42,19 @@ pub struct Volume {
     pub project: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Network {
+    pub id: String,
+    pub name: String,
+    pub driver: String,
+    pub scope: String,
+    pub project: Option<String>,
+    pub used_by: Vec<String>,
+    /// `bridge`, `host` and `none` come with Docker and can't be removed.
+    pub builtin: bool,
+}
+
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Storage {
@@ -50,6 +63,7 @@ pub struct Storage {
     pub volumes: Vec<Volume>,
     /// Bytes the build cache holds (`docker system df`).
     pub build_cache: Option<u64>,
+    pub networks: Vec<Network>,
     /// What Docker couldn't list, in its own words.
     pub error: Option<String>,
 }
@@ -82,6 +96,10 @@ pub enum ImageAction {
     PruneUnused,
     /// Empty the build cache.
     PruneBuildCache,
+    /// Remove one network no container is attached to.
+    RemoveNetwork { name: String },
+    /// Remove every custom network no container uses.
+    PruneNetworks,
 }
 
 pub const SCRIPT: &str = r#"export LC_ALL=C
@@ -90,7 +108,7 @@ echo @@images
 docker image ls -a --no-trunc --format '{{json .}}' 2>&1
 echo @@uses
 ids=$(docker ps -aq --no-trunc 2>/dev/null)
-[ -n "$ids" ] && docker inspect --format '{{.Image}}|{{.Name}}|{{.State.Running}}|{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}},{{end}}{{end}}' $ids 2>/dev/null
+[ -n "$ids" ] && docker inspect --format '{{.Image}}|{{.Name}}|{{.State.Running}}|{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}},{{end}}{{end}}|{{range $k, $v := .NetworkSettings.Networks}}{{$k}},{{end}}' $ids 2>/dev/null
 echo @@volumes
 docker volume ls -q 2>/dev/null | while read -r v; do
   line=$(docker volume inspect --format '{{.Name}}|{{.Driver}}|{{.Mountpoint}}|{{.CreatedAt}}|{{index .Labels "com.docker.compose.project"}}' -- "$v" 2>/dev/null) || continue
@@ -98,6 +116,8 @@ docker volume ls -q 2>/dev/null | while read -r v; do
   kb=$(timeout 15 du -sk -- "$mp" 2>/dev/null | cut -f1)
   echo "$line|$kb"
 done
+echo @@networks
+docker network ls --no-trunc --format '{{.ID}}|{{.Name}}|{{.Driver}}|{{.Scope}}|{{.Label "com.docker.compose.project"}}' 2>/dev/null
 echo @@df
 docker system df --format '{{.Type}}|{{.Size}}' 2>/dev/null
 echo @@end
@@ -154,8 +174,9 @@ pub fn parse(out: &str) -> Storage {
     // Which containers use each image and each volume.
     let mut img_users: HashMap<String, (Vec<String>, bool)> = HashMap::new();
     let mut vol_users: HashMap<String, Vec<String>> = HashMap::new();
+    let mut net_users: HashMap<String, Vec<String>> = HashMap::new();
     for l in section(out, "uses") {
-        let f: Vec<&str> = l.splitn(4, '|').collect();
+        let f: Vec<&str> = l.splitn(5, '|').collect();
         if f.len() < 4 {
             continue;
         }
@@ -165,6 +186,9 @@ pub fn parse(out: &str) -> Storage {
         e.1 |= f[2] == "true";
         for v in f[3].split(',').filter(|v| !v.is_empty()) {
             vol_users.entry(v.to_string()).or_default().push(name.clone());
+        }
+        for n in f.get(4).unwrap_or(&"").split(',').filter(|v| !v.is_empty()) {
+            net_users.entry(n.to_string()).or_default().push(name.clone());
         }
     }
     let mut errors = Vec::new();
@@ -202,6 +226,23 @@ pub fn parse(out: &str) -> Storage {
         });
     }
     st.volumes.sort_by(|a, b| b.size.cmp(&a.size).then(a.name.cmp(&b.name)));
+    for l in section(out, "networks") {
+        let f: Vec<&str> = l.split('|').collect();
+        if f.len() < 4 {
+            continue;
+        }
+        st.networks.push(Network {
+            id: f[0].into(),
+            name: f[1].into(),
+            driver: f[2].into(),
+            scope: f[3].into(),
+            project: f.get(4).filter(|p| !p.is_empty() && **p != "<no value>").map(|p| p.to_string()),
+            used_by: net_users.get(f[1]).cloned().unwrap_or_default(),
+            builtin: ["bridge", "host", "none"].contains(&f[1]),
+        });
+    }
+    st.networks
+        .sort_by(|a, b| a.builtin.cmp(&b.builtin).reverse().then(a.name.cmp(&b.name)));
     for l in section(out, "df") {
         if let Some(("Build Cache", size)) = l.split_once('|') {
             st.build_cache = Some(human_bytes(size));
@@ -250,6 +291,13 @@ pub fn action_args(a: &ImageAction) -> Result<String> {
         ImageAction::PruneDangling => "image prune -f 2>&1".into(),
         ImageAction::PruneUnused => "image prune -a -f 2>&1".into(),
         ImageAction::PruneBuildCache => "builder prune -f 2>&1".into(),
+        ImageAction::RemoveNetwork { name } => {
+            if ["bridge", "host", "none"].contains(&name.as_str()) {
+                return Err(Error::InvalidInput(format!("{name} comes with Docker and can't be removed")));
+            }
+            format!("network rm -- {} 2>&1", quote(validate_volume(name)?))
+        }
+        ImageAction::PruneNetworks => "network prune -f 2>&1".into(),
     })
 }
 
@@ -261,6 +309,8 @@ pub fn describe(a: &ImageAction) -> (&'static str, String) {
         ImageAction::PruneDangling => ("docker.image.prune", "untagged images".into()),
         ImageAction::PruneUnused => ("docker.image.prune", "unused images".into()),
         ImageAction::PruneBuildCache => ("docker.builder.prune", "build cache".into()),
+        ImageAction::RemoveNetwork { name } => ("docker.network.rm", name.clone()),
+        ImageAction::PruneNetworks => ("docker.network.prune", "unused networks".into()),
     }
 }
 
@@ -291,12 +341,17 @@ mod tests {
 {{"CreatedSince":"2 months ago","ID":"{ID_B}","Repository":"<none>","Size":"1.2GB","Tag":"<none>"}}
 {{"CreatedSince":"3 days ago","ID":"{ID_C}","Repository":"postgres","Size":"432MB","Tag":"16"}}
 @@uses
-{ID_A}|/web|true|
-{ID_C}|/db|false|pgdata,
-{ID_C}|/db-old|false|
+{ID_A}|/web|true||shop_default,
+{ID_C}|/db|false|pgdata,|shop_default,bridge,
+{ID_C}|/db-old|false||
 @@volumes
 pgdata|local|/var/lib/docker/volumes/pgdata/_data|2026-11-01T10:00:00Z|shop|204800
 cache|local|/var/lib/docker/volumes/cache/_data|2026-11-02T10:00:00Z|<no value>|
+@@networks
+aaa|bridge|bridge|local|
+bbb|shop_default|bridge|local|shop
+ccc|old_net|bridge|local|<no value>
+ddd|host|host|local|
 @@df
 Images|1.8GB
 Build Cache|512.5MB
@@ -331,6 +386,18 @@ Build Cache|512.5MB
         assert_eq!((st.volumes[1].size, st.volumes[1].project.clone()), (None, None));
         assert!(st.volumes[1].used_by.is_empty());
         assert_eq!(st.build_cache, Some(512_500_000));
+        let nets: Vec<(&str, usize, bool)> = st.networks.iter().map(|n| (n.name.as_str(), n.used_by.len(), n.builtin)).collect();
+        assert_eq!(
+            nets,
+            [
+                ("bridge", 1, true),
+                ("host", 0, true),
+                ("old_net", 0, false),
+                ("shop_default", 2, false)
+            ]
+        );
+        assert_eq!(st.networks[3].project.as_deref(), Some("shop"));
+        assert!(st.networks[2].project.is_none());
         assert!(!parse("@@nodocker\n").installed);
     }
 
@@ -363,6 +430,12 @@ Build Cache|512.5MB
         assert_eq!(volume_rm_args("pgdata").unwrap(), "volume rm -- pgdata 2>&1");
         assert!(volume_rm_args("-f").is_err() && volume_rm_args("a/b").is_err());
         assert_eq!(describe(&ImageAction::PruneUnused).0, "docker.image.prune");
+        assert_eq!(
+            action_args(&ImageAction::RemoveNetwork { name: "old_net".into() }).unwrap(),
+            "network rm -- old_net 2>&1"
+        );
+        assert!(action_args(&ImageAction::RemoveNetwork { name: "bridge".into() }).is_err());
+        assert!(action_args(&ImageAction::RemoveNetwork { name: "x;id".into() }).is_err());
     }
 
     #[cfg(unix)]

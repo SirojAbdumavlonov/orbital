@@ -15,7 +15,34 @@ export function glideBox(child: { offsetLeft: number; offsetWidth: number } | nu
   return { x: child.offsetLeft, w: child.offsetWidth };
 }
 
+/** Which edges of a scrolling strip have more tabs behind them. */
+export function hiddenEdges(scrollLeft: number, clientWidth: number, scrollWidth: number): { left: boolean; right: boolean } {
+  return { left: scrollLeft > 1, right: scrollLeft + clientWidth < scrollWidth - 1 };
+}
+
+function edges(el: HTMLElement) {
+  const e = hiddenEdges(el.scrollLeft, el.clientWidth, el.scrollWidth);
+  el.classList.toggle("more-left", e.left);
+  el.classList.toggle("more-right", e.right);
+}
+
+const lastSelected = new WeakMap<HTMLElement, Element | null>();
+
+/** A newly selected tab that is (partly) out of sight scrolls into view. */
+function reveal(el: HTMLElement, child: HTMLElement | null) {
+  if (!child || lastSelected.get(el) === child) return;
+  lastSelected.set(el, child);
+  const left = child.offsetLeft;
+  const right = left + child.offsetWidth;
+  if (left < el.scrollLeft + 24) el.scrollTo({ left: Math.max(0, left - 24), behavior: "smooth" });
+  else if (right > el.scrollLeft + el.clientWidth - 24) el.scrollTo({ left: right - el.clientWidth + 24, behavior: "smooth" });
+}
+
 function place(el: HTMLElement, selected: string) {
+  if (el.classList.contains("tab-scroll")) {
+    edges(el);
+    reveal(el, el.querySelector<HTMLElement>(selected));
+  }
   const box = glideBox(el.querySelector<HTMLElement>(selected));
   if (!box) {
     el.classList.remove("glide-on");
@@ -62,12 +89,27 @@ export function useGlide() {
     });
     mo.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
     window.addEventListener("resize", schedule);
+    // Tab strips: fades follow scrolling, and a mouse wheel scrolls them sideways.
+    const scrolled = (e: Event) => {
+      const t = e.target as HTMLElement;
+      if (t.classList?.contains("tab-scroll")) edges(t);
+    };
+    const wheel = (e: WheelEvent) => {
+      const strip = (e.target as Element | null)?.closest?.<HTMLElement>(".tab-scroll");
+      if (!strip || Math.abs(e.deltaX) > Math.abs(e.deltaY) || strip.scrollWidth <= strip.clientWidth) return;
+      e.preventDefault();
+      strip.scrollLeft += e.deltaY;
+    };
+    document.addEventListener("scroll", scrolled, true);
+    document.addEventListener("wheel", wheel, { passive: false });
     document.fonts?.ready.then(schedule).catch(() => {});
     run();
     return () => {
       mo.disconnect();
       sizes.disconnect();
       window.removeEventListener("resize", schedule);
+      document.removeEventListener("scroll", scrolled, true);
+      document.removeEventListener("wheel", wheel);
       cancelAnimationFrame(frame);
     };
   }, []);

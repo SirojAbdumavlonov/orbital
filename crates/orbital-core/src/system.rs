@@ -7,7 +7,7 @@ use crate::error::{Error, Result};
 use crate::shell::quote;
 use once_cell::sync::Lazy;
 use regex::Regex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -29,6 +29,25 @@ pub struct SystemSettings {
     /// Server minus this computer, in seconds (filled in by the engine).
     pub skew_secs: Option<i64>,
     pub timezones: Vec<String>,
+    /// A restart or shutdown already scheduled (`shutdown -r +N`).
+    pub scheduled: Option<Scheduled>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Scheduled {
+    /// Unix seconds.
+    pub at: i64,
+    /// `reboot`, `poweroff`, …
+    pub mode: String,
+}
+
+/// When to restart: in so many minutes, or at a time of day (server time).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum RebootWhen {
+    InMinutes { minutes: u32 },
+    At { time: String },
 }
 
 pub const SCRIPT: &str = r#"export LC_ALL=C
@@ -46,6 +65,8 @@ fi
 for s in chronyd chrony systemd-timesyncd ntpd ntp ntpsec openntpd; do
   if systemctl is-active --quiet "$s" 2>/dev/null; then echo "@@sync $s"; break; fi
 done
+echo @@sched
+cat /run/systemd/shutdown/scheduled 2>/dev/null
 echo @@zones
 if command -v timedatectl >/dev/null 2>&1 && timedatectl list-timezones >/dev/null 2>&1; then timedatectl list-timezones
 elif [ -d /usr/share/zoneinfo ]; then cd /usr/share/zoneinfo && find . -type f -name '[A-Z]*' | sed 's|^\./||' | grep -v '^posix/\|^right/' | sort; fi
@@ -54,6 +75,7 @@ elif [ -d /usr/share/zoneinfo ]; then cd /usr/share/zoneinfo && find . -type f -
 pub fn parse(out: &str) -> SystemSettings {
     let mut s = SystemSettings::default();
     let mut zones = false;
+    let mut sched = false;
     for l in out.lines() {
         let l = l.trim();
         if zones {
@@ -78,6 +100,19 @@ pub fn parse(out: &str) -> SystemSettings {
             s.synchronized = Some(v == "yes");
         } else if let Some(v) = l.strip_prefix("@@sync ") {
             s.sync_service = Some(v.trim().to_string());
+        } else if l == "@@sched" {
+            sched = true;
+        } else if let (true, Some(v)) = (sched, l.strip_prefix("USEC=")) {
+            let at = v.trim().parse::<i64>().unwrap_or(0) / 1_000_000;
+            s.scheduled = Some(Scheduled {
+                at,
+                ..s.scheduled.take().unwrap_or_default()
+            });
+        } else if let (true, Some(v)) = (sched, l.strip_prefix("MODE=")) {
+            s.scheduled = Some(Scheduled {
+                mode: v.trim().to_string(),
+                ..s.scheduled.take().unwrap_or_default()
+            });
         } else if l == "@@zones" {
             zones = true;
         }
@@ -152,6 +187,44 @@ pub fn timezone_command(tz: &str) -> Result<String> {
     ))
 }
 
+/// `shutdown -r` at the time asked, with an optional line for logged-in
+/// users (checked: one short line, quoted).
+pub fn reboot_command(when: &RebootWhen, message: &str) -> Result<String> {
+    let at = match when {
+        RebootWhen::InMinutes { minutes } if (1..=10_080).contains(minutes) => format!("+{minutes}"),
+        RebootWhen::InMinutes { .. } => return Err(Error::InvalidInput("restart in 1 minute to 7 days (10080 minutes)".into())),
+        RebootWhen::At { time } => {
+            let ok = time.len() == 5
+                && time.as_bytes()[2] == b':'
+                && time[..2].parse::<u8>().is_ok_and(|h| h < 24)
+                && time[3..].parse::<u8>().is_ok_and(|m| m < 60);
+            if !ok {
+                return Err(Error::InvalidInput("give the time as HH:MM, e.g. 03:30".into()));
+            }
+            time.clone()
+        }
+    };
+    let msg = message.trim();
+    if msg.chars().count() > 200 || msg.chars().any(|c| c.is_control()) {
+        return Err(Error::InvalidInput("the message is one short line".into()));
+    }
+    let msg = if msg.is_empty() {
+        String::new()
+    } else {
+        format!(" {}", quote(msg))
+    };
+    Ok(format!("shutdown -r {at}{msg} 2>&1"))
+}
+
+/// `shutdown` schedules through systemd-logind; without it (containers,
+/// minimal images) it can't.
+pub fn shutdown_hint(out: &str) -> Option<&'static str> {
+    (out.contains("login1") || out.contains("logind"))
+        .then_some("this server's login manager (systemd-logind) isn't running, so a restart can't be scheduled here (common in containers); restart it now from the Updates tab instead")
+}
+
+pub const CANCEL_REBOOT: &str = "shutdown -c 'The restart was cancelled.' 2>&1";
+
 pub fn ntp_command(on: bool) -> &'static str {
     if on {
         "timedatectl set-ntp true 2>&1"
@@ -189,6 +262,41 @@ mod tests {
         let old = parse("@@now 5\n@@hostname box\nTimezone=Asia/Tashkent\n@@zones\n");
         assert_eq!((old.timedatectl, old.ntp, old.hosts_has_name), (false, None, false));
         assert_eq!(old.timezone.as_deref(), Some("Asia/Tashkent"));
+    }
+
+    #[test]
+    fn scheduled_restarts() {
+        let s = parse("@@now 5\n@@hostname x\n@@sched\nUSEC=1795003600000000\nWARN_WALL=1\nMODE=reboot\n@@zones\nUTC\n");
+        assert_eq!(
+            s.scheduled,
+            Some(Scheduled {
+                at: 1795003600,
+                mode: "reboot".into()
+            })
+        );
+        assert_eq!(s.timezones, ["UTC"]);
+        assert!(parse("@@now 5\n@@sched\n@@zones\n").scheduled.is_none());
+        assert_eq!(
+            reboot_command(&RebootWhen::InMinutes { minutes: 30 }, "Kernel update, back in 2 minutes").unwrap(),
+            "shutdown -r +30 'Kernel update, back in 2 minutes' 2>&1"
+        );
+        assert_eq!(
+            reboot_command(&RebootWhen::At { time: "03:30".into() }, "").unwrap(),
+            "shutdown -r 03:30 2>&1"
+        );
+        for (w, m) in [
+            (RebootWhen::InMinutes { minutes: 0 }, ""),
+            (RebootWhen::InMinutes { minutes: 20_000 }, ""),
+            (RebootWhen::At { time: "24:00".into() }, ""),
+            (RebootWhen::At { time: "3:30".into() }, ""),
+            (RebootWhen::At { time: "now; id".into() }, ""),
+            (RebootWhen::InMinutes { minutes: 5 }, "a\nb"),
+        ] {
+            assert!(reboot_command(&w, m).is_err(), "{w:?} {m:?}");
+        }
+        assert!(reboot_command(&RebootWhen::InMinutes { minutes: 5 }, "it's; $(id)")
+            .unwrap()
+            .ends_with(r#"'it'\''s; $(id)' 2>&1"#));
     }
 
     #[test]
