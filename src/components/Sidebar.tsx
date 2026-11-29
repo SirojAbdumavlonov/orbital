@@ -1,4 +1,5 @@
 import { PROTOCOL_NAMES } from "./ProfileDialog";
+import { Animated } from "./ui";
 import { JobsMenu } from "./JobsMenu";
 import { Activity, AppWindow, HeartPulse, SquareCode, ChevronLeft, ChevronRight, FileInput, Globe, Home, KeyRound, LifeBuoy, Loader2, MessageSquare, Moon, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Settings, Sparkles, SquareTerminal, Sun, Unplug } from "lucide-react";
 import { isMac, KEYS } from "../lib/platform";
@@ -74,7 +75,7 @@ export function Sidebar() {
       <div className="sidebar-scroll">
         {groups.length === 0 && <p className="faint" style={{ padding: "8px" }}>No servers yet.</p>}
         {groups.map(([name, list]) => (
-          <div key={name}>
+          <Animated key={name}>
             <div className="group-name">{name}</div>
             {list.map((p) => {
               const sid = live[p.id];
@@ -126,7 +127,7 @@ export function Sidebar() {
                 </div>
               );
             })}
-          </div>
+          </Animated>
         ))}
       </div>
       <div className="sidebar-foot">

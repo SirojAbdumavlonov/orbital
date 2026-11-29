@@ -1,7 +1,7 @@
-import { Ban, FileText, FolderOpen, Layers, Play, RefreshCw, ShieldCheck, ShieldOff } from "lucide-react";
+import { Ban, FileText, Lock, FolderOpen, Layers, Play, RefreshCw, ShieldCheck, ShieldOff } from "lucide-react";
 import { useEffect, useState } from "react";
-import { confirm, Modal } from "../components/ui";
-import { api, asApiError, Fail2banStatus, JailOption, JailSetting, SshProtection } from "../lib/api";
+import { confirm, Modal, Rows } from "../components/ui";
+import { api, asApiError, BlockList, Fail2banStatus, JailOption, JailSetting, SshProtection } from "../lib/api";
 import { runJob } from "../lib/jobs";
 import { seconds, useRemote, withSafetyOverride } from "../lib/remote";
 import { SessionState, useStore } from "../store";
@@ -20,9 +20,13 @@ export function Fail2banView({ s }: { s: SessionState }) {
   const [busy, setBusy] = useState(false);
   const [protecting, setProtecting] = useState(false);
   const [moreJails, setMoreJails] = useState<string | null>(null);
+  // Blocks for good live in the firewall (ufw); a fail2ban ban ends after the jail's ban time.
+  const [blocks, setBlocks] = useState<BlockList | null>(null);
+  const loadBlocks = () => api.blockedAddresses(sid).then(setBlocks).catch(() => setBlocks(null));
+  useEffect(() => { void loadBlocks(); }, [sid]);
   // Bans happen on their own: look again every 20 seconds while this tab is open, and when the window comes back.
   useEffect(() => {
-    const t = setInterval(() => { if (document.visibilityState === "visible") void reload(); }, 20_000);
+    const t = setInterval(() => { if (document.visibilityState === "visible") { void reload(); void loadBlocks(); } }, 20_000);
     const on = () => { if (document.visibilityState === "visible") void reload(); };
     document.addEventListener("visibilitychange", on);
     return () => { clearInterval(t); document.removeEventListener("visibilitychange", on); };
@@ -55,6 +59,46 @@ export function Fail2banView({ s }: { s: SessionState }) {
     const ok = await confirm({ title: `Ban ${ip}?`, body: `${ip} won't be able to reach the services ${jail.name} protects for ${seconds(jail.bantime)}.`, confirmLabel: "Ban", danger: true });
     if (ok && (await run("ban", () => api.fail2banBan(sid, jail.name, ip), `${ip} banned in ${jail.name}`))) setBanIp("");
   }
+
+  /** Deny the address in the firewall until unblocked, not just for the jail's ban time. */
+  async function block(raw: string) {
+    const ip = raw.trim();
+    if (!ip) return;
+    const ok = await confirm({
+      title: `Block ${ip} permanently?`,
+      body: <>A firewall (ufw) rule will drop everything from <span className="mono">{ip}</span>, on every port, until you unblock it here. Unlike a ban, it doesn't run out and survives restarts.</>,
+      confirmLabel: "Block permanently",
+      danger: true,
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      setBlocks(await api.blockAddress(sid, ip));
+      toast({ kind: "success", title: `${ip} blocked permanently` });
+      if (ip === banIp.trim()) setBanIp("");
+    } catch (e) {
+      const err = asApiError(e);
+      toast({ kind: "error", title: "Couldn't block it", body: err.data?.output ?? err.message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function unblock(ip: string) {
+    setBusy(true);
+    try {
+      setBlocks(await api.unblockAddress(sid, ip));
+      toast({ kind: "success", title: `${ip} unblocked` });
+    } catch (e) {
+      toast({ kind: "error", title: "Couldn't unblock it", body: asApiError(e).message });
+    } finally {
+      setBusy(false);
+    }
+  }
+  const blockedNow = (ip: string) => !!blocks?.addresses.includes(ip);
+  const blockBtn = (ip: string) => blockedNow(ip)
+    ? <span className="badge" title="Blocked in the firewall until you unblock it" style={{ marginRight: 6 }}><Lock size={10} /> blocked</span>
+    : <button className="btn" disabled={busy || ip === st?.clientIp} title="Block in the firewall until you unblock it" onClick={() => void block(ip)}><Lock size={13} /> Block permanently</button>;
 
   async function start() {
     if (!tool?.unit) return;
@@ -100,7 +144,7 @@ export function Fail2banView({ s }: { s: SessionState }) {
           <div className="scroll">
             <table className="table">
               <thead><tr><th>Jail</th><th className="num">Banned now</th><th className="num">Bans in total</th><th className="num">Failures now</th><th>Watching</th></tr></thead>
-              <tbody>
+              <Rows>
                 {st.jails.map((j) => (
                   <tr key={j.name} className={`click ${jail?.name === j.name ? "sel" : ""}`} onClick={() => setSel(j.name)}>
                     <td className="mono"><b>{j.name}</b></td>
@@ -110,25 +154,44 @@ export function Fail2banView({ s }: { s: SessionState }) {
                     <td className="mono faint"><div className="cell-clip" style={{ maxWidth: 260 }} title={j.watching.join(" ")}>{j.watching.join(" ") || "—"}</div></td>
                   </tr>
                 ))}
-              </tbody>
+              </Rows>
             </table>
             {st.jails.length === 0 && <div className="empty" style={{ flex: "none" }}><p>No jails are enabled. <button className="link-btn" onClick={() => setProtecting(true)}>Protect SSH</button> turns on the sshd jail with limits you choose.</p></div>}
             <div className="section-title">Banned now{banned ? ` · ${banned}` : ""}</div>
             {banned === 0 ? <p className="faint" style={{ margin: "0 16px", fontSize: 12.5 }}>Nobody is banned right now.</p> : (
               <table className="table">
                 <thead><tr><th>Address</th><th>Jail</th><th /></tr></thead>
-                <tbody>
+                <Rows>
                   {st.jails.flatMap((j) => j.banned.map((ip) => (
                     <tr key={`${j.name}:${ip}`}>
                       <td className="mono">{ip}{ip === st.clientIp && <span className="badge amber" style={{ marginLeft: 6 }}>you</span>}</td>
                       <td className="mono faint">{j.name}</td>
-                      <td style={{ textAlign: "right" }}><button className="btn" disabled={busy} onClick={() => unban(ip, j.name)}>Unban</button></td>
+                      <td style={{ textAlign: "right" }} className="nowrap">{blockBtn(ip)} <button className="btn" disabled={busy} onClick={() => unban(ip, j.name)}>Unban</button></td>
                     </tr>
                   )))}
-                </tbody>
+                </Rows>
               </table>
             )}
-            <p className="footnote">A jail watches a log for failed logins. After <i>max retry</i> failures within <i>find time</i>, the address is banned for <i>ban time</i>.{st.clientIp && <> This connection comes from <span className="mono">{st.clientIp}</span>.</>}</p>
+            <div className="section-title">Blocked permanently{blocks?.addresses.length ? ` · ${blocks.addresses.length}` : ""}</div>
+            {!blocks ? <p className="faint" style={{ margin: "0 16px", fontSize: 12.5 }}>Couldn't read the firewall.</p>
+              : !blocks.installed ? <p className="faint" style={{ margin: "0 16px", fontSize: 12.5 }}>Blocking for good uses the firewall (ufw), which isn't installed here. Bans above end after the jail's ban time.</p>
+              : !blocks.active ? <p className="faint" style={{ margin: "0 16px", fontSize: 12.5 }}>The firewall (ufw) is off, so permanent blocks can't be enforced. Turn it on in the Firewall tab first.</p>
+              : blocks.addresses.length === 0 ? <p className="faint" style={{ margin: "0 16px", fontSize: 12.5 }}>Nothing is blocked permanently. Bans end after the jail's ban time; <i>Block permanently</i> keeps an address out until you unblock it.</p>
+              : (
+                <table className="table">
+                  <thead><tr><th>Address</th><th>Until</th><th /></tr></thead>
+                  <Rows>
+                    {blocks.addresses.map((ip) => (
+                      <tr key={ip}>
+                        <td className="mono">{ip}</td>
+                        <td className="faint">you unblock it</td>
+                        <td style={{ textAlign: "right" }}><button className="btn" disabled={busy} onClick={() => void unblock(ip)}>Unblock</button></td>
+                      </tr>
+                    ))}
+                  </Rows>
+                </table>
+              )}
+            <p className="footnote">A jail watches a log for failed logins. After <i>max retry</i> failures within <i>find time</i>, the address is banned for <i>ban time</i>, then let in again.{st.clientIp && <> This connection comes from <span className="mono">{st.clientIp}</span>.</>}</p>
           </div>
           <aside className="drawer">
             {!jail ? <div className="empty"><p>Select a jail.</p></div> : (
@@ -146,21 +209,23 @@ export function Fail2banView({ s }: { s: SessionState }) {
                 </div>
                 <div className="section-title">Banned addresses</div>
                 <div className="scroll" style={{ flex: "none", maxHeight: 280 }}>
-                  <table className="table"><tbody>
+                  <table className="table"><Rows>
                     {jail.banned.map((ip) => (
                       <tr key={ip}>
                         <td className="mono">{ip}{ip === st.clientIp && <span className="badge amber" style={{ marginLeft: 6 }}>you</span>}</td>
-                        <td style={{ textAlign: "right" }}><button className="btn" disabled={busy} onClick={() => unban(ip, jail.name)}>Unban</button></td>
+                        <td style={{ textAlign: "right" }} className="nowrap">{blockBtn(ip)} <button className="btn" disabled={busy} onClick={() => unban(ip, jail.name)}>Unban</button></td>
                       </tr>
                     ))}
-                  </tbody></table>
+                  </Rows></table>
                   {jail.banned.length === 0 && <div className="empty" style={{ flex: "none", padding: 12 }}><p>Nobody is banned in this jail.</p></div>}
                 </div>
                 <div className="section-title">Ban an address</div>
                 <div className="actions" style={{ paddingTop: 0, flexWrap: "nowrap", borderBottom: 0 }}>
                   <input className="input mono" style={{ flex: 1, width: "auto" }} placeholder="203.0.113.7" value={banIp} onChange={(e) => setBanIp(e.target.value)} onKeyDown={(e) => e.key === "Enter" && banIp.trim() && ban()} />
-                  <button className="btn danger" disabled={busy || !banIp.trim()} onClick={ban}><Ban size={13} /> Ban</button>
+                  <button className="btn danger" disabled={busy || !banIp.trim()} onClick={ban} title={`For ${seconds(jail.bantime)}`}><Ban size={13} /> Ban</button>
+                  <button className="btn danger" disabled={busy || !banIp.trim() || !blocks?.active} onClick={() => void block(banIp)} title={blocks?.active ? "Until you unblock it (firewall rule)" : "Needs the firewall (ufw) on"}><Lock size={13} /> Block permanently</button>
                 </div>
+                <p className="footnote" style={{ marginTop: 0 }}>A ban lasts {seconds(jail.bantime)}. Block permanently keeps the address out until you unblock it.</p>
               </>
             )}
           </aside>

@@ -1,6 +1,6 @@
-import { Plus, Play, ScrollText, RefreshCw, RotateCw, Search, Square, ToggleLeft, ToggleRight, Zap } from "lucide-react";
+import { Gauge, Plus, Play, ScrollText, RefreshCw, RotateCw, Search, Square, ToggleLeft, ToggleRight, Zap } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { confirm, StateDot, DrawerClose } from "../components/ui";
+import { confirm, StateDot, DrawerClose, Rows, Skeleton } from "../components/ui";
 import { api, asApiError, Service, ServiceAction, ServiceDetail } from "../lib/api";
 import { runJob, useRunningJob } from "../lib/jobs";
 import { JobProgress } from "../components/JobProgress";
@@ -9,6 +9,7 @@ import { bytes } from "../lib/format";
 import { SessionState, useStore } from "../store";
 import { useKept } from "../lib/kept";
 import { NewServiceDialog } from "./NewService";
+import { LimitsDialog } from "../components/LimitsDialog";
 
 type Filter = "all" | "running" | "failed" | "stopped";
 
@@ -21,6 +22,7 @@ export function ServicesView({ s }: { s: SessionState }) {
   const [filter, setFilter] = useKept<Filter>(`${s.info.id}:services:filter`, "running");
   const [sel, setSel] = useKept<string | null>(`${s.info.id}:services:sel`, null);
   const [creating, setCreating] = useState(false);
+  const [limitsFor, setLimitsFor] = useState<string | null>(null);
   const [detail, setDetail] = useState<ServiceDetail | null>(null);
   const [busy, setBusy] = useState<ServiceAction | null>(null);
   const job = useRunningJob(`service:${sid}`);
@@ -123,7 +125,7 @@ export function ServicesView({ s }: { s: SessionState }) {
         <div className="scroll">
           <table className="table">
             <thead><tr><th>Service</th><th>State</th><th>Boot</th><th>Description</th></tr></thead>
-            <tbody>
+            <Rows>
               {shown.map((x) => (
                 <tr key={x.unit} className={`click ${sel === x.unit ? "sel" : ""}`} onClick={() => setSel(x.unit)}>
                   <td className="mono">{x.unit.replace(".service", "")}</td>
@@ -132,8 +134,9 @@ export function ServicesView({ s }: { s: SessionState }) {
                   <td className="muted" style={{ maxWidth: 360, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{x.description}</td>
                 </tr>
               ))}
-            </tbody>
+            </Rows>
           </table>
+          {loading && list.length === 0 && <Skeleton rows={8} />}
           {!loading && shown.length === 0 && <div className="empty"><p>No {filter === "all" ? "" : filter} services{q ? " match your search" : ""}.</p></div>}
         </div>
         <aside className="drawer">
@@ -154,6 +157,7 @@ export function ServicesView({ s }: { s: SessionState }) {
                 {cur.unitFileState === "enabled"
                   ? <button className="btn ghost" disabled={!!busy || !!job} onClick={() => act("disable")}><ToggleRight size={14} /> Don't start at boot</button>
                   : cur.unitFileState === "disabled" && <button className="btn ghost" disabled={!!busy || !!job} onClick={() => act("enable")}><ToggleLeft size={14} /> Start at boot</button>}
+                {cur.unit.endsWith(".service") && <button className="btn ghost" title="Restart when it fails; cap its memory and CPU" onClick={() => setLimitsFor(cur.unit)}><Gauge size={13} /> Limits…</button>}
               </div>
               {job && <JobProgress job={job} compact />}
               <dl className="kv">
@@ -171,6 +175,7 @@ export function ServicesView({ s }: { s: SessionState }) {
           )}
         </aside>
       </div>
+      {limitsFor && <LimitsDialog s={s} unit={limitsFor} onClose={() => setLimitsFor(null)} />}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { CalendarClock, FileText, Folder, Pause, Pencil, Play, Plus, RefreshCw, Search, Trash2, Zap } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { confirm, DrawerClose, Modal, StateDot } from "../components/ui";
+import { confirm, DrawerClose, Modal, StateDot, Rows } from "../components/ui";
 import { api, asApiError, CronJob, CronPreview, CronReport, ExecOutput } from "../lib/api";
 import { useRemote } from "../lib/remote";
 import { SessionState, useStore } from "../store";
@@ -206,7 +206,7 @@ export function CronView({ s }: { s: SessionState }) {
           <div className="scroll">
             <table className="table">
               <thead><tr><th>When</th><th>Command</th><th>User</th><th className="nowrap">Next run</th><th className="nowrap">Last run</th></tr></thead>
-              <tbody>
+              <Rows>
                 {jobs.map((j) => (
                   <tr key={key(j)} className={`click ${sel === key(j) ? "sel" : ""} ${j.paused ? "dim" : ""}`} onClick={() => setSel(key(j))}>
                     <td>
@@ -222,7 +222,7 @@ export function CronView({ s }: { s: SessionState }) {
                     <td className="nowrap faint">{j.lastRun ? when(j.lastRun.replace(/([+-]\d{2})(\d{2})$/, "$1:$2"), r.serverNow) : "—"}</td>
                   </tr>
                 ))}
-              </tbody>
+              </Rows>
             </table>
             {jobs.length === 0 && <div className="empty" style={{ flex: "none" }}><div><CalendarClock size={26} className="faint" /><p>{q || filter !== "all" ? "No jobs match." : "No cron jobs yet."}</p></div></div>}
 
@@ -230,7 +230,7 @@ export function CronView({ s }: { s: SessionState }) {
               <div className="section-title">Systemd timers <span className="faint">(the newer way services schedule work, e.g. certificate renewal and updates)</span></div>
               <table className="table">
                 <thead><tr><th>Timer</th><th>Schedule</th><th>Next</th><th>Last</th><th /></tr></thead>
-                <tbody>
+                <Rows>
                   {r.timers.map((t) => (
                     <tr key={t.unit}>
                       <td title={t.description ?? ""}><span className="mono">{t.unit.replace(/\.timer$/, "")}</span></td>
@@ -243,20 +243,20 @@ export function CronView({ s }: { s: SessionState }) {
                       </td>
                     </tr>
                   ))}
-                </tbody>
+                </Rows>
               </table>
             </>}
 
             {periodic.length > 0 && <>
               <div className="section-title">Hourly, daily, weekly and monthly scripts</div>
-              <table className="table"><tbody>
+              <table className="table"><Rows>
                 {periodic.map(([period, paths]) => (
                   <tr key={period}>
                     <td style={{ width: 150 }}><a className="link" onClick={() => showFolder(sid, `/etc/cron.${period}`)}><Folder size={13} style={{ verticalAlign: -2 }} /> /etc/cron.{period}</a></td>
                     <td className="mono">{paths.map((p) => <a key={p} className="link" style={{ marginRight: 12 }} onClick={() => openFile(sid, p)}>{p.split("/").pop()}</a>)}</td>
                   </tr>
                 ))}
-              </tbody></table>
+              </Rows></table>
             </>}
             <p className="footnote">Jobs in users' crontabs are changed through the crontab command, which checks the syntax first. Jobs in /etc/crontab and /etc/cron.d are edited in their file. Paused jobs stay in the crontab, commented out.</p>
           </div>

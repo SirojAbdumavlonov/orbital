@@ -75,6 +75,13 @@ async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T
   }
 }
 
+/** Addresses blocked for good in the firewall (ufw), from the Fail2ban tab. */
+export interface BlockList {
+  installed: boolean;
+  active: boolean;
+  addresses: string[];
+}
+
 export type AuthMethod = "password" | "key" | "agent";
 export type SudoMode = "auto" | "never" | "noPassword" | "password";
 export type SecretKind = "password" | "keyPassphrase" | "sudoPassword";
@@ -541,9 +548,49 @@ export interface TunnelInfo {
   totalConnections: number;
   bytes: number;
   label: string | null;
+  /** A SOCKS5 proxy: each connection names its destination (remoteHost/remotePort unused). */
+  socks?: boolean;
   /** Why the server refused the last connection (null while it works). */
   lastError: string | null;
 }
+
+// ---------- Docker images and volumes, System, service limits ----------
+
+export interface DockerImage { id: string; reference: string | null; size: number; created: string; usedBy: string[]; running: boolean }
+export interface DockerVolume { name: string; driver: string; mountpoint: string; created: string; size: number | null; usedBy: string[]; project: string | null }
+export interface DockerStorage { installed: boolean; images: DockerImage[]; volumes: DockerVolume[]; buildCache: number | null; error: string | null }
+export type ImageAction =
+  | { kind: "pull"; reference: string }
+  | { kind: "remove"; id: string }
+  | { kind: "pruneDangling" }
+  | { kind: "pruneUnused" }
+  | { kind: "pruneBuildCache" };
+export interface ImageResult { output: string; reclaimed: number | null; storage: DockerStorage }
+
+export interface SystemSettings {
+  hostname: string;
+  hostsHasName: boolean;
+  timezone: string | null;
+  timedatectl: boolean;
+  ntp: boolean | null;
+  synchronized: boolean | null;
+  syncService: string | null;
+  now: number;
+  /** Server clock minus this computer's, in seconds. */
+  skewSecs: number | null;
+  timezones: string[];
+}
+
+export interface ServiceLimits {
+  restart?: string | null;
+  restartSec?: number | null;
+  memoryMax?: string | null;
+  cpuQuota?: string | null;
+  tasksMax?: number | null;
+  nofile?: number | null;
+  nice?: number | null;
+}
+export interface LimitsState { unit: string; ours: ServiceLimits; effective: [string, string][]; otherDropins: string[]; active: boolean }
 
 export interface SiteProbe { url: string; status: number | null; error: string | null }
 export interface SiteTest { configOk: boolean; configOutput: string; server: SiteProbe; internet: SiteProbe }
@@ -1091,7 +1138,7 @@ export interface DnsRecord {
   comment: string | null;
 }
 export interface DnsRecordInput { type: DnsType; name: string; content: string; ttl: number; proxied: boolean; priority: number | null }
-export interface ResolverAnswer { resolver: string; status: string; values: string[]; ok: boolean; error: string | null }
+export interface ResolverAnswer { resolver: string; status: string; values: string[]; ok: boolean; error: string | null; /** Seconds the resolver keeps serving this answer. */ ttl?: number | null }
 export interface DnsCheck { name: string; type: DnsType; expected: string[]; answers: ResolverAnswer[]; verified: boolean; checkedAt: string }
 
 export type TermMessage = { type: "data"; data: string } | { type: "exit"; code: number | null };
@@ -1345,6 +1392,10 @@ export const api = {
   fail2banStatus: (sessionId: string) => invoke<Fail2banStatus>("fail2ban_status", { sessionId }),
   fail2banUnban: (sessionId: string, jail: string | null, ip: string) => invoke<Fail2banStatus>("fail2ban_unban", { sessionId, jail, ip }),
   fail2banBan: (sessionId: string, jail: string, ip: string) => invoke<Fail2banStatus>("fail2ban_ban", { sessionId, jail, ip }),
+  /** Orbital's permanent blocks (ufw deny rules) and whether ufw can enforce them. */
+  blockedAddresses: (sessionId: string) => invoke<BlockList>("blocked_addresses", { sessionId }),
+  blockAddress: (sessionId: string, ip: string) => invoke<BlockList>("block_address", { sessionId, ip }),
+  unblockAddress: (sessionId: string, ip: string) => invoke<BlockList>("unblock_address", { sessionId, ip }),
   fail2banJailOptions: (sessionId: string) => invoke<JailOption[]>("fail2ban_jail_options", { sessionId }),
   fail2banSetJails: (sessionId: string, settings: JailSetting[], onProgress?: OnProgress) =>
     invoke<Fail2banStatus>("fail2ban_set_jails", { sessionId, settings, progress: progressChannel(onProgress) }),
@@ -1498,6 +1549,23 @@ export const api = {
   /** Write Orbital's sysctl file with exactly these values (empty removes it) and load it; a job. */
   kernelApply: (sessionId: string, values: Record<string, string>, onProgress?: OnProgress) =>
     invoke<KernelReport>("kernel_apply", { sessionId, values, progress: progressChannel(onProgress) }),
+  dockerStorage: (sessionId: string) => invoke<DockerStorage>("docker_storage", { sessionId }),
+  /** Pull, remove or prune images; a job. */
+  imageAction: (sessionId: string, action: ImageAction, onProgress?: OnProgress) =>
+    invoke<ImageResult>("image_action", { sessionId, action, progress: progressChannel(onProgress) }),
+  /** Delete one volume and its data; refused while a container uses it. */
+  removeVolume: (sessionId: string, name: string) => invoke<DockerStorage>("remove_volume", { sessionId, name }),
+  systemSettings: (sessionId: string) => invoke<SystemSettings>("system_settings", { sessionId }),
+  setHostname: (sessionId: string, name: string) => invoke<SystemSettings>("set_hostname", { sessionId, name }),
+  setTimezone: (sessionId: string, timezone: string) => invoke<SystemSettings>("set_timezone", { sessionId, timezone }),
+  setTimeSync: (sessionId: string, on: boolean) => invoke<SystemSettings>("set_time_sync", { sessionId, on }),
+  /** A SOCKS5 proxy on 127.0.0.1 through this server (1080 when free). */
+  openSocksProxy: (sessionId: string, localPort: number | null, label: string | null) =>
+    invoke<TunnelInfo>("open_socks_proxy", { sessionId, localPort, label }),
+  serviceLimits: (sessionId: string, unit: string) => invoke<LimitsState>("service_limits", { sessionId, unit }),
+  /** Write Orbital's limits drop-in (empty removes it); sshd needs force. A job. */
+  setServiceLimits: (sessionId: string, unit: string, limits: ServiceLimits, restart: boolean, force: boolean, onProgress?: OnProgress) =>
+    invoke<LimitsState>("set_service_limits", { sessionId, unit, limits, restart, force, progress: progressChannel(onProgress) }),
   hardenState: (sessionId: string) => invoke<HardenState>("harden_state", { sessionId }),
   /** Write Orbital's sshd drop-in with exactly these settings (empty removes it), test and reload sshd. */
   hardenSsh: (sessionId: string, choices: Record<string, string>, force: boolean) => invoke<HardenResult>("harden_ssh", { sessionId, choices, force }),

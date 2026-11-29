@@ -288,6 +288,9 @@ pub struct ResolverAnswer {
     pub values: Vec<String>,
     pub ok: bool,
     pub error: Option<String>,
+    /// Seconds this resolver keeps serving the answer it gave (its cache
+    /// time left): how long an old answer can still be seen after a change.
+    pub ttl: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -331,6 +334,18 @@ pub fn parse_doh(body: &[u8], rtype: RecordType) -> Result<(String, Vec<String>)
         })
         .unwrap_or_default();
     Ok((status, values))
+}
+
+/// The shortest TTL in a DoH answer (a CNAME chain counts too): when the
+/// resolver will next ask the domain's own servers.
+pub fn doh_ttl(body: &[u8]) -> Option<u32> {
+    let v: Value = serde_json::from_slice(body).ok()?;
+    v["Answer"]
+        .as_array()?
+        .iter()
+        .filter_map(|r| r["TTL"].as_u64())
+        .min()
+        .map(|t| t.min(u32::MAX as u64) as u32)
 }
 
 /// `all`: every expected value must be answered (checking a record).
@@ -381,16 +396,17 @@ pub async fn check(
                     return Err(Error::Other(format!("HTTP {}", resp.status())));
                 }
                 let body = resp.bytes().await.map_err(|e| Error::Other(net_error(&e)))?;
-                parse_doh(&body, rtype)
+                parse_doh(&body, rtype).map(|(st, vals)| (st, vals, doh_ttl(&body)))
             }
             .await;
             match r {
-                Ok((status, values)) => ResolverAnswer {
+                Ok((status, values, ttl)) => ResolverAnswer {
                     resolver: label.clone(),
                     ok: status == "NOERROR" && matches(rtype, expected, &values, all),
                     status,
                     values,
                     error: None,
+                    ttl,
                 },
                 Err(e) => ResolverAnswer {
                     resolver: label.clone(),
@@ -398,6 +414,7 @@ pub async fn check(
                     values: vec![],
                     ok: false,
                     error: Some(e.to_string()),
+                    ttl: None,
                 },
             }
         }
@@ -717,6 +734,13 @@ mod tests {
         assert!(validate(&t, "example.com").is_err());
         t.ttl = 300;
         assert!(!validate(&t, "example.com").unwrap().proxied, "TXT can't be proxied");
+    }
+
+    #[test]
+    fn reads_how_long_resolvers_keep_an_answer() {
+        let body = br#"{"Status":0,"Answer":[{"name":"www.example.com.","type":5,"TTL":3412,"data":"example.com."},{"name":"example.com.","type":1,"TTL":288,"data":"203.0.113.10"}]}"#;
+        assert_eq!(doh_ttl(body), Some(288));
+        assert_eq!(doh_ttl(br#"{"Status":3}"#), None);
     }
 
     #[test]

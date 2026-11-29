@@ -1,6 +1,6 @@
 import { AlertTriangle, Globe, Loader2, Pause, Pencil, Play, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { confirm, DrawerClose, Modal, Sparkline } from "../components/ui";
+import { confirm, DrawerClose, Modal, Sparkline, Rows } from "../components/ui";
 import { api, asApiError, CheckInput, CheckKind, CheckStatus, NginxConfig, UptimeRange } from "../lib/api";
 import { bounds, label, useRange } from "../lib/range";
 import { RangePicker } from "../components/RangePicker";
@@ -289,7 +289,7 @@ export function UptimeView() {
           ) : (
             <table className="table">
               <thead><tr><th>Check</th><th>Last 30</th><th title={label(range)}>Latency</th><th className="num" title={label(range)}>Up, {label(range).replace(/^Last /, "")}</th><th className="num">7 days</th><th>Last error</th><th /></tr></thead>
-              <tbody>
+              <Rows>
                 {(list ?? []).map((s) => {
                   const st = stateOf(s);
                   return (
@@ -313,7 +313,7 @@ export function UptimeView() {
                     </tr>
                   );
                 })}
-              </tbody>
+              </Rows>
             </table>
           )}
         </div>

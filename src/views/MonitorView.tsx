@@ -373,6 +373,7 @@ export function MonitorView({ s }: { s: SessionState }) {
       <section className="panel span-7">
         <h4>Disks</h4>
         <DiskForecast profileId={s.profile.id} />
+        <div className="panel-table">
         <table className="table">
           <thead><tr><th>Mount</th><th>Device</th><th style={{ width: "30%" }}>Used</th><th className="num">Free</th><th title="Over the last 7 days">Growth</th></tr></thead>
           <tbody>
@@ -393,6 +394,7 @@ export function MonitorView({ s }: { s: SessionState }) {
             })}
           </tbody>
         </table>
+        </div>
       </section>
 
       <section className="panel span-5">

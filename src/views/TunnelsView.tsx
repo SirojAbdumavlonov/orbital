@@ -1,4 +1,5 @@
-import { ArrowRight, Cable, Copy, Plug, X } from "lucide-react";
+import { ArrowRight, Cable, Copy, Globe, Plug, X } from "lucide-react";
+import { Rows } from "../components/ui";
 import { useEffect, useMemo, useState } from "react";
 import { api, asApiError, ListeningPort, TunnelInfo } from "../lib/api";
 import { bytes } from "../lib/format";
@@ -20,7 +21,7 @@ export const KNOWN_PORTS: Record<number, { name: string; hint: string; web?: boo
   8025: { name: "Mailpit / MailHog", hint: "Open", web: true },
 };
 
-const address = (t: TunnelInfo) => (KNOWN_PORTS[t.remotePort]?.web ? `http://localhost:${t.localPort}` : `127.0.0.1:${t.localPort}`);
+const address = (t: TunnelInfo) => t.socks ? `127.0.0.1:${t.localPort}` : (KNOWN_PORTS[t.remotePort]?.web ? `http://localhost:${t.localPort}` : `127.0.0.1:${t.localPort}`);
 
 function copy(text: string) {
   navigator.clipboard?.writeText(text).catch(() => {});
@@ -79,6 +80,21 @@ export function TunnelsView({ s }: { s: SessionState }) {
     setBusy(false);
   }
 
+  async function openSocks() {
+    setBusy(true);
+    try {
+      const t = await api.openSocksProxy(sid, null, "SOCKS proxy");
+      copy(`127.0.0.1:${t.localPort}`);
+      setTunnels((x) => [...x, t]);
+      toast({ kind: "success", title: `SOCKS proxy on 127.0.0.1:${t.localPort}`, body: "Copied. Set it as a SOCKS5 proxy in a browser or app, and its traffic goes out from this server." });
+    } catch (e) {
+      toast({ kind: "error", title: "Couldn't start the proxy", body: asApiError(e).message });
+    } finally {
+      setBusy(false);
+    }
+  }
+  const socks = tunnels.find((t) => t.socks);
+
   async function close(t: TunnelInfo) {
     await api.closeTunnel(t.id).catch((e) => toast({ kind: "error", title: "Couldn't close the tunnel", body: asApiError(e).message }));
     setTunnels((x) => x.filter((y) => y.id !== t.id));
@@ -98,18 +114,34 @@ export function TunnelsView({ s }: { s: SessionState }) {
         <p className="footnote" style={{ marginTop: 4 }}>
           Example: a container started with <span className="mono">-p 127.0.0.1:8080:8080</span> is only reachable on the server. Forward 8080 → 8080 and open <span className="mono">http://localhost:8080</span> here.
         </p>
+        <div className="section-title">Browse through this server</div>
+        <div className="socks-row">
+          <Globe size={16} className="faint" />
+          <p>
+            A SOCKS5 proxy on this computer: a browser or app set to use it reaches websites, and machines on the server's private network, as if it were on the server.
+            For admin pages that only allow the server's address, or a private network behind it.
+          </p>
+          {socks
+            ? <span className="mono ok-text nowrap">On at 127.0.0.1:{socks.localPort}</span>
+            : <button className="btn" disabled={busy} onClick={() => void openSocks()}><Globe size={13} /> Start proxy</button>}
+        </div>
+        {socks && (
+          <p className="footnote" style={{ marginTop: 0 }}>
+            Try it: <span className="mono">curl --socks5-hostname 127.0.0.1:{socks.localPort} https://ifconfig.me</span> prints the server's address. In Firefox: Settings → Network settings → Manual proxy → SOCKS host 127.0.0.1, port {socks.localPort}, SOCKS v5, and tick "Proxy DNS".
+          </p>
+        )}
         <div className="section-title">Forwarded now</div>
         {tunnels.length === 0 ? (
           <div className="empty" style={{ flex: "none", padding: 18 }}><div><Cable size={24} className="faint" /><p>Nothing forwarded yet. Use the form above, or pick a port the server listens on below.</p></div></div>
         ) : (
           <table className="table">
             <thead><tr><th>On your computer</th><th /><th>On the server</th><th className="num">Connections</th><th className="num">Traffic</th><th /></tr></thead>
-            <tbody>
+            <Rows>
               {tunnels.map((t) => (
                 <tr key={t.id}>
                   <td><b className="mono">{address(t)}</b>{t.label && <div className="faint" style={{ fontSize: 12 }}>{KNOWN_PORTS[t.remotePort]?.hint ?? "Use"} this address</div>}</td>
                   <td style={{ width: 20 }}><ArrowRight size={14} className="faint" /></td>
-                  <td className="mono muted">{t.remoteHost}:{t.remotePort}{t.label && <div className="faint" style={{ fontSize: 12, fontFamily: "var(--sans)" }}>{t.label}</div>}{t.lastError && <div className="bad-text" style={{ fontSize: 12, fontFamily: "var(--sans)", whiteSpace: "normal" }}>Not working: {t.lastError}</div>}</td>
+                  <td className="mono muted">{t.socks ? <span>any address <span className="faint" style={{ fontFamily: "var(--sans)" }}>(SOCKS5)</span></span> : `${t.remoteHost}:${t.remotePort}`}{t.label && !t.socks && <div className="faint" style={{ fontSize: 12, fontFamily: "var(--sans)" }}>{t.label}</div>}{t.lastError && <div className="bad-text" style={{ fontSize: 12, fontFamily: "var(--sans)", whiteSpace: "normal" }}>Not working: {t.lastError}</div>}</td>
                   <td className="num">{t.openConnections} open <span className="faint">/ {t.totalConnections}</span></td>
                   <td className="num muted">{bytes(t.bytes)}</td>
                   <td className="nowrap" style={{ textAlign: "right" }}>
@@ -118,7 +150,7 @@ export function TunnelsView({ s }: { s: SessionState }) {
                   </td>
                 </tr>
               ))}
-            </tbody>
+            </Rows>
           </table>
         )}
 

@@ -1,6 +1,6 @@
 import { KeyRound, Lock, LockOpen, Plus, RefreshCw, Search, ShieldCheck, Trash2, UserPlus } from "lucide-react";
 import { useMemo, useState } from "react";
-import { confirm, DrawerClose, Modal, StateDot } from "../components/ui";
+import { confirm, DrawerClose, Modal, StateDot, Rows } from "../components/ui";
 import { api, asApiError, NewUser, UserAccount, UserChange, UsersReport } from "../lib/api";
 import { useRemote, withSafetyOverride } from "../lib/remote";
 import { SessionState, useStore } from "../store";
@@ -229,7 +229,7 @@ export function UsersView({ s }: { s: SessionState }) {
           <div className="scroll">
             <table className="table">
               <thead><tr><th>User</th><th>Groups</th><th>Shell</th><th>Sign-in</th><th className="num">Keys</th></tr></thead>
-              <tbody>
+              <Rows>
                 {list.map((u) => {
                   const st = status(u);
                   return (
@@ -245,7 +245,7 @@ export function UsersView({ s }: { s: SessionState }) {
                     </tr>
                   );
                 })}
-              </tbody>
+              </Rows>
             </table>
             {list.length === 0 && <div className="empty" style={{ flex: "none" }}><p>No accounts match.</p></div>}
           </div>

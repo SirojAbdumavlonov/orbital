@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Animated } from "./ui";
 import { CheckCircle2, CircleSlash, ListChecks, Loader2, Square, XCircle } from "lucide-react";
 import { stopJob, useJobs } from "../lib/jobs";
 import { goTo, reachable } from "../store";
@@ -45,7 +46,7 @@ export function JobsMenu() {
             <span className="spacer" />
             {jobs.some((j) => j.status !== "running") && <button className="link" onClick={clear}>Clear finished</button>}
           </div>
-          <ul>
+          <Animated as="ul">
             {jobs.map((j) => {
               const Icon = j.status === "running" ? Loader2 : j.status === "done" ? CheckCircle2 : j.status === "stopped" ? CircleSlash : XCircle;
               const canGo = reachable(j.loc);
@@ -77,7 +78,7 @@ export function JobsMenu() {
                 </li>
               );
             })}
-          </ul>
+          </Animated>
         </div>
       )}
     </div>

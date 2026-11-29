@@ -500,6 +500,76 @@ pub fn rule_args(r: &UfwRuleInput) -> Result<String> {
     Ok(out)
 }
 
+// ---------- blocking an address for good ----------
+
+/// The comment on rules made by "Block permanently" (Fail2ban tab), so they
+/// can be listed and removed again.
+pub const BLOCK_COMMENT: &str = "Blocked by Orbital";
+
+/// Where the firewall stands for permanent blocks.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BlockList {
+    /// ufw is installed.
+    pub installed: bool,
+    /// ufw is on, so a block takes effect.
+    pub active: bool,
+    /// Addresses blocked by Orbital, newest rule first as ufw lists them.
+    pub addresses: Vec<String>,
+}
+
+fn block_ip(ip: &str) -> Result<IpAddr> {
+    ip.trim()
+        .parse()
+        .map_err(|_| Error::InvalidInput(format!("{ip:?} is not an IP address")))
+}
+
+/// Deny everything from `ip`, placed before every other rule (an earlier
+/// `allow 22` would otherwise still let it in). `prepend` keeps IPv6 rules
+/// in their own section; ufw older than 0.36 lacks it, so IPv4 falls back to
+/// `insert 1`.
+pub fn block_command(ip: &str) -> Result<String> {
+    let ip = block_ip(ip)?;
+    let rule = format!("deny from {} comment {}", quote(&ip.to_string()), quote(BLOCK_COMMENT));
+    Ok(if ip.is_ipv4() {
+        format!("ufw prepend {rule} 2>&1 || ufw insert 1 {rule}")
+    } else {
+        format!("ufw prepend {rule}")
+    })
+}
+
+pub fn unblock_command(ip: &str) -> Result<String> {
+    let ip = block_ip(ip)?;
+    Ok(format!("ufw delete deny from {}", quote(&ip.to_string())))
+}
+
+/// The addresses Orbital blocked, from the live rules.
+pub fn blocked(st: &UfwStatus) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for r in &st.rules {
+        let ours = r.comment.as_deref() == Some(BLOCK_COMMENT);
+        let whole = r.to.trim_end_matches(" (v6)").trim() == "Anywhere";
+        if ours
+            && whole
+            && matches!(r.action.as_str(), "DENY" | "REJECT")
+            && r.direction != "OUT"
+            && block_ip(&r.from).is_ok()
+            && !out.contains(&r.from)
+        {
+            out.push(r.from.clone());
+        }
+    }
+    out
+}
+
+pub fn block_list(installed: bool, st: Option<&UfwStatus>) -> BlockList {
+    BlockList {
+        installed,
+        active: st.is_some_and(|s| s.active),
+        addresses: st.map(blocked).unwrap_or_default(),
+    }
+}
+
 /// The rules after `ufw <rule>` as ufw really applies it: a rule for the same
 /// target (same `to`, `from` and direction, whatever its action) is *updated in
 /// place* ("Rule updated"), IPv6 twin included; only a new target is appended.
@@ -554,6 +624,54 @@ impl SshSession {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn blocks_an_address_before_every_rule_and_lists_it() {
+        let c = block_command(" 203.0.113.7 ").unwrap();
+        assert_eq!(
+            c,
+            "ufw prepend deny from 203.0.113.7 comment 'Blocked by Orbital' 2>&1 || ufw insert 1 deny from 203.0.113.7 comment 'Blocked by Orbital'"
+        );
+        assert_eq!(
+            block_command("2001:db8::5").unwrap(),
+            "ufw prepend deny from 2001:db8::5 comment 'Blocked by Orbital'"
+        );
+        assert!(block_command("203.0.113.7; reboot").is_err());
+        assert!(block_command("10.0.0.0/8").is_err(), "one address, not a network");
+        assert_eq!(unblock_command("203.0.113.7").unwrap(), "ufw delete deny from 203.0.113.7");
+        let st = UfwStatus {
+            active: true,
+            rules: [
+                "Anywhere                   DENY IN     203.0.113.7                # Blocked by Orbital",
+                "22/tcp                     ALLOW IN    Anywhere",
+                "Anywhere                   DENY IN     198.51.100.9",
+                "80/tcp                     DENY IN     198.51.100.4               # Blocked by Orbital",
+                "Anywhere (v6)              DENY IN     2001:db8::5                # Blocked by Orbital",
+            ]
+            .iter()
+            .enumerate()
+            .filter_map(|(i, l)| parse_rule_line(i as u32 + 1, l))
+            .collect(),
+            ..Default::default()
+        };
+        assert_eq!(blocked(&st), ["203.0.113.7", "2001:db8::5"]);
+        let l = block_list(true, Some(&st));
+        assert!(l.installed && l.active);
+        assert_eq!(block_list(false, None).addresses.len(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn block_commands_are_valid_sh() {
+        for s in [
+            block_command("203.0.113.7").unwrap(),
+            block_command("2001:db8::5").unwrap(),
+            unblock_command("203.0.113.7").unwrap(),
+        ] {
+            let o = std::process::Command::new("sh").arg("-n").arg("-c").arg(&s).output().unwrap();
+            assert!(o.status.success(), "{s}");
+        }
+    }
+
     use super::*;
 
     const ACTIVE: &str = "@@verbose

@@ -3,7 +3,7 @@ import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { Download, Pause, Play, RefreshCw, SkipBack, Trash2, Video } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { confirm } from "../components/ui";
+import { confirm, Skeleton } from "../components/ui";
 import { api, asApiError, RecordingInfo } from "../lib/api";
 import { bytes } from "../lib/format";
 import { useSettings } from "../lib/settings";
@@ -198,7 +198,7 @@ export function RecordingsView() {
               <div className="drawer-head"><h3 className="mono" style={{ wordBreak: "break-all" }}>{cur.title}</h3><div className="muted">{new Date(cur.started * 1000).toLocaleString()} · pauses over {IDLE_LIMIT} s are shortened</div></div>
               <Player key={cur.name} cast={cast} />
             </>
-          ) : <div className="empty"><p>{sel ? "Loading…" : "Pick a recording to play it."}</p></div>}
+          ) : (sel ? <Skeleton rows={6} /> : <div className="empty"><p>Pick a recording to play it.</p></div>)}
         </aside>
       </div>
     </div>

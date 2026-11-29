@@ -706,6 +706,21 @@ pub async fn fail2ban_protect(
 }
 
 #[tauri::command]
+pub async fn blocked_addresses(engine: Eng<'_>, session_id: String) -> R<orbital_core::firewall::BlockList> {
+    engine.blocked_addresses(&session_id).await
+}
+
+#[tauri::command]
+pub async fn block_address(engine: Eng<'_>, session_id: String, ip: String) -> R<orbital_core::firewall::BlockList> {
+    engine.block_address(&session_id, &ip).await
+}
+
+#[tauri::command]
+pub async fn unblock_address(engine: Eng<'_>, session_id: String, ip: String) -> R<orbital_core::firewall::BlockList> {
+    engine.unblock_address(&session_id, &ip).await
+}
+
+#[tauri::command]
 pub async fn fail2ban_ban(engine: Eng<'_>, session_id: String, jail: String, ip: String) -> R<Fail2banStatus> {
     engine.fail2ban_ban(&session_id, &jail, &ip).await
 }
@@ -1812,4 +1827,80 @@ pub async fn create_timer(
 #[tauri::command]
 pub async fn remove_timer(engine: Eng<'_>, session_id: String, name: String) -> R<()> {
     engine.remove_timer(&session_id, &name).await
+}
+
+// ---------- Docker images and volumes ----------
+
+#[tauri::command]
+pub async fn docker_storage(engine: Eng<'_>, session_id: String) -> R<orbital_core::images::Storage> {
+    engine.docker_storage(&session_id).await
+}
+
+#[tauri::command]
+pub async fn image_action(
+    engine: Eng<'_>,
+    session_id: String,
+    action: orbital_core::images::ImageAction,
+    progress: Channel<ProgressEvent>,
+) -> R<orbital_core::engine::ImageResult> {
+    progress::run_job(progress.id(), sink(progress), engine.image_action(&session_id, &action)).await
+}
+
+#[tauri::command]
+pub async fn remove_volume(engine: Eng<'_>, session_id: String, name: String) -> R<orbital_core::images::Storage> {
+    engine.remove_volume(&session_id, &name).await
+}
+
+// ---------- System: name, time zone, time sync ----------
+
+#[tauri::command]
+pub async fn system_settings(engine: Eng<'_>, session_id: String) -> R<orbital_core::system::SystemSettings> {
+    engine.system_settings(&session_id).await
+}
+
+#[tauri::command]
+pub async fn set_hostname(engine: Eng<'_>, session_id: String, name: String) -> R<orbital_core::system::SystemSettings> {
+    engine.set_hostname(&session_id, &name).await
+}
+
+#[tauri::command]
+pub async fn set_timezone(engine: Eng<'_>, session_id: String, timezone: String) -> R<orbital_core::system::SystemSettings> {
+    engine.set_timezone(&session_id, &timezone).await
+}
+
+#[tauri::command]
+pub async fn set_time_sync(engine: Eng<'_>, session_id: String, on: bool) -> R<orbital_core::system::SystemSettings> {
+    engine.set_time_sync(&session_id, on).await
+}
+
+// ---------- SOCKS proxy ----------
+
+#[tauri::command]
+pub async fn open_socks_proxy(engine: Eng<'_>, session_id: String, local_port: Option<u16>, label: Option<String>) -> R<TunnelInfo> {
+    engine.open_socks_proxy(&session_id, local_port, label).await
+}
+
+// ---------- service limits ----------
+
+#[tauri::command]
+pub async fn service_limits(engine: Eng<'_>, session_id: String, unit: String) -> R<orbital_core::limits::LimitsState> {
+    engine.service_limits(&session_id, &unit).await
+}
+
+#[tauri::command]
+pub async fn set_service_limits(
+    engine: Eng<'_>,
+    session_id: String,
+    unit: String,
+    limits: orbital_core::limits::Limits,
+    restart: bool,
+    force: bool,
+    progress: Channel<ProgressEvent>,
+) -> R<orbital_core::limits::LimitsState> {
+    progress::run_job(
+        progress.id(),
+        sink(progress),
+        engine.set_service_limits(&session_id, &unit, &limits, restart, force),
+    )
+    .await
 }

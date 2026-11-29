@@ -1,6 +1,7 @@
 import { AlertTriangle, Truck, Cable, SquareTerminal, ArrowDownWideNarrow, ArrowUpNarrowWide, Braces, Download, FileCode2, Pause, Pencil, Play, RefreshCw, RotateCw, ScrollText, Search, Square, Trash2, Upload } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
-import { confirm, StateDot, DrawerClose } from "../components/ui";
+import { ReactNode, useEffect, useMemo, useState } from "react";
+import { DockerImages } from "./DockerImages";
+import { confirm, StateDot, DrawerClose, Skeleton } from "../components/ui";
 import { Modal } from "../components/ui";
 import { api, asApiError, ComposeAction, ComposeTarget, Container, ContainerAction, ContainerStats, ExecOutput } from "../lib/api";
 import { crashFacts, explain } from "../lib/containerCrash";
@@ -101,6 +102,20 @@ function ComposePane({ s, inspect }: { s: SessionState; inspect: any }) {
 }
 
 export function DockerView({ s }: { s: SessionState }) {
+  const [mode, setMode] = useKept<"containers" | "storage">(`${s.info.id}:docker:mode`, "containers");
+  if (!s.info.dockerVersion) {
+    return <div className="empty"><div><h3>Docker isn't available on this server</h3><p>Orbital looks for the <span className="mono">docker</span> command. Install Docker Engine, or add {s.profile.username} to the <span className="mono">docker</span> group, then reconnect.</p></div></div>;
+  }
+  const modeSwitch = (
+    <div className="segmented" aria-label="Show">
+      <button className={mode === "containers" ? "on" : ""} onClick={() => setMode("containers")}>Containers</button>
+      <button className={mode === "storage" ? "on" : ""} onClick={() => setMode("storage")}>Images & volumes</button>
+    </div>
+  );
+  return mode === "storage" ? <DockerImages s={s} modeSwitch={modeSwitch} /> : <ContainersView s={s} modeSwitch={modeSwitch} />;
+}
+
+function ContainersView({ s, modeSwitch }: { s: SessionState; modeSwitch: ReactNode }) {
   const sid = s.info.id;
   const job = useRunningJob(`container:${sid}`);
   const [list, setList] = useState<Container[]>([]);
@@ -218,13 +233,10 @@ export function DockerView({ s }: { s: SessionState }) {
     }
   }
 
-  if (!s.info.dockerVersion) {
-    return <div className="empty"><div><h3>Docker isn't available on this server</h3><p>Orbital looks for the <span className="mono">docker</span> command. Install Docker Engine, or add {s.profile.username} to the <span className="mono">docker</span> group, then reconnect.</p></div></div>;
-  }
-
   return (
     <div className="view">
       <div className="toolbar">
+        {modeSwitch}
         <div className="search"><Search size={14} /><input className="input" placeholder="Find a container or image" value={q} onChange={(e) => setQ(e.target.value)} /></div>
         <div className="segmented" aria-label="Show containers">
           {([["all", `All ${list.length}`], ["running", `Running ${counts.running}`], ["stopped", `Stopped ${counts.stopped}`], ["paused", `Paused ${counts.paused}`]] as [StateFilter, string][]).map(([id, label]) => (
@@ -266,6 +278,7 @@ export function DockerView({ s }: { s: SessionState }) {
               </tbody>
             ))}
           </table>
+          {loading && list.length === 0 && <Skeleton rows={6} />}
           {!loading && list.length === 0 && !error && <div className="empty"><p>No containers on this server yet.</p></div>}
           {list.length > 0 && groups.length === 0 && <div className="empty" style={{ flex: "none" }}><p>No containers match.</p></div>}
           <p className="footnote">Docker {s.info.dockerVersion} · {counts.running} of {list.length} running</p>

@@ -6,7 +6,7 @@ import {
 import { isMac, KEYS, mod } from "../lib/platform";
 import Editor, { DiffEditor, DiffOnMount, OnMount } from "@monaco-editor/react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { confirm, Modal } from "../components/ui";
+import { confirm, Modal, Skeleton } from "../components/ui";
 import { FindReport, api, asApiError, FileEntry, SafeWriteReport } from "../lib/api";
 import { runJob, useRunningJob } from "../lib/jobs";
 import { JobProgress } from "../components/JobProgress";
@@ -482,7 +482,7 @@ function PickSourceDialog({ s, initial, onClose, onPick }: { s: SessionState; in
       </div>
       <div className="folder-pick tall" role="listbox" aria-multiselectable="true" aria-label="Files and folders">
         {dir !== "/" && <button className="folder-row" onClick={() => setDir(up)}><FolderUp size={13} /> ..</button>}
-        {!list && !err && <div className="faint" style={{ padding: "6px 8px" }}>Loading…</div>}
+        {!list && !err && <Skeleton rows={6} className="compact" />}
         {here.map((f) => (
           <div key={f.path} role="option" aria-selected={chosen.has(f.path)} className={`folder-row ${chosen.has(f.path) ? "on" : ""}`} onClick={() => toggle(f)} onDoubleClick={() => f.kind === "dir" && setDir(f.path)}>
             <input type="checkbox" checked={chosen.has(f.path)} onChange={() => toggle(f)} onClick={(e) => e.stopPropagation()} aria-label={`Send ${f.name}`} />
@@ -972,7 +972,7 @@ function VersionsDialog({ s, file, onClose, onRestored }: { s: SessionState; fil
           <div className="versions-diff">
             <div className="versions-labels"><span>That version</span><span>Now in the editor</span></div>
             {content === null
-              ? <div className="empty"><p>Loading…</p></div>
+              ? <Skeleton rows={10} />
               : <DiffEditor theme={monacoTheme} original={content} modified={file.content} language={languageFor(file.path)} keepCurrentOriginalModel keepCurrentModifiedModel
                   onMount={(ed) => (diffRef.current = ed)}
                   options={{ readOnly: true, renderSideBySide: true, useInlineViewWhenSpaceIsLimited: false, minimap: { enabled: false }, fontFamily: "JetBrains Mono", fontSize: 12.5, automaticLayout: true, scrollBeyondLastLine: false }} />}

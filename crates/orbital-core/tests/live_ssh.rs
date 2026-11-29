@@ -951,6 +951,42 @@ async fn sudo_session(engine: &Engine, e: &Env) -> orbital_core::engine::Session
 /// Needs ufw installed and on, with incoming allowed by default so the test
 /// can't cut the machine off (CI sets this up). Opt in with ORBITAL_IT_UFW=1.
 #[tokio::test]
+async fn addresses_are_blocked_permanently_and_unblocked() {
+    let Some(e) = env() else { return };
+    if std::env::var("ORBITAL_IT_UFW").is_err() || std::env::var("ORBITAL_IT_NO_PASSWORD").is_ok() {
+        eprintln!("skipped: set ORBITAL_IT_UFW=1 on a disposable machine with ufw");
+        return;
+    }
+    let engine = engine();
+    let s = sudo_session(&engine, &e).await;
+    let before = engine.blocked_addresses(&s.id).await.unwrap();
+    assert!(before.installed && before.active, "CI turns ufw on before this test");
+    assert!(engine.block_address(&s.id, "203.0.113.7; reboot").await.is_err());
+    // The connection's own address is refused with no override.
+    // This connection's own address (loopback in CI, the bridge in Docker) is refused.
+    let o = engine
+        .run_command(&s.id, "printf '%s' \"${SSH_CONNECTION%% *}\"", false)
+        .await
+        .unwrap();
+    let own = o.stdout.trim().to_string();
+    let err = engine.block_address(&s.id, &own).await.unwrap_err();
+    assert!(matches!(err, orbital_core::Error::PreflightFailed { .. }), "{own}: {err}");
+    let after = engine.block_address(&s.id, "203.0.113.77").await.unwrap();
+    assert!(after.addresses.contains(&"203.0.113.77".to_string()), "{after:?}");
+    let st = engine.ufw_status(&s.id).await.unwrap();
+    assert!(
+        st.rules[0].raw.contains("203.0.113.77"),
+        "placed before every other rule: {:?}",
+        st.rules.first()
+    );
+    let v6 = engine.block_address(&s.id, "2001:db8::77").await.unwrap();
+    assert!(v6.addresses.contains(&"2001:db8::77".to_string()), "{v6:?}");
+    engine.unblock_address(&s.id, "203.0.113.77").await.unwrap();
+    let gone = engine.unblock_address(&s.id, "2001:db8::77").await.unwrap();
+    assert!(!gone.addresses.iter().any(|a| a.ends_with("::77") || a.ends_with(".77")));
+}
+
+#[tokio::test]
 async fn ufw_rules_add_change_delete_and_lockout_guard() {
     use orbital_core::firewall::{UfwAction, UfwDirection, UfwProtocol, UfwRuleInput, UfwRuleRef};
     let Some(e) = env() else { return };
@@ -3345,4 +3381,210 @@ async fn root_only_files_copy_between_servers_and_download() {
         .run_command(&a.id, &format!("rm -rf {src_dir} {dst_dir}"), true)
         .await
         .unwrap();
+}
+
+/// SOCKS proxy: a SOCKS5 client reaches the SSH server itself through it, by
+/// address and by name; a bad name never reaches the server.
+#[tokio::test]
+async fn socks_proxy_reaches_hosts_through_the_server() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let Some(e) = env() else { return };
+    let Some(input) = key_profile(&e) else { return };
+    let engine = engine();
+    let p = engine.create_profile(input).unwrap();
+    let s = connect(&engine, &p.id, None).await;
+    let t = engine.open_socks_proxy(&s.id, None, None).await.unwrap();
+    assert!(t.socks);
+    for target in [vec![1u8, 127, 0, 0, 1], {
+        let mut v = vec![3u8, 9];
+        v.extend_from_slice(b"localhost");
+        v
+    }] {
+        let mut sock = tokio::net::TcpStream::connect(("127.0.0.1", t.local_port)).await.unwrap();
+        sock.write_all(&[5, 1, 0]).await.unwrap();
+        let mut ans = [0u8; 2];
+        sock.read_exact(&mut ans).await.unwrap();
+        assert_eq!(ans, [5, 0]);
+        let mut req = vec![5, 1, 0];
+        req.extend(target);
+        req.extend_from_slice(&e.port.to_be_bytes());
+        sock.write_all(&req).await.unwrap();
+        let mut rep = [0u8; 10];
+        tokio::time::timeout(Duration::from_secs(10), sock.read_exact(&mut rep))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(rep[1], 0, "connected");
+        let mut banner = [0u8; 8];
+        tokio::time::timeout(Duration::from_secs(10), sock.read_exact(&mut banner))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&banner, b"SSH-2.0-");
+    }
+    // Nothing listens on port 1: the proxy says so (reply code not 0).
+    let mut sock = tokio::net::TcpStream::connect(("127.0.0.1", t.local_port)).await.unwrap();
+    sock.write_all(&[5, 1, 0, 5, 1, 0, 1, 127, 0, 0, 1, 0, 1]).await.unwrap();
+    let mut rep = [0u8; 12];
+    tokio::time::timeout(Duration::from_secs(10), sock.read_exact(&mut rep))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_ne!(rep[3], 0, "refused");
+    engine.close_tunnel(&t.id).await.unwrap();
+    engine.disconnect(&s.id).await.unwrap();
+}
+
+/// System tab: reads the name and time zone, refuses bad values, sets the time
+/// zone to the one it has (nothing changes) and back through UTC.
+#[tokio::test]
+async fn system_settings_read_and_time_zone_set() {
+    let Some(e) = env() else { return };
+    if std::env::var("ORBITAL_IT_USERS").is_err() || std::env::var("ORBITAL_IT_NO_PASSWORD").is_ok() {
+        eprintln!("skipped: set ORBITAL_IT_USERS=1 on a disposable machine");
+        return;
+    }
+    let engine = engine();
+    let s = sudo_session(&engine, &e).await;
+    let st = engine.system_settings(&s.id).await.unwrap();
+    assert!(!st.hostname.is_empty() && st.now > 0, "{st:?}");
+    assert!(
+        st.skew_secs.is_some_and(|d| d.abs() < 120),
+        "a container shares this machine's clock: {st:?}"
+    );
+    assert!(
+        st.timezones.iter().any(|z| z == "UTC" || z == "Etc/UTC"),
+        "{} zones",
+        st.timezones.len()
+    );
+    assert!(engine.set_hostname(&s.id, "bad name;id").await.is_err());
+    assert!(engine.set_timezone(&s.id, "../../etc/passwd").await.is_err());
+    assert!(
+        engine.set_timezone(&s.id, "Mars/Olympus").await.is_err(),
+        "unknown zones are refused on the server"
+    );
+    let before = st.timezone.clone().unwrap_or_else(|| "UTC".into());
+    let utc = engine.set_timezone(&s.id, "UTC").await.unwrap();
+    assert!(matches!(utc.timezone.as_deref(), Some("UTC") | Some("Etc/UTC")), "{utc:?}");
+    let back = engine.set_timezone(&s.id, &before).await.unwrap();
+    assert_eq!(back.timezone.as_deref(), Some(before.as_str()));
+    // The same name again: on a container the kernel may refuse (no CAP_SYS_ADMIN);
+    // either way the name stays and /etc/hosts resolves it afterwards.
+    match engine.set_hostname(&s.id, &st.hostname).await {
+        Ok(r) => assert!(r.hosts_has_name && r.hostname == st.hostname, "{r:?}"),
+        Err(err) => eprintln!("renaming refused here: {err}"),
+    }
+    engine.disconnect(&s.id).await.unwrap();
+}
+
+/// Images and volumes: an unused volume is listed and removed, one a
+/// container uses is refused, bad names and ids never reach Docker.
+#[tokio::test]
+async fn docker_volumes_listed_guarded_and_removed() {
+    use orbital_core::images::ImageAction;
+    let Some(e) = env() else { return };
+    if std::env::var("ORBITAL_IT_NO_PASSWORD").is_ok() {
+        return;
+    }
+    let engine = engine();
+    let s = sudo_session(&engine, &e).await;
+    if s.docker_version.is_none() {
+        eprintln!("skipped: no Docker here");
+        return;
+    }
+    let vol = format!("orbital-it-vol-{}", std::process::id());
+    engine
+        .run_command(&s.id, &format!("docker volume create {vol} >/dev/null"), true)
+        .await
+        .unwrap()
+        .check()
+        .unwrap();
+    let st = engine.docker_storage(&s.id).await.unwrap();
+    let v = st.volumes.iter().find(|v| v.name == vol).expect("listed");
+    assert!(v.used_by.is_empty() && v.size.is_some(), "{v:?}");
+    assert!(engine.remove_volume(&s.id, "-f").await.is_err());
+    assert!(engine.remove_volume(&s.id, "orbital-it-no-such-volume").await.is_err());
+    assert!(engine
+        .image_action(&s.id, &ImageAction::Remove { id: "nginx;id".into() })
+        .await
+        .is_err());
+    assert!(engine
+        .image_action(&s.id, &ImageAction::Pull { reference: "$(id)".into() })
+        .await
+        .is_err());
+    engine.image_action(&s.id, &ImageAction::PruneDangling).await.unwrap();
+    let after = engine.remove_volume(&s.id, &vol).await.unwrap();
+    assert!(!after.volumes.iter().any(|v| v.name == vol));
+    engine.disconnect(&s.id).await.unwrap();
+}
+
+/// Service limits: written as Orbital's drop-in, in effect after the restart,
+/// refused for sshd without force, and removed again.
+#[tokio::test]
+async fn service_limits_are_written_applied_and_removed() {
+    use orbital_core::limits::Limits;
+    use orbital_core::units::{Restart, ServiceSpec};
+    let Some(e) = env() else { return };
+    if std::env::var("ORBITAL_IT_USERS").is_err() || std::env::var("ORBITAL_IT_NO_PASSWORD").is_ok() {
+        eprintln!("skipped: set ORBITAL_IT_USERS=1 on a disposable machine with systemd");
+        return;
+    }
+    let engine = engine();
+    let s = sudo_session(&engine, &e).await;
+    if !s.has_systemd {
+        eprintln!("skipped: no systemd here");
+        return;
+    }
+    let name = format!("orbital-it-limits-{}", std::process::id());
+    let spec = ServiceSpec {
+        name: name.clone(),
+        description: "Orbital limits test".into(),
+        command: "while true; do sleep 30; done".into(),
+        workdir: None,
+        user: None,
+        restart: Restart::No,
+        env: vec![],
+    };
+    engine.create_service(&s.id, &spec).await.unwrap();
+    let unit = format!("{name}.service");
+    let wanted = Limits {
+        restart: Some("on-failure".into()),
+        restart_sec: Some(3),
+        memory_max: Some("256M".into()),
+        cpu_quota: Some("50%".into()),
+        nofile: Some(4096),
+        ..Default::default()
+    };
+    let st = engine.set_service_limits(&s.id, &unit, &wanted, true, false).await.unwrap();
+    assert_eq!(st.ours.memory_max.as_deref(), Some("256M"));
+    let eff: HashMap<_, _> = st.effective.iter().cloned().collect();
+    assert_eq!(eff.get("MemoryMax").map(String::as_str), Some("268435456"), "{eff:?}");
+    assert_eq!(eff.get("Restart").map(String::as_str), Some("on-failure"));
+    assert_eq!(eff.get("LimitNOFILE").map(String::as_str), Some("4096"));
+    let ssh = if engine
+        .service_limits(&s.id, "ssh")
+        .await
+        .map(|x| x.effective.is_empty())
+        .unwrap_or(true)
+    {
+        "sshd"
+    } else {
+        "ssh"
+    };
+    assert!(matches!(
+        engine.set_service_limits(&s.id, ssh, &wanted, false, false).await,
+        Err(Error::PreflightFailed { .. })
+    ));
+    let bad = Limits {
+        memory_max: Some("1M".into()),
+        ..Default::default()
+    };
+    assert!(engine.set_service_limits(&s.id, &unit, &bad, false, false).await.is_err());
+    let gone = engine
+        .set_service_limits(&s.id, &unit, &Limits::default(), true, false)
+        .await
+        .unwrap();
+    assert!(gone.ours.is_empty());
+    engine.remove_service(&s.id, &name).await.unwrap();
+    engine.disconnect(&s.id).await.unwrap();
 }

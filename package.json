@@ -14,8 +14,10 @@
     "release": "node scripts/release.mjs"
   },
   "dependencies": {
+    "@floating-ui/dom": "^1.6.13",
     "@fontsource/ibm-plex-sans": "^5.1.0",
     "@fontsource/jetbrains-mono": "^5.1.0",
+    "@formkit/auto-animate": "^0.8.2",
     "@monaco-editor/react": "^4.7.0",
     "@number-flow/react": "^0.6.2",
     "@radix-ui/react-dialog": "^1.3.1",

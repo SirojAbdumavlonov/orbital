@@ -4,6 +4,22 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+### Added
+- **Docker images and volumes** (Docker tab → Images & volumes): every image and volume with its size and the containers that use it, plus the build cache. Pull an image, remove one, or clean up untagged or all unused images and the build cache, with the space freed shown afterwards. Volumes hold data, so they're deleted one at a time, only when no container uses them, after typing the name; Show files opens one to look at or download.
+- **System tab** (from the "+" menu): change the server's name (`/etc/hosts` follows, so sudo keeps resolving it), its time zone (with a preview of the time there), and whether its clock is kept in sync. It also warns when the server's clock is off from yours.
+- **Browse through a server** (Port forwarding tab → Start proxy): a SOCKS5 proxy on this computer. A browser or app set to use it reaches websites, and machines on the server's private network, as if it were on the server. It listens on 127.0.0.1 only.
+- **Service limits** (Services → Limits…): restart a service when it fails, cap its memory and CPU, and set how many processes and open files it may have. Saved as Orbital's own settings file beside the unit (the unit file isn't touched), checked by systemd (the old file comes back if it refuses), and applied with a restart if you choose. Limits on the SSH service need "lock me out" typed first.
+- **Block an address permanently** (Fail2ban tab): a Fail2ban ban ends after the jail's ban time (10 minutes by default), after which the address disappears from the list. Block permanently adds a firewall (ufw) rule ahead of all others that keeps the address out on every port until you unblock it, and the tab lists these blocks. This connection's own address can't be blocked; it needs ufw installed and on.
+- **New website's DNS step says why an old address still shows**: when resolvers still return a previous server's address (often for `www.`), it names that address and how long they will keep it cached (the record's TTL), and what to check if it doesn't change after that.
+
+### Changed
+- **Smoother interface**: the selection in every switch (like Running / Failed / All) and the line under the current tab slide to what you pick. Pages fade in as you switch tabs, dialogs open with a soft spring over a blurred background, and rows in lists such as services, firewall rules, bans and port forwards slide in and out instead of jumping. Buttons respond to a press, and fields glow when focused.
+- **Tooltips appear quickly beside what they explain**, styled like the rest of Orbital instead of the system's late plain ones, and show at once while you move along a toolbar. Keyboard focus shows them too.
+- **Loading shows the shape of what's coming** (shimmering lines) in Services, Docker, Files, the System tab and recordings, instead of an empty page or "Loading…". With "Reduce motion" on in your system settings, all animation is turned off.
+
+### Fixed
+- **Monitor's panels spilled over each other in a small window**: the Disks table ran into the Uptime panel. Panels now stack by the room Monitor really has (not the screen's width), and a wide table scrolls inside its panel.
+
 ## 1.12.1 (2026-11-28)
 
 ### Added

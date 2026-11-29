@@ -52,8 +52,11 @@ use tokio::sync::{Mutex, RwLock};
 
 #[path = "engine_advanced.rs"]
 mod advanced;
+#[path = "engine_more.rs"]
+mod more;
 #[path = "engine_notify.rs"]
 mod notify_calls;
+pub use more::ImageResult;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

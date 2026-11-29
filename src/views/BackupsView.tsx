@@ -1,7 +1,7 @@
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { Archive, Database, Download, Folder, Pencil, Play, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { confirm, Modal } from "../components/ui";
+import { confirm, Modal, Rows } from "../components/ui";
 import { api, asApiError, BackupJob, BackupStatus, DbKind, RestoreTo } from "../lib/api";
 import { bytes, relativeTime } from "../lib/format";
 import { runJob, useRunningJob } from "../lib/jobs";
@@ -156,7 +156,7 @@ export function BackupsView({ s }: { s: SessionState }) {
                 )}
                 {open === j.id && (
                   <table className="table backup-files">
-                    <tbody>
+                    <Rows>
                       {st.files.map((f) => (
                         <tr key={f.path}>
                           <td className="mono">{f.path.split("/").pop()}</td>
@@ -168,7 +168,7 @@ export function BackupsView({ s }: { s: SessionState }) {
                           </td>
                         </tr>
                       ))}
-                    </tbody>
+                    </Rows>
                   </table>
                 )}
               </div>

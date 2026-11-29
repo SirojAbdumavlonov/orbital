@@ -1,0 +1,248 @@
+//! Engine calls for Docker images and volumes, the System tab (name, time
+//! zone, time sync), the SOCKS proxy and service limits. A child module of
+//! `engine`, so it uses the same audit plumbing.
+
+use super::*;
+use crate::images::{self, ImageAction, Storage};
+use crate::limits::{self, Limits, LimitsState};
+use crate::system::{self, SystemSettings};
+
+const SHORT: std::time::Duration = std::time::Duration::from_secs(60);
+/// Pulls and prunes of large images.
+const LONG: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageResult {
+    pub output: String,
+    /// Bytes freed, for prunes.
+    pub reclaimed: Option<u64>,
+    pub storage: Storage,
+}
+
+impl Engine {
+    // ---------- Docker images and volumes ----------
+
+    pub async fn docker_storage(&self, sid: &str) -> Result<Storage> {
+        let s = self.session(sid).await?;
+        let (o, _) = s.exec_inspect(images::SCRIPT).await?;
+        Ok(images::parse(&o.stdout))
+    }
+
+    /// A docker command for the images/volumes calls, recorded like container actions.
+    async fn docker_audited(&self, s: &SshSession, action: &str, target: &str, args: &str) -> Result<ExecOutput> {
+        match progress::with_output(s.docker_for(args, LONG)).await {
+            Ok((cmd, o)) => {
+                self.record_exec(s, Category::Docker, action, target, &cmd, &o);
+                Ok(o)
+            }
+            Err(e) => {
+                self.record_error(s, Category::Docker, action, target, None, &e);
+                Err(e)
+            }
+        }
+    }
+
+    pub async fn image_action(&self, sid: &str, a: &ImageAction) -> Result<ImageResult> {
+        let s = self.session(sid).await?;
+        let (action, target) = images::describe(a);
+        let args = images::action_args(a).map_err(|e| self.refused_as(&s, Category::Docker, action, &target, e))?;
+        progress::step(match a {
+            ImageAction::Pull { reference } => format!("Pulling {reference} …"),
+            ImageAction::Remove { .. } => "Removing the image …".into(),
+            _ => "Cleaning up …".into(),
+        });
+        let o = self.docker_audited(&s, action, &target, &args).await?;
+        if !o.ok() {
+            let text = o.combined();
+            let why = if text.contains("being used") || text.contains("conflict") {
+                "a container uses this image; remove the container first (Docker tab)".to_string()
+            } else if text.contains("pull access denied") || text.contains("not found") || text.contains("manifest unknown") {
+                format!("the registry has no image called {target}, or it needs a login (docker login on the server)")
+            } else {
+                text.trim().to_string()
+            };
+            return Err(Error::Remote {
+                code: o.exit_code,
+                stderr: why,
+            });
+        }
+        Ok(ImageResult {
+            reclaimed: images::reclaimed(&o.stdout),
+            output: o.stdout,
+            storage: self.docker_storage(sid).await?,
+        })
+    }
+
+    /// Remove one volume and the data in it. Refused while any container,
+    /// running or stopped, uses it.
+    pub async fn remove_volume(&self, sid: &str, name: &str) -> Result<Storage> {
+        let s = self.session(sid).await?;
+        const ACTION: &str = "docker.volume.rm";
+        let args = images::volume_rm_args(name).map_err(|e| self.refused_as(&s, Category::Docker, ACTION, name, e))?;
+        let st = self.docker_storage(sid).await?;
+        match st.volumes.iter().find(|v| v.name == name) {
+            None => {
+                return Err(self.refused_as(
+                    &s,
+                    Category::Docker,
+                    ACTION,
+                    name,
+                    Error::NotFound(format!("there is no volume called {name}")),
+                ))
+            }
+            Some(v) if !v.used_by.is_empty() => {
+                let e = Error::InvalidInput(format!(
+                    "{} uses this volume; remove the container first, or its data would be gone while it still needs it",
+                    v.used_by.join(", ")
+                ));
+                return Err(self.refused_as(&s, Category::Docker, ACTION, name, e));
+            }
+            Some(_) => {}
+        }
+        self.docker_audited(&s, ACTION, name, &args).await?.check()?;
+        self.docker_storage(sid).await
+    }
+
+    // ---------- System: name, time zone, time sync ----------
+
+    pub async fn system_settings(&self, sid: &str) -> Result<SystemSettings> {
+        let s = self.session(sid).await?;
+        let (o, _) = s.exec_inspect(system::SCRIPT).await?;
+        let mut st = system::parse(&o.stdout);
+        if st.now > 0 {
+            st.skew_secs = Some(st.now - chrono::Utc::now().timestamp());
+        }
+        Ok(st)
+    }
+
+    pub async fn set_hostname(&self, sid: &str, name: &str) -> Result<SystemSettings> {
+        let s = self.session(sid).await?;
+        let cmd = system::hostname_command(name).map_err(|e| self.refused_as(&s, Category::Config, "system.hostname", name, e))?;
+        self.system_exec(&s, "system.hostname", name.trim(), &cmd, SHORT).await?.check()?;
+        self.system_settings(sid).await
+    }
+
+    pub async fn set_timezone(&self, sid: &str, tz: &str) -> Result<SystemSettings> {
+        let s = self.session(sid).await?;
+        let cmd = system::timezone_command(tz).map_err(|e| self.refused_as(&s, Category::Config, "system.timezone", tz, e))?;
+        self.system_exec(&s, "system.timezone", tz.trim(), &cmd, SHORT).await?.check()?;
+        self.system_settings(sid).await
+    }
+
+    pub async fn set_time_sync(&self, sid: &str, on: bool) -> Result<SystemSettings> {
+        let s = self.session(sid).await?;
+        let o = self
+            .system_exec(&s, "system.ntp", if on { "on" } else { "off" }, system::ntp_command(on), SHORT)
+            .await?;
+        if !o.ok() {
+            let text = o.combined();
+            return Err(match system::ntp_hint(&text) {
+                Some(h) => Error::InvalidInput(h.into()),
+                None => Error::Remote {
+                    code: o.exit_code,
+                    stderr: text.trim().to_string(),
+                },
+            });
+        }
+        self.system_settings(sid).await
+    }
+
+    // ---------- SOCKS proxy ----------
+
+    /// A SOCKS5 proxy on 127.0.0.1 through this server (port 1080 when free).
+    pub async fn open_socks_proxy(&self, sid: &str, local_port: Option<u16>, label: Option<String>) -> Result<TunnelInfo> {
+        let s = self.session(sid).await?;
+        let r = async {
+            let listener = match local_port {
+                Some(_) => tunnels::bind_local(local_port, 0).await?,
+                None => tunnels::bind_local(None, tunnels::SOCKS_PORT).await?,
+            };
+            let mut t = tunnels::start_socks(s.clone(), listener, label)?;
+            t.info.session_id = sid.to_string();
+            Ok::<_, Error>(t)
+        }
+        .await;
+        let target = format!(
+            "localhost:{} → SOCKS proxy",
+            r.as_ref().map(|t| t.info.local_port).unwrap_or(local_port.unwrap_or(0))
+        );
+        match r {
+            Ok(t) => {
+                self.record(
+                    Some(&s),
+                    NewEvent {
+                        category: Some(Category::Connection),
+                        action: "tunnel.socks".into(),
+                        target: Some(target),
+                        ..Default::default()
+                    },
+                );
+                let info = t.info();
+                self.tunnels.lock().await.insert(info.id.clone(), t);
+                Ok(info)
+            }
+            Err(e) => {
+                self.record_error(&s, Category::Connection, "tunnel.socks", &target, None, &e);
+                Err(e)
+            }
+        }
+    }
+
+    // ---------- service limits ----------
+
+    pub async fn service_limits(&self, sid: &str, unit: &str) -> Result<LimitsState> {
+        let s = self.session(sid).await?;
+        let unit = limits::unit_name(unit)?;
+        let (o, _) = s.exec_inspect(&limits::state_script(&unit)).await?;
+        Ok(limits::parse_state(&unit, &o.stdout))
+    }
+
+    /// Write Orbital's limits drop-in for `unit` with exactly `wanted` (none
+    /// removes it). sshd and the login services need `force`: a cap that
+    /// kills them ends every SSH login.
+    pub async fn set_service_limits(&self, sid: &str, unit: &str, wanted: &Limits, restart: bool, force: bool) -> Result<LimitsState> {
+        let s = self.session(sid).await?;
+        const ACTION: &str = "service.limits";
+        let unit = limits::unit_name(unit).map_err(|e| self.refused_as(&s, Category::Service, ACTION, unit, e))?;
+        let l = limits::validate(wanted).map_err(|e| self.refused_as(&s, Category::Service, ACTION, &unit, e))?;
+        if limits::risky(&unit) && !l.is_empty() && !force {
+            let e = Error::PreflightFailed {
+                check: "your access".into(),
+                output: format!(
+                    "{unit} carries SSH logins (or the sessions behind them): if a limit stops or kills it, nobody can log in until the server is rebooted from your provider's console."
+                ),
+            };
+            return Err(self.refused_as(&s, Category::Service, ACTION, &unit, e));
+        }
+        let content = limits::render(&l);
+        let script = limits::apply_script(&unit, l.is_empty(), restart);
+        let sent = s.privileged_command(&script);
+        let input = (!l.is_empty()).then_some(content.as_bytes());
+        progress::step(format!("Writing the limits for {unit} …"));
+        let o = match progress::with_output(s.exec_privileged_with(&script, input, SHORT)).await {
+            Ok(o) => {
+                self.record_exec(&s, Category::Service, ACTION, &unit, &sent, &o);
+                o
+            }
+            Err(e) => {
+                self.record_error(&s, Category::Service, ACTION, &unit, Some(sent), &e);
+                return Err(e);
+            }
+        };
+        if !o.ok() {
+            return Err(Error::Remote {
+                code: o.exit_code,
+                stderr: match o.exit_code {
+                    3 => "a limits file Orbital didn't write is in the way; change it in the editor".into(),
+                    4 => format!(
+                        "systemd refused the limits, so the previous ones were put back:\n{}",
+                        o.stderr.trim()
+                    ),
+                    _ => o.combined().trim().to_string(),
+                },
+            });
+        }
+        self.service_limits(sid, &unit).await
+    }
+}

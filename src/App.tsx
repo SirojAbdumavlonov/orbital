@@ -63,6 +63,9 @@ import { ApacheView, HaproxyView } from "./views/WebServerViews";
 import { UsersView } from "./views/UsersView";
 import { SshKeysView } from "./views/SshKeysView";
 import { SecurityAuditView } from "./views/SecurityAuditView";
+import { SystemView } from "./views/SystemView";
+import { Tooltips } from "./components/Tooltips";
+import { useGlide } from "./lib/glide";
 import { KernelView } from "./views/KernelView";
 import { ProcessesView } from "./views/ProcessesView";
 import { DisksView } from "./views/DisksView";
@@ -115,6 +118,7 @@ const TOOL_VIEWS: Record<string, (p: { s: SessionState }) => JSX.Element> = {
   sshkeys: SshKeysView,
   secaudit: SecurityAuditView,
   kernel: KernelView,
+  system: SystemView,
   processes: ProcessesView,
   disks: DisksView,
   packages: PackagesView,
@@ -228,6 +232,7 @@ export default function App() {
   const sidebarHidden = useSettings((x) => x.sidebarHidden);
   usePanelResizing();
   useZoom();
+  useGlide();
   useFailedPolling();
   useRememberFolders((f) => useStore.subscribe(f));
   useFleetUpdates();
@@ -298,6 +303,7 @@ export default function App() {
     <Toasts />
     <CommandMenu />
     <ContextMenuHost />
+    <Tooltips />
     <ShortcutSheet />
     <StatsPrompt />
     <WhatsNewDialog />

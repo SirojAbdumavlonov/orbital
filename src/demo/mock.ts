@@ -79,6 +79,11 @@ const dnsOut = ({ zone: _z, at: _a, ...r }: any) => ({ ...r });
 const DOH = [["Cloudflare 1.1.1.1", 4000], ["Google 8.8.8.8", 12000]] as const;
 function dnsCheck(name: string, type: string, expected: string[], any = false) {
   const norm = (v: string) => v.replace(/\.$/, "").toLowerCase();
+  // "www.moved.example.org": resolvers still have the previous server's address cached.
+  if (name === "www.moved.example.org") {
+    const answers = DOH.map(([resolver], i) => ({ resolver, status: "NOERROR", values: ["198.51.100.4"], ok: false, error: null, ttl: 2400 - i * 700 }));
+    return { name, type, expected, answers, verified: false, checkedAt: new Date().toISOString() };
+  }
   const answers = DOH.map(([resolver, delay]) => {
     const recs = dnsRecs.filter((r) => r.name === name && Date.now() - r.at >= delay);
     const values = recs.filter((r) => r.type === type).map((r) => (r.proxied ? (type === "A" ? "104.21.48.12" : "2606:4700:3033::6815:300c") : type === "MX" ? `${r.priority} ${r.content}` : r.content));
@@ -409,6 +414,7 @@ const ufw = () => ({
 });
 const lockout = { kind: "PreflightFailed", message: "Pre-flight check failed", data: { check: "SSH access", output: "After this change the firewall would block SSH on port 22 from 203.0.113.9, which would cut off this connection and lock you out. Allow port 22 first." } };
 const banned: Record<string, string[]> = { sshd: ["45.155.205.233", "193.32.162.81", "218.92.0.112"], "nginx-http-auth": [] };
+let demoBlocked: string[] = ["198.51.100.23"];
 const f2b = () => ({
   version: "1.0.2", running: true, error: null, clientIp: "203.0.113.9",
   jails: [
@@ -618,6 +624,41 @@ const cloud: Record<string, [string, number, boolean][]> = {
 };
 const storageListing = (tree: Record<string, [string, number, boolean][]>, path: string) =>
   (tree[path] ?? []).map(([name, size, dir]) => ({ name, path: `${path === "/" ? "" : path}/${name}`, kind: dir ? "dir" : "file", size, mode: "", modeOctal: 0, mtime: dir ? null : now() - 3600 * 7, uid: null, gid: null, owner: null, group: null, hidden: name.startsWith(".") }));
+
+// ---- Docker images and volumes, System, service limits ----
+const hex = (c: string) => "sha256:" + c.repeat(64);
+let demoImages: any[] = [
+  { id: hex("1"), reference: "registry.example.com/shop-api:2.14.0", size: 412_000_000, created: "3 days ago", usedBy: ["shop-api-1", "shop-worker-1"], running: true },
+  { id: hex("2"), reference: "grafana/grafana:11.3.0", size: 498_000_000, created: "7 weeks ago", usedBy: ["grafana"], running: true },
+  { id: hex("3"), reference: null, size: 405_000_000, created: "2 weeks ago", usedBy: [], running: false },
+  { id: hex("4"), reference: "grafana/loki:3.2.1", size: 81_000_000, created: "7 weeks ago", usedBy: ["loki"], running: true },
+  { id: hex("5"), reference: "nginx:1.27-alpine", size: 47_900_000, created: "2 months ago", usedBy: ["shop-web-1"], running: true },
+  { id: hex("6"), reference: "flyway/flyway:10", size: 352_000_000, created: "5 months ago", usedBy: ["migrate-once"], running: false },
+  { id: hex("7"), reference: "node:20-alpine", size: 137_000_000, created: "4 months ago", usedBy: [], running: false },
+  { id: hex("8"), reference: null, size: 398_000_000, created: "1 month ago", usedBy: [], running: false },
+];
+let demoVolumes: any[] = [
+  { name: "shop_pgdata", driver: "local", mountpoint: "/var/lib/docker/volumes/shop_pgdata/_data", created: "2026-03-02T10:00:00Z", size: 2_340_000_000, usedBy: ["shop-api-1"], project: "shop" },
+  { name: "observability_grafana", driver: "local", mountpoint: "/var/lib/docker/volumes/observability_grafana/_data", created: "2026-10-10T10:00:00Z", size: 58_000_000, usedBy: ["grafana"], project: "observability" },
+  { name: "observability_loki", driver: "local", mountpoint: "/var/lib/docker/volumes/observability_loki/_data", created: "2026-10-10T10:00:00Z", size: 1_120_000_000, usedBy: ["loki"], project: "observability" },
+  { name: "old_redis_data", driver: "local", mountpoint: "/var/lib/docker/volumes/old_redis_data/_data", created: "2025-12-01T10:00:00Z", size: 12_400_000, usedBy: [], project: null },
+  { name: "4c7e1f0a9b2d", driver: "local", mountpoint: "/var/lib/docker/volumes/4c7e1f0a9b2d/_data", created: "2026-06-01T10:00:00Z", size: 4096, usedBy: [], project: null },
+];
+let demoBuildCache = 1_480_000_000;
+const demoStorage = () => ({ installed: true, images: demoImages.map((i) => ({ ...i })), volumes: demoVolumes.map((v) => ({ ...v })), buildCache: demoBuildCache, error: null });
+let demoSystem: any = { hostname: "prod-web-01", hostsHasName: true, timezone: "Asia/Tashkent", timedatectl: true, ntp: true, synchronized: true, syncService: "systemd-timesyncd", skewSecs: 0 };
+const ZONES = ["Africa/Cairo", "America/Chicago", "America/Los_Angeles", "America/New_York", "America/Sao_Paulo", "Asia/Dubai", "Asia/Kolkata", "Asia/Singapore", "Asia/Tashkent", "Asia/Tokyo", "Australia/Sydney", "Europe/Berlin", "Europe/Istanbul", "Europe/London", "Europe/Moscow", "Europe/Paris", "UTC"];
+const systemNow = () => ({ ...demoSystem, now: Math.floor(Date.now() / 1000) + demoSystem.skewSecs, timezones: ZONES });
+const demoLimits: Record<string, any> = { "shop-api.service": { restart: "on-failure", restartSec: 5, memoryMax: "1G" } };
+function limitsState(unit: string) {
+  const l = demoLimits[unit] ?? {};
+  const mem = l.memoryMax ? String(Number(String(l.memoryMax).replace(/[^\d]/g, "")) * (String(l.memoryMax).endsWith("G") ? 1024 ** 3 : 1024 ** 2)) : "infinity";
+  const cpu = l.cpuQuota ? `${Number(String(l.cpuQuota).replace("%", "")) * 10}ms` : "infinity";
+  return {
+    unit, ours: l, active: true, otherDropins: unit === "nginx.service" ? ["/usr/lib/systemd/system/nginx.service.d/10-hardening.conf"] : [],
+    effective: [["Restart", l.restart ?? "no"], ["RestartUSec", `${l.restartSec ?? 0.1}s`], ["MemoryMax", mem], ["CPUQuotaPerSecUSec", cpu], ["TasksMax", String(l.tasksMax ?? 4915)], ["LimitNOFILE", String(l.nofile ?? 524288)], ["Nice", String(l.nice ?? 0)]],
+  };
+}
 
 // ---- tunnels, logs, deploys ----
 let tunnels: any[] = [{ id: "tn1", sessionId: "s-p1", localPort: 5432, remoteHost: "127.0.0.1", remotePort: 5432, openConnections: 1, totalConnections: 6, bytes: 4.2 * 1024 * 1024, label: "PostgreSQL" }];
@@ -914,6 +955,62 @@ export function install() {
         return null;
       }
       case "list_dir": return args.sessionId === "s-p4" ? storageListing(storage, args.path) : args.sessionId === "s-p5" ? storageListing(cloud, args.path) : listing(args.path);
+      case "docker_storage": await new Promise((r) => setTimeout(r, 400)); return demoStorage();
+      case "image_action": {
+        const a = args.action;
+        if (a.kind === "pull") {
+          await progress(args.progress, [[0, "step", `Pulling ${a.reference} …`], [500, "line", `${a.reference.split(":")[1] ?? "latest"}: Pulling from library/${a.reference.split(":")[0]}`], [700, "line", "a2318d6c47ec: Pull complete"], [500, "line", `Status: Downloaded newer image for ${a.reference.includes(":") ? a.reference : a.reference + ":latest"}`]]);
+          const ref = a.reference.includes(":") ? a.reference : `${a.reference}:latest`;
+          if (!demoImages.some((i) => i.reference === ref)) demoImages = [{ id: hex(String.fromCharCode(97 + demoImages.length)), reference: ref, size: 96_000_000, created: "Less than a second ago", usedBy: [], running: false }, ...demoImages];
+          return { output: "", reclaimed: null, storage: demoStorage() };
+        }
+        await progress(args.progress, [[0, "step", a.kind === "remove" ? "Removing the image …" : "Cleaning up …"], [600, "line", "Deleted: sha256:…"]]);
+        let freed = 0;
+        const drop = (keep: (i: any) => boolean) => { const gone = demoImages.filter((i) => !keep(i)); freed = gone.reduce((n, i) => n + i.size, 0); demoImages = demoImages.filter(keep); };
+        if (a.kind === "remove") drop((i) => i.id !== a.id);
+        if (a.kind === "pruneDangling") drop((i) => i.reference || i.usedBy.length);
+        if (a.kind === "pruneUnused") drop((i) => i.usedBy.length);
+        if (a.kind === "pruneBuildCache") { freed = demoBuildCache; demoBuildCache = 0; }
+        return { output: "", reclaimed: a.kind === "remove" ? null : freed, storage: demoStorage() };
+      }
+      case "remove_volume": {
+        const v = demoVolumes.find((x) => x.name === args.name);
+        if (!v) throw { kind: "NotFound", message: `there is no volume called ${args.name}` };
+        if (v.usedBy.length) throw { kind: "InvalidInput", message: `${v.usedBy.join(", ")} uses this volume; remove the container first, or its data would be gone while it still needs it` };
+        await new Promise((r) => setTimeout(r, 500));
+        demoVolumes = demoVolumes.filter((x) => x.name !== args.name);
+        return demoStorage();
+      }
+      case "system_settings": await new Promise((r) => setTimeout(r, 300)); return systemNow();
+      case "set_hostname": {
+        const n = String(args.name).trim().toLowerCase();
+        if (!/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/.test(n)) throw { kind: "InvalidInput", message: "a server name has letters, digits and hyphens (e.g. web-1 or web-1.example.com), no spaces" };
+        await new Promise((r) => setTimeout(r, 500));
+        demoSystem = { ...demoSystem, hostname: n, hostsHasName: true };
+        return systemNow();
+      }
+      case "set_timezone": {
+        if (!ZONES.includes(args.timezone)) throw { kind: "Remote", message: `this server has no time zone called ${args.timezone}` };
+        await new Promise((r) => setTimeout(r, 500));
+        demoSystem = { ...demoSystem, timezone: args.timezone };
+        return systemNow();
+      }
+      case "set_time_sync": await new Promise((r) => setTimeout(r, 500)); demoSystem = { ...demoSystem, ntp: args.on, synchronized: args.on }; return systemNow();
+      case "open_socks_proxy": {
+        if (tunnels.some((t) => t.socks && t.sessionId === args.sessionId)) throw { kind: "InvalidInput", message: "port 1080 on this Mac is not available" };
+        const t = { id: "tn" + (tunnels.length + 2), sessionId: args.sessionId, localPort: args.localPort ?? 1080, remoteHost: "", remotePort: 0, openConnections: 0, totalConnections: 0, bytes: 0, label: args.label ?? null, socks: true, lastError: null };
+        tunnels = [...tunnels, t];
+        return t;
+      }
+      case "service_limits": await new Promise((r) => setTimeout(r, 300)); return limitsState(args.unit);
+      case "set_service_limits": {
+        const empty = Object.values(args.limits).every((v) => v == null || v === "");
+        if (["ssh.service", "sshd.service"].includes(args.unit) && !empty && !args.force) throw { kind: "PreflightFailed", message: "pre-flight check failed", data: { check: "your access", output: `${args.unit} carries SSH logins (or the sessions behind them): if a limit stops or kills it, nobody can log in until the server is rebooted from your provider's console.` } };
+        await progress(args.progress, [[0, "step", `Writing the limits for ${args.unit} …`], [600, "line", "systemctl daemon-reload"], ...(args.restart ? [[500, "line", `systemctl try-restart -- ${args.unit}`]] as [number, "line", string][] : [])]);
+        if (empty) delete demoLimits[args.unit];
+        else demoLimits[args.unit] = Object.fromEntries(Object.entries(args.limits).filter(([, v]) => v != null && v !== ""));
+        return limitsState(args.unit);
+      }
       case "list_tunnels": return tunnels.map((t) => ({ ...t }));
       case "open_tunnel": {
         if (args.remotePort === 9443) throw { kind: "InvalidInput", message: `Invalid input: nothing answers on ${args.remoteHost}:9443 on the server: is the program running, and listening on that address?` };
@@ -1437,6 +1534,15 @@ export function install() {
       case "ufw_set_enabled": ufwActive = args.enabled; return ufw();
       case "fail2ban_status": return f2b();
       case "fail2ban_unban": for (const j of Object.keys(banned)) if (!args.jail || args.jail === j) banned[j] = banned[j].filter((x) => x !== args.ip); return f2b();
+      case "blocked_addresses": return { installed: true, active: true, addresses: demoBlocked };
+      case "block_address":
+        if (args.ip === "203.0.113.9") throw { ...lockout, data: { check: "SSH access", output: "203.0.113.9 is the address this connection comes from; blocking it would lock you out." } };
+        if (!/^[0-9a-f.:]+$/i.test(args.ip.trim())) throw { kind: "InvalidInput", message: `"${args.ip}" is not an IP address` };
+        if (!demoBlocked.includes(args.ip.trim())) demoBlocked.unshift(args.ip.trim());
+        return { installed: true, active: true, addresses: demoBlocked };
+      case "unblock_address":
+        demoBlocked = demoBlocked.filter((x) => x !== args.ip);
+        return { installed: true, active: true, addresses: demoBlocked };
       case "fail2ban_ban":
         if (args.ip === "203.0.113.9") throw { ...lockout, data: { check: "SSH access", output: "203.0.113.9 is the address this connection comes from; banning it would lock you out." } };
         banned[args.jail] = [...banned[args.jail], args.ip]; return f2b();

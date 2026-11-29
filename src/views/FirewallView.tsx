@@ -1,6 +1,6 @@
 import { Pencil, Plus, Power, RefreshCw, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { confirm, Modal } from "../components/ui";
+import { confirm, Modal, Rows } from "../components/ui";
 import { api, asApiError, UfwRule, UfwRuleInput, UfwStatus } from "../lib/api";
 import { useRemote, withSafetyOverride } from "../lib/remote";
 import { SessionState, useStore } from "../store";
@@ -197,9 +197,9 @@ export function FirewallView({ s }: { s: SessionState }) {
             The firewall is off, so every listening port is reachable. The rules below take effect when you turn it on. Orbital checks first that they still let SSH in on port {sshPort}.
           </div>
           <div className="section-title">Rules waiting to apply ({st.added.length})</div>
-          <table className="table"><tbody>
+          <table className="table"><Rows>
             {st.added.map((a, i) => <tr key={i}><td className="mono">ufw {a}</td></tr>)}
-          </tbody></table>
+          </Rows></table>
           {st.added.length === 0 && <div className="empty" style={{ flex: "none" }}><p>No rules yet. Add one for SSH before turning the firewall on.</p></div>}
         </div>
       )}
@@ -207,7 +207,7 @@ export function FirewallView({ s }: { s: SessionState }) {
         <div className="scroll">
           <table className="table">
             <thead><tr><th style={{ width: 40 }}>#</th><th>Port or app</th><th>Action</th><th>From</th><th>Note</th><th style={{ width: 70 }} /></tr></thead>
-            <tbody>
+            <Rows>
               {st.rules.map((r) => {
                 const editable = toInput(r, st.apps);
                 return (
@@ -225,7 +225,7 @@ export function FirewallView({ s }: { s: SessionState }) {
                   </tr>
                 );
               })}
-            </tbody>
+            </Rows>
           </table>
           {st.rules.length === 0 && <div className="empty" style={{ flex: "none" }}><p>No rules: everything follows the default policy ({st.defaultIncoming ?? "deny"} incoming).</p></div>}
           <p className="footnote">Rules are checked from the top. Traffic no rule matches follows the default policy. Changes that would block SSH on port {sshPort} for this connection are stopped before they are sent.</p>

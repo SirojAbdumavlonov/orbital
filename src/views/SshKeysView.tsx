@@ -1,6 +1,6 @@
 import { Copy, KeyRound, Laptop, Lock, Plus, RefreshCw, ShieldAlert, Trash2, Upload } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { confirm, Modal } from "../components/ui";
+import { confirm, Modal, Rows } from "../components/ui";
 import { api, asApiError, AuthorizedKey, AuthorizedKeys, LocalKey } from "../lib/api";
 import { useRemote, withSafetyOverride } from "../lib/remote";
 import { isSsh, SessionState, useStore } from "../store";
@@ -217,7 +217,7 @@ export function SshKeysView({ s }: { s: SessionState }) {
         {data && data.keys.length > 0 && (
           <table className="table">
             <thead><tr><th>Key</th><th>Type</th><th>Fingerprint</th><th /></tr></thead>
-            <tbody>
+            <Rows>
               {data.keys.map((k) => (
                 <tr key={k.line}>
                   <td>
@@ -236,7 +236,7 @@ export function SshKeysView({ s }: { s: SessionState }) {
                   </td>
                 </tr>
               ))}
-            </tbody>
+            </Rows>
           </table>
         )}
 
@@ -247,7 +247,7 @@ export function SshKeysView({ s }: { s: SessionState }) {
         {local.length === 0 && <p className="footnote">No key pairs in ~/.ssh yet. Make one to sign in without a password.</p>}
         {local.length > 0 && (
           <table className="table">
-            <tbody>
+            <Rows>
               {local.map((k) => (
                 <tr key={k.fingerprint}>
                   <td>
@@ -264,7 +264,7 @@ export function SshKeysView({ s }: { s: SessionState }) {
                   </td>
                 </tr>
               ))}
-            </tbody>
+            </Rows>
           </table>
         )}
         <p className="footnote">Changes rewrite <span className="mono">~/.ssh/authorized_keys</span> in one step (written beside it, then moved over it) and go into the activity log with each key's fingerprint. Orbital won't remove the last key this computer signs in with unless you confirm you understand you may be locked out.</p>

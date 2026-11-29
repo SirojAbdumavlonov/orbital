@@ -9,6 +9,58 @@ use std::collections::BTreeMap;
 const APPLY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
 impl Engine {
+    // ---------- blocking an address for good (Fail2ban tab) ----------
+
+    /// Orbital's permanent blocks and whether ufw can enforce them.
+    pub async fn blocked_addresses(&self, sid: &str) -> Result<crate::firewall::BlockList> {
+        let s = self.session(sid).await?;
+        match s.ufw_status().await {
+            Ok(st) => Ok(crate::firewall::block_list(true, Some(&st))),
+            Err(Error::NotFound(_)) => Ok(crate::firewall::block_list(false, None)),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Block `ip` in the firewall until unblocked: a fail2ban ban ends after
+    /// the jail's ban time. The connection's own address is refused with no
+    /// override, and a block is refused while ufw is missing or off (it would
+    /// do nothing).
+    pub async fn block_address(&self, sid: &str, ip: &str) -> Result<crate::firewall::BlockList> {
+        let s = self.session(sid).await?;
+        const ACTION: &str = "firewall.block";
+        let target = ip.trim().to_string();
+        let cmd = crate::firewall::block_command(ip).map_err(|e| self.refused(&s, ACTION, &target, e))?;
+        if let (Some(client), Ok(asked)) = (s.ssh_connection().await.0, target.parse::<std::net::IpAddr>()) {
+            if client == asked {
+                let e = Error::PreflightFailed {
+                    check: "SSH access".into(),
+                    output: format!("{target} is the address this connection comes from; blocking it would lock you out."),
+                };
+                return Err(self.refused(&s, ACTION, &target, e));
+            }
+        }
+        let off = match s.ufw_status().await {
+            Ok(st) if st.active => None,
+            Ok(_) => Some("the firewall (ufw) is off, so a block wouldn't stop anything: turn it on in the Firewall tab first"),
+            Err(Error::NotFound(_)) => Some("blocking for good uses the firewall (ufw), which isn't installed on this server: install it from the \"+\" menu and turn it on first"),
+            Err(e) => return Err(self.refused(&s, ACTION, &target, e)),
+        };
+        if let Some(why) = off {
+            return Err(self.refused(&s, ACTION, &target, Error::InvalidInput(why.into())));
+        }
+        self.security_exec(&s, ACTION, &target, &cmd).await?.check()?;
+        self.blocked_addresses(sid).await
+    }
+
+    pub async fn unblock_address(&self, sid: &str, ip: &str) -> Result<crate::firewall::BlockList> {
+        let s = self.session(sid).await?;
+        const ACTION: &str = "firewall.unblock";
+        let target = ip.trim().to_string();
+        let cmd = crate::firewall::unblock_command(ip).map_err(|e| self.refused(&s, ACTION, &target, e))?;
+        self.security_exec(&s, ACTION, &target, &cmd).await?.check()?;
+        self.blocked_addresses(sid).await
+    }
+
     // ---------- kernel tuning ----------
 
     pub async fn kernel_report(&self, sid: &str) -> Result<crate::kernel::KernelReport> {

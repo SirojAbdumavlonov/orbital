@@ -1,9 +1,9 @@
 import { CheckCircle2, CircleDashed, Cloud, Globe, Pencil, Plus, RefreshCw, Search, Trash2, XCircle } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { confirm, DrawerClose, Modal } from "../components/ui";
+import { confirm, DrawerClose, Modal, Rows } from "../components/ui";
 import { api, asApiError, DnsAccount, DnsCheck, DnsRecord, DnsRecordInput, DnsType, DnsZone } from "../lib/api";
 import { isSsh, useStore } from "../store";
-import { readiness } from "../lib/dnsReady";
+import { cacheLeft, readiness, staleAnswer } from "../lib/dnsReady";
 
 const TYPES: DnsType[] = ["A", "AAAA", "CNAME", "TXT", "MX"];
 const TYPE_HINT: Record<DnsType, string> = {
@@ -231,6 +231,7 @@ export function CheckPanel({ name, type, expected, keepChecking, note, onResult 
   const want = expected.length ? expected.join(", ") : "any answer";
   // Every resolver that answered says the name doesn't exist at all.
   const missing = !!check && check.answers.some((a) => !a.error) && check.answers.every((a) => a.error || a.status === "NXDOMAIN");
+  const stale = check ? staleAnswer(check) : null;
   const partly = !!check && !check.verified && expected.length > 0 && readiness(check).state === "here";
   const title = check?.verified
     ? expected.length ? "Live: every resolver answers correctly" : "Resolves: every resolver answers"
@@ -256,22 +257,24 @@ export function CheckPanel({ name, type, expected, keepChecking, note, onResult 
       {error && <div className="notice bad-text">{error}</div>}
       {check && (
         <table className="table dns-answers">
-          <tbody>
+          <Rows>
             {check.answers.map((a) => (
               <tr key={a.resolver}>
                 <td className="nowrap">{a.ok ? <CheckCircle2 size={13} className="ok-text" /> : <CircleDashed size={13} className="faint" />} {a.resolver}</td>
                 <td className="mono">{a.error ? <span className="bad-text">{a.error}</span> : a.values.length ? a.values.join("\n") : <span className="faint">{a.status === "NXDOMAIN" ? "no such name yet" : `no ${type} record`}</span>}</td>
               </tr>
             ))}
-          </tbody>
+          </Rows>
         </table>
       )}
       {!check?.verified && check && !running && (
         <p className="footnote">
-          {missing
+          {stale
+            ? <>Resolvers still give the old address <span className="mono">{stale.old.join(", ")}</span> from their cache{stale.secs != null ? <>, and keep it for {cacheLeft(stale.secs)} more</> : ""}. That's how long the record's TTL told them to; after that they ask again and get the new one. If the old address is still there after that, the record itself wasn't changed: check it at your DNS provider (or on the Domains page).</>
+            : missing
             ? "Neither resolver knows this name. For a domain itself, check that it is registered and that its nameservers are set at the registrar (that can take a few hours). For a name under it, add the record at your DNS provider."
             : "New records usually appear within a minute or two. If the name existed before, resolvers keep the old answer until its TTL runs out."}
-          {!missing && !polling && tries > 1 && " Still nothing after 15 minutes? Check that the domain's nameservers point at your DNS provider."}
+          {!stale && !missing && !polling && tries > 1 && " Still nothing after 15 minutes? Check that the domain's nameservers point at your DNS provider."}
         </p>
       )}
     </div>
@@ -342,7 +345,7 @@ function ZonePage({ account, zone }: { account: DnsAccount; zone: DnsZone }) {
           <div className="scroll">
             <table className="table">
               <thead><tr><th>Type</th><th>Name</th><th>Content</th><th>TTL</th><th>Proxy</th></tr></thead>
-              <tbody>
+              <Rows>
                 {shown.map((r) => (
                   <tr key={r.id} className={`click ${selId === r.id ? "sel" : ""}`} onClick={() => setSelId(r.id)}>
                     <td><span className="badge">{r.type}</span></td>
@@ -352,7 +355,7 @@ function ZonePage({ account, zone }: { account: DnsAccount; zone: DnsZone }) {
                     <td>{r.proxiable ? (r.proxied ? <span className="badge amber" title="Traffic goes through Cloudflare">Proxied</span> : <span className="faint">DNS only</span>) : null}</td>
                   </tr>
                 ))}
-              </tbody>
+              </Rows>
             </table>
             {records.length === 0 && <div className="empty"><div><h3>No records yet</h3><p>Add an A record to point this domain at one of your servers.</p><button className="btn primary" onClick={() => setEditing("new")}><Plus size={13} /> Add record</button></div></div>}
           </div>

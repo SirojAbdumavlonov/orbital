@@ -1,0 +1,374 @@
+//! Docker images and volumes: what is stored on the server, how big it is,
+//! which containers use it, and the clean-ups that are safe to offer.
+//!
+//! One fixed read script lists everything (sizes of volumes via `du`, which
+//! needs root). Images can be pulled, removed one by one (Docker itself
+//! refuses one a container uses) or pruned; volumes hold data, so they are
+//! only ever removed one at a time, never pruned, and only when no container
+//! uses them.
+
+use crate::error::{Error, Result};
+use crate::shell::quote;
+use once_cell::sync::Lazy;
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Image {
+    /// `sha256:…`
+    pub id: String,
+    /// `nginx:1.27`, or None for an untagged (dangling) image.
+    pub reference: Option<String>,
+    pub size: u64,
+    pub created: String,
+    /// Names of the containers made from it, running or not.
+    pub used_by: Vec<String>,
+    pub running: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Volume {
+    pub name: String,
+    pub driver: String,
+    pub mountpoint: String,
+    pub created: String,
+    /// None when it couldn't be measured (needs root).
+    pub size: Option<u64>,
+    pub used_by: Vec<String>,
+    /// Compose project it belongs to (label `com.docker.compose.project`).
+    pub project: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Storage {
+    pub installed: bool,
+    pub images: Vec<Image>,
+    pub volumes: Vec<Volume>,
+    /// Bytes the build cache holds (`docker system df`).
+    pub build_cache: Option<u64>,
+    /// What Docker couldn't list, in its own words.
+    pub error: Option<String>,
+}
+
+impl Storage {
+    /// Untagged images no container uses: what `image prune` removes.
+    pub fn dangling_bytes(&self) -> u64 {
+        self.images
+            .iter()
+            .filter(|i| i.reference.is_none() && i.used_by.is_empty())
+            .map(|i| i.size)
+            .sum()
+    }
+    /// Every image no container uses: what `image prune -a` removes.
+    pub fn unused_bytes(&self) -> u64 {
+        self.images.iter().filter(|i| i.used_by.is_empty()).map(|i| i.size).sum()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum ImageAction {
+    /// Download an image (or a newer version of its tag).
+    Pull { reference: String },
+    /// Remove one image; Docker refuses one a container uses.
+    Remove { id: String },
+    /// Remove untagged images no container uses.
+    PruneDangling,
+    /// Remove every image no container uses.
+    PruneUnused,
+    /// Empty the build cache.
+    PruneBuildCache,
+}
+
+pub const SCRIPT: &str = r#"export LC_ALL=C
+command -v docker >/dev/null 2>&1 || { echo @@nodocker; exit 0; }
+echo @@images
+docker image ls -a --no-trunc --format '{{json .}}' 2>&1
+echo @@uses
+ids=$(docker ps -aq --no-trunc 2>/dev/null)
+[ -n "$ids" ] && docker inspect --format '{{.Image}}|{{.Name}}|{{.State.Running}}|{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}},{{end}}{{end}}' $ids 2>/dev/null
+echo @@volumes
+docker volume ls -q 2>/dev/null | while read -r v; do
+  line=$(docker volume inspect --format '{{.Name}}|{{.Driver}}|{{.Mountpoint}}|{{.CreatedAt}}|{{index .Labels "com.docker.compose.project"}}' -- "$v" 2>/dev/null) || continue
+  mp=${line#*|}; mp=${mp#*|}; mp=${mp%%|*}
+  kb=$(timeout 15 du -sk -- "$mp" 2>/dev/null | cut -f1)
+  echo "$line|$kb"
+done
+echo @@df
+docker system df --format '{{.Type}}|{{.Size}}' 2>/dev/null
+echo @@end
+"#;
+
+/// Docker's own sizes (`187MB`, `1.2GB`, `0B`): decimal units.
+pub fn human_bytes(s: &str) -> u64 {
+    let s = s.trim();
+    let cut = s.find(|c: char| c.is_ascii_alphabetic()).unwrap_or(s.len());
+    let n: f64 = s[..cut].trim().parse().unwrap_or(0.0);
+    let mult = match s[cut..].trim().to_ascii_lowercase().as_str() {
+        "kb" => 1e3,
+        "mb" => 1e6,
+        "gb" => 1e9,
+        "tb" => 1e12,
+        "kib" => 1024.0,
+        "mib" => 1024.0 * 1024.0,
+        "gib" => 1024.0 * 1024.0 * 1024.0,
+        _ => 1.0,
+    };
+    (n * mult).round() as u64
+}
+
+fn section<'a>(out: &'a str, name: &str) -> Vec<&'a str> {
+    let head = format!("@@{name}");
+    out.lines()
+        .skip_while(|l| *l != head)
+        .skip(1)
+        .take_while(|l| !l.starts_with("@@"))
+        .filter(|l| !l.trim().is_empty())
+        .collect()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ImageLine {
+    #[serde(rename = "ID")]
+    id: String,
+    repository: String,
+    tag: String,
+    size: String,
+    #[serde(default)]
+    created_since: String,
+}
+
+pub fn parse(out: &str) -> Storage {
+    if out.lines().any(|l| l.trim() == "@@nodocker") {
+        return Storage::default();
+    }
+    let mut st = Storage {
+        installed: true,
+        ..Default::default()
+    };
+    // Which containers use each image and each volume.
+    let mut img_users: HashMap<String, (Vec<String>, bool)> = HashMap::new();
+    let mut vol_users: HashMap<String, Vec<String>> = HashMap::new();
+    for l in section(out, "uses") {
+        let f: Vec<&str> = l.splitn(4, '|').collect();
+        if f.len() < 4 {
+            continue;
+        }
+        let name = f[1].trim_start_matches('/').to_string();
+        let e = img_users.entry(f[0].to_string()).or_default();
+        e.0.push(name.clone());
+        e.1 |= f[2] == "true";
+        for v in f[3].split(',').filter(|v| !v.is_empty()) {
+            vol_users.entry(v.to_string()).or_default().push(name.clone());
+        }
+    }
+    let mut errors = Vec::new();
+    for l in section(out, "images") {
+        let Ok(i) = serde_json::from_str::<ImageLine>(l) else {
+            errors.push(l.trim().to_string());
+            continue;
+        };
+        let reference = (i.repository != "<none>" && i.tag != "<none>").then(|| format!("{}:{}", i.repository, i.tag));
+        let (used_by, running) = img_users.get(&i.id).cloned().unwrap_or_default();
+        // The same image under two tags is listed twice; keep both, they share bytes.
+        st.images.push(Image {
+            id: i.id,
+            reference,
+            size: human_bytes(&i.size),
+            created: i.created_since,
+            used_by,
+            running,
+        });
+    }
+    st.images.sort_by(|a, b| b.size.cmp(&a.size).then(a.reference.cmp(&b.reference)));
+    for l in section(out, "volumes") {
+        let f: Vec<&str> = l.split('|').collect();
+        if f.len() < 6 {
+            continue;
+        }
+        st.volumes.push(Volume {
+            name: f[0].into(),
+            driver: f[1].into(),
+            mountpoint: f[2].into(),
+            created: f[3].into(),
+            project: (!f[4].is_empty() && f[4] != "<no value>").then(|| f[4].to_string()),
+            size: f[5].trim().parse::<u64>().ok().map(|kb| kb * 1024),
+            used_by: vol_users.get(f[0]).cloned().unwrap_or_default(),
+        });
+    }
+    st.volumes.sort_by(|a, b| b.size.cmp(&a.size).then(a.name.cmp(&b.name)));
+    for l in section(out, "df") {
+        if let Some(("Build Cache", size)) = l.split_once('|') {
+            st.build_cache = Some(human_bytes(size));
+        }
+    }
+    if !errors.is_empty() {
+        st.error = Some(errors.join("\n"));
+    }
+    st
+}
+
+static IMAGE_ID: Lazy<Regex> = Lazy::new(|| Regex::new(r"^sha256:[0-9a-f]{64}$").unwrap());
+static REFERENCE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^[a-z0-9][a-z0-9._\-/:]{0,200}(@sha256:[0-9a-f]{64})?$").unwrap());
+static VOLUME: Lazy<Regex> = Lazy::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,254}$").unwrap());
+
+/// An image name to pull: `nginx`, `nginx:1.27`, `ghcr.io/org/app:v2`, or pinned by digest.
+pub fn validate_reference(r: &str) -> Result<&str> {
+    let r = r.trim();
+    if REFERENCE.is_match(r) && !r.contains("..") && !r.ends_with(':') && !r.ends_with('/') {
+        Ok(r)
+    } else {
+        Err(Error::InvalidInput(format!(
+            "{r:?} isn't an image name: write it like nginx, nginx:1.27 or ghcr.io/owner/app:v2"
+        )))
+    }
+}
+
+pub fn validate_volume(name: &str) -> Result<&str> {
+    if VOLUME.is_match(name) {
+        Ok(name)
+    } else {
+        Err(Error::InvalidInput(format!("{name:?} isn't a volume name")))
+    }
+}
+
+/// The arguments for `docker …` (the caller adds `docker`).
+pub fn action_args(a: &ImageAction) -> Result<String> {
+    Ok(match a {
+        ImageAction::Pull { reference } => format!("pull -- {} 2>&1", quote(validate_reference(reference)?)),
+        ImageAction::Remove { id } => {
+            if !IMAGE_ID.is_match(id) {
+                return Err(Error::InvalidInput(format!("{id:?} isn't an image id")));
+            }
+            format!("image rm -- {} 2>&1", quote(id))
+        }
+        ImageAction::PruneDangling => "image prune -f 2>&1".into(),
+        ImageAction::PruneUnused => "image prune -a -f 2>&1".into(),
+        ImageAction::PruneBuildCache => "builder prune -f 2>&1".into(),
+    })
+}
+
+/// What an action is called in the audit log and what it is about.
+pub fn describe(a: &ImageAction) -> (&'static str, String) {
+    match a {
+        ImageAction::Pull { reference } => ("docker.image.pull", reference.clone()),
+        ImageAction::Remove { id } => ("docker.image.rm", id.clone()),
+        ImageAction::PruneDangling => ("docker.image.prune", "untagged images".into()),
+        ImageAction::PruneUnused => ("docker.image.prune", "unused images".into()),
+        ImageAction::PruneBuildCache => ("docker.builder.prune", "build cache".into()),
+    }
+}
+
+/// `docker volume rm`; the caller checks first that nothing uses it.
+pub fn volume_rm_args(name: &str) -> Result<String> {
+    Ok(format!("volume rm -- {} 2>&1", quote(validate_volume(name)?)))
+}
+
+/// "Total reclaimed space: 1.2GB" from a prune, in bytes.
+pub fn reclaimed(out: &str) -> Option<u64> {
+    out.lines()
+        .find_map(|l| l.trim().strip_prefix("Total reclaimed space:"))
+        .map(human_bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ID_A: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const ID_B: &str = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const ID_C: &str = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+
+    fn out() -> String {
+        format!(
+            r#"@@images
+{{"Containers":"N/A","CreatedAt":"2026-11-01 10:00:00 +0000 UTC","CreatedSince":"4 weeks ago","Digest":"<none>","ID":"{ID_A}","Repository":"nginx","SharedSize":"N/A","Size":"187MB","Tag":"1.27","UniqueSize":"N/A","VirtualSize":"187.1MB"}}
+{{"CreatedSince":"2 months ago","ID":"{ID_B}","Repository":"<none>","Size":"1.2GB","Tag":"<none>"}}
+{{"CreatedSince":"3 days ago","ID":"{ID_C}","Repository":"postgres","Size":"432MB","Tag":"16"}}
+@@uses
+{ID_A}|/web|true|
+{ID_C}|/db|false|pgdata,
+{ID_C}|/db-old|false|
+@@volumes
+pgdata|local|/var/lib/docker/volumes/pgdata/_data|2026-11-01T10:00:00Z|shop|204800
+cache|local|/var/lib/docker/volumes/cache/_data|2026-11-02T10:00:00Z|<no value>|
+@@df
+Images|1.8GB
+Build Cache|512.5MB
+@@end
+"#
+        )
+    }
+
+    #[test]
+    fn reads_images_volumes_and_who_uses_them() {
+        let st = parse(&out());
+        assert!(st.installed && st.error.is_none());
+        assert_eq!(st.images.len(), 3);
+        let big = &st.images[0];
+        assert_eq!((big.reference.as_deref(), big.size, big.used_by.len()), (None, 1_200_000_000, 0));
+        let pg = st.images.iter().find(|i| i.id == ID_C).unwrap();
+        assert_eq!(
+            (pg.used_by.clone(), pg.running),
+            (vec!["db".to_string(), "db-old".to_string()], false)
+        );
+        let web = st.images.iter().find(|i| i.id == ID_A).unwrap();
+        assert!(web.running);
+        assert_eq!(web.reference.as_deref(), Some("nginx:1.27"));
+        assert_eq!(st.dangling_bytes(), 1_200_000_000);
+        assert_eq!(st.unused_bytes(), 1_200_000_000);
+        assert_eq!(st.volumes[0].name, "pgdata");
+        assert_eq!(
+            (st.volumes[0].size, st.volumes[0].used_by.clone()),
+            (Some(204800 * 1024), vec!["db".to_string()])
+        );
+        assert_eq!(st.volumes[0].project.as_deref(), Some("shop"));
+        assert_eq!((st.volumes[1].size, st.volumes[1].project.clone()), (None, None));
+        assert!(st.volumes[1].used_by.is_empty());
+        assert_eq!(st.build_cache, Some(512_500_000));
+        assert!(!parse("@@nodocker\n").installed);
+    }
+
+    #[test]
+    fn docker_sizes() {
+        assert_eq!(human_bytes("187MB"), 187_000_000);
+        assert_eq!(human_bytes("1.5GB"), 1_500_000_000);
+        assert_eq!(human_bytes("0B"), 0);
+        assert_eq!(human_bytes("12.3kB"), 12_300);
+        assert_eq!(
+            reclaimed("Deleted Images:\nuntagged: x\n\nTotal reclaimed space: 1.2GB\n"),
+            Some(1_200_000_000)
+        );
+    }
+
+    #[test]
+    fn actions_are_checked_and_quoted() {
+        assert_eq!(
+            action_args(&ImageAction::Pull {
+                reference: "ghcr.io/owner/app:v2".into()
+            })
+            .unwrap(),
+            "pull -- ghcr.io/owner/app:v2 2>&1"
+        );
+        assert!(action_args(&ImageAction::Remove { id: ID_A.into() }).unwrap().contains(ID_A));
+        for bad in ["", "nginx;id", "$(id)", "-x", "Nginx", "a b", "nginx:", "../x"] {
+            assert!(action_args(&ImageAction::Pull { reference: bad.into() }).is_err(), "{bad}");
+        }
+        assert!(action_args(&ImageAction::Remove { id: "nginx".into() }).is_err());
+        assert_eq!(volume_rm_args("pgdata").unwrap(), "volume rm -- pgdata 2>&1");
+        assert!(volume_rm_args("-f").is_err() && volume_rm_args("a/b").is_err());
+        assert_eq!(describe(&ImageAction::PruneUnused).0, "docker.image.prune");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn script_is_valid_sh() {
+        let o = std::process::Command::new("sh").arg("-n").arg("-c").arg(SCRIPT).output().unwrap();
+        assert!(o.status.success());
+    }
+}
