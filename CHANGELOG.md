@@ -4,6 +4,9 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+### Fixed
+- **A list could disappear behind its side panel** (Docker showed "All 15" but no containers): a side panel widened in a bigger window, at another zoom or with the sidebar hidden kept that width in a smaller window and squeezed the list to nothing. Side panels, the file browser and the docked editor now always leave the other side room, whatever width was saved.
+
 ## 1.14.0 (2026-11-29)
 
 ### Added
