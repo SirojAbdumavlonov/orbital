@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 1.16.0 (2026-12-01)
+
 ### Added
 - **Explain this, with AI** (the Explain button above logs in Services, Docker and tool tabs): Claude or ChatGPT explains in plain words what went wrong and how to check and fix it, using your own API key. You see the text before anything is sent and can shorten it. Likely passwords, keys, email addresses and public IP addresses are hidden first (it can miss some, so read it before sending). Nothing in the answer is run. Set it up, change the model or remove the key in Settings → AI explanations.
 - **Search Settings**: type a word to see only the settings that match, including other words for them ("lag" finds Show typing at once). Every setting can also be found with ⌘K (Ctrl+K).
