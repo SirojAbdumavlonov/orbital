@@ -33,7 +33,7 @@ pub fn secret_key(profile_id: &str, kind: SecretKind) -> String {
 
 /// Keys under these prefixes hold credentials (servers, DNS provider tokens)
 /// and are subject to the user-presence gate. Other keys (app settings) are not.
-const CREDENTIAL_PREFIXES: &[&str] = &["profile:", "dns:"];
+const CREDENTIAL_PREFIXES: &[&str] = &["profile:", "dns:", "ai:"];
 /// Where the gate's on/off switch lives: in the credential store itself, so
 /// flipping it takes the same access as reading the credentials it protects.
 const GATE_KEY: &str = "app:presence-gate";

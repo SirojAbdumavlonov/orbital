@@ -4,7 +4,8 @@ import {
   ClipboardPaste, FolderInput, GitCompare, Search, ShieldCheck, SquareTerminal, Star, Trash2, Upload, X,
 } from "lucide-react";
 import { isMac, KEYS, mod } from "../lib/platform";
-import Editor, { DiffEditor, DiffOnMount, OnMount } from "@monaco-editor/react";
+import { CrashGuard } from "../components/CrashGuard";
+import { DiffEditor, DiffOnMount, Editor, OnMount } from "../components/CodeEditor";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { confirm, Modal, Skeleton } from "../components/ui";
 import { FindReport, api, asApiError, FileEntry, SafeWriteReport } from "../lib/api";
@@ -13,7 +14,6 @@ import { JobProgress } from "../components/JobProgress";
 import { GoToFolder } from "../components/GoToFolder";
 import { baseName, breadcrumbs, bytes, joinPath, octal, parentPath, relativeTime } from "../lib/format";
 import { languageFor } from "../lib/language";
-import "../lib/monaco";
 import { useResolvedTheme, useSettings } from "../lib/settings";
 import { isSsh, OpenFile, SessionState, useStore } from "../store";
 import { useKept } from "../lib/kept";
@@ -23,7 +23,7 @@ export function FilesView({ s }: { s: SessionState }) {
   return (
     <div className="files">
       <Browser s={s} />
-      <EditorPane s={s} />
+      <CrashGuard name="Editor" note="Files you have open keep their unsaved edits." wrap={(m) => <section className="editor">{m}</section>}><EditorPane s={s} /></CrashGuard>
     </div>
   );
 }

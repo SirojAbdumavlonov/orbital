@@ -170,6 +170,7 @@ impl DavClient {
                 user: self.user.clone(),
                 host: self.profile.host.clone(),
                 profile_id: self.profile.id.clone(),
+                detail: Default::default(),
             },
             StatusCode::FORBIDDEN => Error::PermissionDenied(path.to_string()),
             StatusCode::NOT_FOUND => Error::NotFound(path.to_string()),

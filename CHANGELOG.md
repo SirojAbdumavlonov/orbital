@@ -4,6 +4,23 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+### Added
+- **Explain this, with AI** (the Explain button above logs in Services, Docker and tool tabs): Claude or ChatGPT explains in plain words what went wrong and how to check and fix it, using your own API key. You see the text before anything is sent and can shorten it. Likely passwords, keys, email addresses and public IP addresses are hidden first (it can miss some, so read it before sending). Nothing in the answer is run. Set it up, change the model or remove the key in Settings → AI explanations.
+- **Search Settings**: type a word to see only the settings that match, including other words for them ("lag" finds Show typing at once). Every setting can also be found with ⌘K (Ctrl+K).
+- **Lists work from the keyboard**: Tab to a list (services, containers, processes, websites, users and more, or your servers in the sidebar), move with the arrow keys, Home and End, and open a row with Enter or Space. The current row has a clear outline.
+- **Test connection** (when adding or editing a server): tries the address, port and sign-in without saving the server or its password, then disconnects. For a server it hasn't seen before, it shows the fingerprint first. A saved password is used only if the address and everything about the sign-in are unchanged, so it's never sent somewhere new.
+- **When a connection fails, Orbital explains why and what to try**: a wrong address, a closed port, a firewall, a web server on that port, a server that only accepts keys, too many keys in the SSH agent, a missing or public key file, a jump host in the way and more. From there you can try again or edit the server that failed.
+- **A problem in one page no longer blanks the window**: if a page or dialog stops working, only that part shows a message, with Try again and Report it. Other tabs, open terminals and unsaved file edits carry on. Report it opens the Feedback page with a short report that leaves out error text that could be private; you can read and change it, and nothing is sent until you click Send.
+
+### Changed
+- **Text is easier to read**: small grey text, status colours, log colours and coloured text now have enough contrast (WCAG AA, 4.5:1) on the app's panels in both themes, with every accent colour. Some light-theme accent buttons are slightly darker too.
+- **Adding a server is simpler**: just the address, username and how to sign in; the rest is under Advanced, which shows what you've changed. If this computer has SSH keys, one is already chosen and the others are a click away. Paste `user@host:2222` or a whole `ssh` command and it fills in the form.
+- **Orbital starts faster**: it loads about 0.7 MB of its interface at launch instead of 4.9 MB. Pages load the first time you open them, the code editor when you open a file or a SQL query, and the terminal when you connect.
+
+### Fixed
+- **A saved password stays with its server**: if you change a saved server's address, port, username or connection type, its saved password and sudo password are removed, so they can't be sent to a different server or account. The form tells you before you save. A key's passphrase is kept, because it only opens the key file on your computer.
+- **A refused key asked for its passphrase** even though the key had opened: Orbital now says that the server doesn't accept it. A wrong passphrase is asked for again, and a password isn't asked for again when the server only accepts keys.
+
 ## 1.15.0 (2026-12-01)
 
 ### Added

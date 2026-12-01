@@ -12,6 +12,13 @@ export default defineConfig({
     minify: !process.env.TAURI_ENV_DEBUG ? "esbuild" : false,
     sourcemap: !!process.env.TAURI_ENV_DEBUG,
     chunkSizeWarningLimit: 6000,
+    rollupOptions: {
+      output: {
+        // Pages load on demand, which would make every shared icon a file of its own.
+        // (Not experimentalMinChunkSize: it merges editor languages into what every launch loads.)
+        manualChunks: (id) => (id.includes("/node_modules/lucide-react/") ? "icons" : undefined),
+      },
+    },
   },
   test: { environment: "node", include: ["src/**/*.test.ts", "scripts/**/*.test.mjs"] },
 });

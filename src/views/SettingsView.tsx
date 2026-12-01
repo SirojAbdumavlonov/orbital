@@ -1,7 +1,10 @@
-import { Download, Monitor, Moon, RefreshCw, RotateCcw, Sun } from "lucide-react";
+import { Download, Monitor, Moon, RefreshCw, RotateCcw, Search, Sun, X } from "lucide-react";
 import { isMac, isWindows, KEYS } from "../lib/platform";
-import { useEffect, useState } from "react";
-import { confirm } from "../components/ui";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { AI_NAMES, AiSetup } from "../components/AiSetup";
+import { AiSettings, api, asApiError } from "../lib/api";
+import { settingMatches, useSettingsSearch } from "../lib/settingsSearch";
+import { confirm, Modal } from "../components/ui";
 import { NotifyChannels } from "../components/NotifyChannels";
 import { ACCENTS, DEFAULT_THRESHOLDS, ThemePref, useResolvedTheme, useSettings } from "../lib/settings";
 import { bytes } from "../lib/format";
@@ -94,9 +97,54 @@ export function SettingsView() {
   const resolved = useResolvedTheme();
   const { toast, setGlobalView } = useStore();
   const [version, setVersion] = useState("1.0.0");
+  const { q, set: setQ } = useSettingsSearch();
+  const list = useRef<HTMLDivElement>(null);
+  const [none, setNone] = useState(false);
+  // Filters the rows that are really on the page, so every setting is covered,
+  // then hides headings with nothing under them. Runs after every render: rows come and go.
+  useLayoutEffect(() => {
+    let heading: HTMLElement | null = null;
+    let under = 0;
+    let found = 0;
+    const endSection = () => { if (heading) heading.hidden = under === 0; };
+    for (const el of list.current?.children ?? []) {
+      if (!(el instanceof HTMLElement)) continue;
+      if (el.classList.contains("settings-title")) {
+        endSection();
+        heading = el;
+        under = 0;
+      } else if (el.classList.contains("setting")) {
+        const show = settingMatches(q, heading?.textContent ?? "", el.textContent ?? "");
+        el.hidden = !show;
+        if (show) { under++; found++; }
+      }
+    }
+    endSection();
+    setNone(found === 0);
+  });
   useEffect(() => {
     import("@tauri-apps/api/app").then((m) => m.getVersion()).then(setVersion).catch(() => {});
   }, []);
+
+  const [ai, setAi] = useState<AiSettings | null>(null);
+  const [aiSetup, setAiSetup] = useState(false);
+  const [models, setModels] = useState<{ id: string; name: string }[] | null>(null);
+  useEffect(() => { api.aiSettings().then(setAi).catch(() => {}); }, []);
+  const aiFailed = (e: unknown) => toast({ kind: "error", title: "AI explanations", body: asApiError(e).message });
+  async function loadModels() {
+    try { setModels(await api.aiModels()); } catch (e) { aiFailed(e); }
+  }
+  async function pickModel(model: string) {
+    try { setAi(await api.setAiModel(model)); } catch (e) { aiFailed(e); }
+  }
+  async function removeAi() {
+    if (!(await confirm({ title: "Remove the AI key?", body: "It's deleted from this computer. The Explain buttons will ask you to set it up again. To stop the key working anywhere, delete it at the provider too.", confirmLabel: "Remove key", danger: true }))) return;
+    try {
+      await api.removeAiKey();
+      setAi(null);
+      setModels(null);
+    } catch (e) { aiFailed(e); }
+  }
 
   async function forgetTabs() {
     const ok = await confirm({ title: "Forget remembered tabs?", body: "Each server opens with its default tabs next time you connect.", confirmLabel: "Forget tabs" });
@@ -111,7 +159,15 @@ export function SettingsView() {
   return (
     <div className="view">
       <div className="scroll">
-        <div className="settings">
+        <div className="settings-search">
+          <div className="search">
+            <Search size={14} />
+            <input className="input" aria-label="Search settings" placeholder="Search settings" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape" && q) { e.stopPropagation(); setQ(""); } }} />
+            {q && <button className="icon-btn" aria-label="Clear the search" title="Show all settings" onClick={() => setQ("")}><X size={13} /></button>}
+          </div>
+        </div>
+        {none && <div className="empty" style={{ flex: "none" }}><div><p>No setting matches “{q}”.</p><button className="btn" onClick={() => setQ("")}>Show all settings</button></div></div>}
+        <div className="settings" ref={list}>
           <h3 className="settings-title">Appearance</h3>
           <Row title="Theme" hint={isMac ? "Match macOS follows System Settings, including automatic dark mode at night." : "Follows the light or dark mode set in Windows."}>
             <div className="segmented">
@@ -203,6 +259,21 @@ export function SettingsView() {
             </div>
           </Row>
 
+          <h3 className="settings-title">AI explanations</h3>
+          <Row title="AI provider" hint={ai ? "The Explain buttons use your own API key. You see what will be sent each time, before anything is sent." : "Have Claude or ChatGPT explain failed services, crashed containers and log errors, with your own API key. You see what will be sent each time."}>
+            {ai ? <><span>{AI_NAMES[ai.provider]}</span><button className="btn" onClick={() => setAiSetup(true)}>Change key</button><button className="btn danger" onClick={() => void removeAi()}>Remove</button></> : <button className="btn" onClick={() => setAiSetup(true)}>Set up</button>}
+          </Row>
+          {ai && (
+            <Row title="Model" hint="Smaller models cost less; larger ones are better at hard problems.">
+              {models ? (
+                <select className="input" aria-label="AI model" value={ai.model} onChange={(e) => void pickModel(e.target.value)}>
+                  {!models.some((m) => m.id === ai.model) && <option value={ai.model}>{ai.model}</option>}
+                  {models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+                </select>
+              ) : <><span className="mono">{ai.model}</span><button className="btn" onClick={() => void loadModels()}>Change</button></>}
+            </Row>
+          )}
+
           <h3 className="settings-title">Updates</h3>
           <UpdateRow version={version} />
           <Row title="Check automatically" hint="Look for a new version when Orbital starts, every hour, and when you come back to it. Nothing is installed until you click Update.">
@@ -219,7 +290,7 @@ export function SettingsView() {
           )}
 
           <h3 className="settings-title">Security</h3>
-          <Row title={isMac ? "Touch ID, trusted hosts" : "Trusted hosts"} hint={isMac ? "Touch ID before saved passwords are used, and the host keys you have trusted." : "The host keys you have trusted."}>
+          <Row title={isMac ? "Touch ID and trusted hosts" : "Trusted hosts"} hint={isMac ? "Touch ID before saved passwords are used, and the host keys you have trusted." : "The host keys you have trusted."}>
             <button className="btn" onClick={() => setGlobalView("knownHosts")}>Open Security</button>
           </Row>
           <Row title="SSH config to import from" hint={st.sshConfigPath ? `Import from SSH config reads ${st.sshConfigPath}. Its Include lines still look in ~/.ssh.` : "Import from SSH config reads ~/.ssh/config and the files it includes. Choose another file in the import dialog."}>
@@ -240,6 +311,11 @@ export function SettingsView() {
           </Row>
         </div>
       </div>
+      {aiSetup && (
+        <Modal title="AI explanations" onClose={() => setAiSetup(false)} keepOnOutsideClick>
+          <AiSetup onCancel={() => setAiSetup(false)} onSaved={(x) => { setAi(x); setModels(null); setAiSetup(false); toast({ kind: "success", title: `${AI_NAMES[x.provider]} is set up`, body: `Uses ${x.model}.` }); }} />
+        </Modal>
+      )}
     </div>
   );
 }

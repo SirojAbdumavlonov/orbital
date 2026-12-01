@@ -57,7 +57,7 @@ const BUILTIN: Record<string, { name: string; hint: string; icon: typeof Gauge }
   system: { name: "System", hint: "Server name, time zone and keeping the clock in sync", icon: Settings2 },
   kernel: { name: "Kernel tuning", hint: "sysctl settings with recommendations for servers; apply in one step", icon: Cpu },
 };
-const tabName = (id: string, t?: DetectedTool) => t?.name ?? BUILTIN[id]?.name ?? (id === "docker" ? "Docker" : id);
+export const tabName = (id: string, t?: DetectedTool) => t?.name ?? BUILTIN[id]?.name ?? (id === "docker" ? "Docker" : id);
 
 /**
  * The "+" at the end of the tab strip: a window listing everything that can

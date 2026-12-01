@@ -1,3 +1,5 @@
+import { canRetryPassword } from "./lib/connectHelp";
+import { preloadEditor } from "./lib/editorLoader";
 import type { TermLaunch } from "./lib/api";
 import { toast as sonner } from "sonner";
 import { useSettings } from "./lib/settings";
@@ -83,7 +85,9 @@ export type Prompt =
   | { type: "hostkey"; profileId: string; host: string; port: number; algorithm: string; fingerprint: string; opts?: ConnectOpts }
   | { type: "mismatch"; profileId: string; host: string; port: number; expected: string; actual: string }
   // `forProfileId` is the hop that needs the secret: the server itself or one of its jump hosts.
-  | { type: "credentials"; profileId: string; forProfileId: string; what: string; user: string; host: string; error?: string; opts?: ConnectOpts };
+  | { type: "credentials"; profileId: string; forProfileId: string; what: string; user: string; host: string; error?: string; opts?: ConnectOpts }
+  // Nothing more to ask: what went wrong with `forProfileId` (the server or a jump host) and what to try.
+  | { type: "failed"; profileId: string; forProfileId: string; error: ApiError };
 
 export interface Toast {
   id: number;
@@ -494,6 +498,7 @@ export const useStore = create<State>((set, get) => ({
       get().patch(sessionId, (cur) => ({ activeFile: path, ...show(cur) }));
       return;
     }
+    preloadEditor();
     try {
       // Checks run on the server, so only SSH servers get them.
       const [fc, validator] = await Promise.all([api.readFile(sessionId, path), isSsh(s) ? api.validatorFor(path) : Promise.resolve(null)]);
@@ -641,12 +646,13 @@ function handleConnectError(profileId: string, e: ApiError, opts?: ConnectOpts) 
       setPrompt({ type: "mismatch", profileId, ...e.data });
       break;
     case "CredentialsRequired":
-      setPrompt({ type: "credentials", profileId, forProfileId: e.data.profileId ?? profileId, what: e.data.what, user: e.data.user, host: e.data.host, opts: carried });
+      setPrompt({ type: "credentials", profileId, forProfileId: e.data.profileId ?? profileId, what: e.data.what, user: e.data.user, host: e.data.host, opts: carried,
+        error: e.data.rejected ? "That passphrase doesn't open this key. Try again." : undefined });
       break;
     case "AuthFailed": {
       const hopId: string = e.data?.profileId ?? profileId;
       const p = useStore.getState().profiles.find((x) => x.id === hopId);
-      if (p && p.authMethod !== "agent") {
+      if (p && canRetryPassword(p.authMethod, p.protocol ?? "sftp", e.data?.detail)) {
         // Drop the rejected secret, keep the ones for other hops.
         const hopSecrets = { ...carried.hopSecrets };
         delete hopSecrets[hopId];
@@ -654,22 +660,20 @@ function handleConnectError(profileId: string, e: ApiError, opts?: ConnectOpts) 
           type: "credentials",
           profileId,
           forProfileId: hopId,
-          what: p.authMethod === "key" ? "Key passphrase" : "Password",
+          what: p.protocol === "s3" ? "Secret access key" : "Password",
           user: p.username,
           host: p.host,
-          error: "The server rejected these credentials. Try again.",
+          error: p.protocol === "s3" ? "These keys weren't accepted. Check both, then try again." : `${p.host} didn't accept this password for “${p.username}”. Check the username too.`,
           opts: { ...carried, hopSecrets, secret: hopId === profileId ? undefined : carried.secret },
         });
-      } else {
-        toast({ kind: "error", title: "Authentication failed", body: e.message });
-      }
+      } else setPrompt({ type: "failed", profileId, forProfileId: hopId, error: e });
       break;
     }
     case "PresenceRequired":
       toast({ kind: "error", title: "Saved credentials are locked", body: e.message });
       break;
     default:
-      toast({ kind: "error", title: "Couldn't connect", body: e.message });
+      setPrompt({ type: "failed", profileId, forProfileId: e.data?.profileId ?? profileId, error: e });
   }
 }
 

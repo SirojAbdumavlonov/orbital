@@ -167,6 +167,29 @@ pub async fn connect(engine: Eng<'_>, profile_id: String, opts: Option<ConnectAr
         .await
 }
 
+/// Try settings that aren't saved; `profile_id` is the server being edited, if any.
+#[tauri::command]
+pub async fn test_connection(
+    engine: Eng<'_>,
+    profile_id: Option<String>,
+    input: ProfileInput,
+    opts: Option<ConnectArgs>,
+) -> R<orbital_core::engine::ConnectionTest> {
+    let o = opts.unwrap_or_default();
+    engine
+        .test_connection(
+            profile_id.as_deref(),
+            input,
+            ConnectOptions {
+                accept_fingerprint: o.accept_fingerprint,
+                accept_host: o.accept_host.zip(o.accept_port),
+                secret: o.secret,
+                ..Default::default()
+            },
+        )
+        .await
+}
+
 #[tauri::command]
 pub async fn disconnect(engine: Eng<'_>, session_id: String) -> R<()> {
     engine.disconnect(&session_id).await
@@ -1935,4 +1958,48 @@ pub async fn schedule_reboot(
 #[tauri::command]
 pub async fn cancel_reboot(engine: Eng<'_>, session_id: String) -> R<orbital_core::system::SystemSettings> {
     engine.cancel_reboot(&session_id).await
+}
+
+// ---------- Explain this ----------
+
+#[tauri::command]
+pub async fn ai_settings(engine: Eng<'_>) -> R<Option<orbital_core::explain::AiSettings>> {
+    engine.ai_settings()
+}
+
+#[tauri::command]
+pub async fn ai_models(engine: Eng<'_>) -> R<Vec<orbital_core::agent::AiModel>> {
+    engine.ai_models().await
+}
+
+#[tauri::command]
+pub async fn save_ai_key(
+    engine: Eng<'_>,
+    provider: orbital_core::agent::Provider,
+    key: String,
+    model: Option<String>,
+) -> R<orbital_core::explain::AiSettings> {
+    engine.save_ai_key(provider, &key, model.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn set_ai_model(engine: Eng<'_>, model: String) -> R<orbital_core::explain::AiSettings> {
+    engine.set_ai_model(&model)
+}
+
+#[tauri::command]
+pub async fn remove_ai_key(engine: Eng<'_>) -> R<()> {
+    engine.remove_ai_key()
+}
+
+/// The text to review before anything is sent.
+#[tauri::command]
+pub async fn explain_preview(engine: Eng<'_>, subject: orbital_core::explain::Subject) -> R<orbital_core::explain::Prepared> {
+    engine.explain_preview(&subject)
+}
+
+/// Send the reviewed text; a job, so it can be stopped.
+#[tauri::command]
+pub async fn explain(engine: Eng<'_>, text: String, progress: Channel<ProgressEvent>) -> R<orbital_core::explain::Explanation> {
+    progress::run_job(progress.id(), sink(progress), engine.explain(&text)).await
 }

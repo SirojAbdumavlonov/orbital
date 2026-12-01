@@ -1,42 +1,25 @@
 import { ShortcutSheet } from "./components/Shortcuts";
 import { PanelRightClose } from "lucide-react";
-import { CheckupView } from "./views/CheckupView";
-import { UpdatesView } from "./views/UpdatesView";
-import { CleanupView } from "./views/CleanupView";
-import { AgentView } from "./views/AgentView";
 import { useEffect, useRef, useState } from "react";
 import { Modal } from "./components/ui";
 import { useNavigationGestures } from "./lib/navigation";
 import { CommandMenu } from "./components/CommandMenu";
-import { NewWebsiteDialog } from "./views/NewWebsite";
 import { FolderPanel } from "./components/FolderPanel";
 import { Prompts } from "./components/Prompts";
 import { ProfileDialog } from "./components/ProfileDialog";
 import { SshImportDialog } from "./components/SshImportDialog";
-import { ServerHeader, useMetricsPoller } from "./components/ServerHeader";
+import { ServerHeader, tabName, useMetricsPoller } from "./components/ServerHeader";
 import { NavButtons, Sidebar } from "./components/Sidebar";
 import { Toasts } from "./components/Toasts";
 import { ConfirmHost } from "./components/ui";
 import { Welcome } from "./components/Welcome";
 import { SessionState, useStore } from "./store";
-import { ActivityView } from "./views/ActivityView";
-import { DockerView } from "./views/DockerView";
-import { DomainsView } from "./views/DomainsView";
 import { EditorPane, FilesView } from "./views/FilesView";
-import { KnownHostsView } from "./views/KnownHostsView";
-import { SettingsView } from "./views/SettingsView";
 import { useApplyTheme, useSettings } from "./lib/settings";
 import { usePanelResizing } from "./lib/resize";
 import { useUpdateChecks } from "./lib/updates";
 import { useStatsPings } from "./lib/stats";
 import { StatsPrompt } from "./components/StatsPrompt";
-import { HelpView } from "./views/HelpView";
-import { BackupsView } from "./views/BackupsView";
-import { NotesView } from "./views/NotesView";
-import { StacksView } from "./views/StacksView";
-import { LoginsView } from "./views/LoginsView";
-import { LogSearchView } from "./views/LogSearchView";
-import { FeedbackView } from "./views/FeedbackView";
 import { ChangesView, useWhatsNewAnnounce, WhatsNewDialog } from "./components/WhatsNew";
 import { isMac, isSidebarKey, mod } from "./lib/platform";
 import { isPaneKey, usePanes } from "./lib/panes";
@@ -49,40 +32,67 @@ import { useZoom } from "./lib/zoom";
 import { useFleetUpdates } from "./lib/fleet";
 import { useSessionRestore } from "./lib/restore";
 import { useUptimeAlerts } from "./lib/uptime";
-import { UptimeView } from "./views/UptimeView";
-import { MonitorView } from "./views/MonitorView";
-import { NginxView } from "./views/NginxView";
-import { ToolView } from "./views/ToolView";
-import { CertbotView } from "./views/CertbotView";
-import { Fail2banView } from "./views/Fail2banView";
-import { FirewallView } from "./views/FirewallView";
-import { PortsView } from "./views/PortsView";
-import { SshdView } from "./views/SshdView";
-import { DatabaseView, RedisView } from "./views/DatabaseView";
-import { ApacheView, HaproxyView } from "./views/WebServerViews";
-import { UsersView } from "./views/UsersView";
-import { SshKeysView } from "./views/SshKeysView";
-import { SecurityAuditView } from "./views/SecurityAuditView";
-import { SystemView } from "./views/SystemView";
 import { Tooltips } from "./components/Tooltips";
 import { DemoBanner } from "./components/DemoBanner";
 import { isDemoSite } from "./lib/platform";
 import { useGlide } from "./lib/glide";
+import { useRowKeys } from "./lib/rowKeys";
+import { useExplain } from "./lib/explain";
+import { lazyView } from "./lib/lazyView";
+import { CrashGuard } from "./components/CrashGuard";
 import { useGuideTracking } from "./lib/guide";
-import { KernelView } from "./views/KernelView";
-import { ProcessesView } from "./views/ProcessesView";
-import { DisksView } from "./views/DisksView";
-import { PackagesView } from "./views/PackagesView";
-import { TlsView } from "./views/TlsView";
-import { SnippetsView } from "./views/SnippetsView";
-import { RecordingsView } from "./views/RecordingsView";
-import { CronView } from "./views/CronView";
-import { DeployView } from "./views/DeployView";
-import { LogsView } from "./views/LogsView";
-import { TunnelsView } from "./views/TunnelsView";
-import { NetworkView } from "./views/NetworkView";
-import { ServicesView } from "./views/ServicesView";
-import { TerminalView } from "./views/TerminalView";
+
+// Pages load the first time they're shown. Import a page here only like this:
+// one static import anywhere puts it back into what every launch loads.
+const ActivityView = lazyView(() => import("./views/ActivityView").then((m) => m.ActivityView));
+const AgentView = lazyView(() => import("./views/AgentView").then((m) => m.AgentView));
+const ApacheView = lazyView(() => import("./views/WebServerViews").then((m) => m.ApacheView));
+const BackupsView = lazyView(() => import("./views/BackupsView").then((m) => m.BackupsView));
+const CertbotView = lazyView(() => import("./views/CertbotView").then((m) => m.CertbotView));
+const CheckupView = lazyView(() => import("./views/CheckupView").then((m) => m.CheckupView));
+const CleanupView = lazyView(() => import("./views/CleanupView").then((m) => m.CleanupView));
+const CronView = lazyView(() => import("./views/CronView").then((m) => m.CronView));
+const DatabaseView = lazyView(() => import("./views/DatabaseView").then((m) => m.DatabaseView));
+const DeployView = lazyView(() => import("./views/DeployView").then((m) => m.DeployView));
+const DisksView = lazyView(() => import("./views/DisksView").then((m) => m.DisksView));
+const DockerView = lazyView(() => import("./views/DockerView").then((m) => m.DockerView));
+const DomainsView = lazyView(() => import("./views/DomainsView").then((m) => m.DomainsView));
+const Fail2banView = lazyView(() => import("./views/Fail2banView").then((m) => m.Fail2banView));
+const ExplainDialog = lazyView(() => import("./components/ExplainDialog").then((m) => m.ExplainDialog), null);
+const FeedbackView = lazyView(() => import("./views/FeedbackView").then((m) => m.FeedbackView));
+const FirewallView = lazyView(() => import("./views/FirewallView").then((m) => m.FirewallView));
+const HaproxyView = lazyView(() => import("./views/WebServerViews").then((m) => m.HaproxyView));
+const HelpView = lazyView(() => import("./views/HelpView").then((m) => m.HelpView));
+const KernelView = lazyView(() => import("./views/KernelView").then((m) => m.KernelView));
+const KnownHostsView = lazyView(() => import("./views/KnownHostsView").then((m) => m.KnownHostsView));
+const LogSearchView = lazyView(() => import("./views/LogSearchView").then((m) => m.LogSearchView));
+const LoginsView = lazyView(() => import("./views/LoginsView").then((m) => m.LoginsView));
+const LogsView = lazyView(() => import("./views/LogsView").then((m) => m.LogsView));
+const MonitorView = lazyView(() => import("./views/MonitorView").then((m) => m.MonitorView));
+const NetworkView = lazyView(() => import("./views/NetworkView").then((m) => m.NetworkView));
+const NewWebsiteDialog = lazyView(() => import("./views/NewWebsite").then((m) => m.NewWebsiteDialog), null);
+const NginxView = lazyView(() => import("./views/NginxView").then((m) => m.NginxView));
+const NotesView = lazyView(() => import("./views/NotesView").then((m) => m.NotesView));
+const PackagesView = lazyView(() => import("./views/PackagesView").then((m) => m.PackagesView));
+const PortsView = lazyView(() => import("./views/PortsView").then((m) => m.PortsView));
+const ProcessesView = lazyView(() => import("./views/ProcessesView").then((m) => m.ProcessesView));
+const RecordingsView = lazyView(() => import("./views/RecordingsView").then((m) => m.RecordingsView));
+const RedisView = lazyView(() => import("./views/DatabaseView").then((m) => m.RedisView));
+const SecurityAuditView = lazyView(() => import("./views/SecurityAuditView").then((m) => m.SecurityAuditView));
+const ServicesView = lazyView(() => import("./views/ServicesView").then((m) => m.ServicesView));
+const SettingsView = lazyView(() => import("./views/SettingsView").then((m) => m.SettingsView));
+const SnippetsView = lazyView(() => import("./views/SnippetsView").then((m) => m.SnippetsView));
+const SshKeysView = lazyView(() => import("./views/SshKeysView").then((m) => m.SshKeysView));
+const SshdView = lazyView(() => import("./views/SshdView").then((m) => m.SshdView));
+const StacksView = lazyView(() => import("./views/StacksView").then((m) => m.StacksView));
+const SystemView = lazyView(() => import("./views/SystemView").then((m) => m.SystemView));
+const TerminalView = lazyView(() => import("./views/TerminalView").then((m) => m.TerminalView));
+const TlsView = lazyView(() => import("./views/TlsView").then((m) => m.TlsView));
+const ToolView = lazyView(() => import("./views/ToolView").then((m) => m.ToolView));
+const TunnelsView = lazyView(() => import("./views/TunnelsView").then((m) => m.TunnelsView));
+const UpdatesView = lazyView(() => import("./views/UpdatesView").then((m) => m.UpdatesView));
+const UptimeView = lazyView(() => import("./views/UptimeView").then((m) => m.UptimeView));
+const UsersView = lazyView(() => import("./views/UsersView").then((m) => m.UsersView));
 
 const GLOBAL_TITLES = {
   tls: ["Certificate check", "Any TLS server's certificate, checked from this computer"],
@@ -137,10 +147,16 @@ const TOOL_VIEWS: Record<string, (p: { s: SessionState }) => JSX.Element> = {
   logsearch: LogSearchView,
 };
 
+const EDITS_KEPT = "Files you have open keep their unsaved edits.";
+
 function ToolTab({ s, id }: { s: SessionState; id: string }) {
   const patch = useStore((x) => x.patch);
   const View = TOOL_VIEWS[id];
-  const view = View ? <View key={id} s={s} /> : <ToolView key={id} s={s} toolId={id} />;
+  const view = (
+    <CrashGuard key={id} name={tabName(id, s.tools?.find((t) => t.id === id))} note="Text you were typing on this page may be lost.">
+      {View ? <View s={s} /> : <ToolView s={s} toolId={id} />}
+    </CrashGuard>
+  );
   // Files and folders opened from this tab show beside it, so the user stays on the tab.
   const editor = s.editorDock === s.tab && s.files.length > 0;
   const folder = s.folderDock?.tab === s.tab ? s.folderDock.path : null;
@@ -150,7 +166,7 @@ function ToolTab({ s, id }: { s: SessionState; id: string }) {
     <div className={`with-dock ${docked ? "docked" : ""}`}>
       <div className="dock-main">{view}</div>
       {docked && <div className={`dock ${folder && editor ? "dock-both" : ""}`}>
-        {folder && <FolderPanel s={s} path={folder} />}
+        {folder && <CrashGuard name="Folder panel"><FolderPanel s={s} path={folder} /></CrashGuard>}
         {editor && <>
           <div className="dock-head">
             <span className="faint">Editor</span>
@@ -158,7 +174,7 @@ function ToolTab({ s, id }: { s: SessionState; id: string }) {
             <button className="btn ghost" onClick={() => patch(s.info.id, { tab: "files", editorDock: null })}>Open in Files</button>
             <button className="icon-btn" aria-label="Close the editor panel" title="Close the editor panel (files stay open in Files)" onClick={() => patch(s.info.id, { editorDock: null })}><PanelRightClose size={15} /></button>
           </div>
-          <EditorPane s={s} />
+          <CrashGuard name="Editor" note={EDITS_KEPT}><EditorPane s={s} /></CrashGuard>
         </>}
       </div>}
     </div>
@@ -204,13 +220,14 @@ function Workspace({ s, visible }: { s: SessionState; visible: boolean }) {
   }, [visible, s.tab]);
   return (
     <div ref={ref} className={`main ${paneHidden ? "pane-hidden" : ""}`} style={{ display: visible ? "flex" : "none" }}>
-      <ServerHeader s={s} hasPane={hasPane} />
-      <div className="view" style={{ display: s.tab === "files" ? "flex" : "none" }}><FilesView s={s} /></div>
-      <div className="view" style={{ display: s.tab === "terminal" ? "flex" : "none" }}><TerminalView s={s} /></div>
-      {visible && s.tab === "services" && <ServicesView s={s} />}
+      <CrashGuard name="Server header" wrap={(m) => m}><ServerHeader s={s} hasPane={hasPane} /></CrashGuard>
+      <div className="view" style={{ display: s.tab === "files" ? "flex" : "none" }}><CrashGuard name="Files" note={EDITS_KEPT}><FilesView s={s} /></CrashGuard></div>
+      {/* On its own, so no other page's crash can close the shells. */}
+      <div className="view" style={{ display: s.tab === "terminal" ? "flex" : "none" }}><CrashGuard name="Terminal" note="This server's terminals on this page closed; tmux sessions keep running on the server."><TerminalView s={s} /></CrashGuard></div>
+      {visible && s.tab === "services" && <CrashGuard name="Services"><ServicesView s={s} /></CrashGuard>}
       {visible && s.tab.startsWith("tool:") && <ToolTab s={s} id={s.tab.slice(5)} />}
-      {visible && s.tab === "monitor" && <MonitorView s={s} />}
-      {visible && s.tab === "activity" && <ActivityView profileId={s.profile.id} />}
+      {visible && s.tab === "monitor" && <CrashGuard name="Monitor"><MonitorView s={s} /></CrashGuard>}
+      {visible && s.tab === "activity" && <CrashGuard name="Activity"><ActivityView profileId={s.profile.id} /></CrashGuard>}
     </div>
   );
 }
@@ -237,6 +254,7 @@ export default function App() {
   usePanelResizing();
   useZoom();
   useGlide();
+  useRowKeys();
   useFailedPolling();
   useRememberFolders((f) => useStore.subscribe(f));
   useFleetUpdates();
@@ -273,12 +291,13 @@ export default function App() {
     return () => window.removeEventListener("keydown", keys);
   }, []);
 
+  const explaining = useExplain((x) => !!x.subject);
   const showWorkspace = !globalView && active;
   return (
     <>
     <div className={`app ${sidebarHidden ? "no-sidebar" : ""}`}>
-      <Sidebar />
-      <NavButtons />
+      <CrashGuard name="Sidebar" wrap={(m) => <aside className="sidebar crashed-side">{m}</aside>}><Sidebar /></CrashGuard>
+      <CrashGuard name="Back and forward buttons" layer><NavButtons /></CrashGuard>
       {globalView && (
         <div className="main">
           <header className="header">
@@ -290,28 +309,31 @@ export default function App() {
               <button className="btn" style={{ marginLeft: "auto" }} onClick={() => setGlobalView(null)}>Close</button>
             </div>
           </header>
-          {globalView === "activity" ? <ActivityView /> : globalView === "uptime" ? <UptimeView /> : globalView === "snippets" ? <SnippetsView /> : globalView === "settings" ? <SettingsView /> : globalView === "domains" ? <DomainsView /> : globalView === "changes" ? <ChangesView /> : globalView === "help" ? <HelpView /> : globalView === "recordings" ? <RecordingsView /> : globalView === "tls" ? <TlsView /> : globalView === "feedback" ? <FeedbackView /> : <KnownHostsView />}
+          <CrashGuard key={globalView} name={GLOBAL_TITLES[globalView][0]} note="Text you were typing on this page may be lost.">
+            {globalView === "activity" ? <ActivityView /> : globalView === "uptime" ? <UptimeView /> : globalView === "snippets" ? <SnippetsView /> : globalView === "settings" ? <SettingsView /> : globalView === "domains" ? <DomainsView /> : globalView === "changes" ? <ChangesView /> : globalView === "help" ? <HelpView /> : globalView === "recordings" ? <RecordingsView /> : globalView === "tls" ? <TlsView /> : globalView === "feedback" ? <FeedbackView /> : <KnownHostsView />}
+          </CrashGuard>
         </div>
       )}
       {order.map((id) => <Workspace key={id} s={sessions[id]} visible={!!showWorkspace && id === active} />)}
-      {!globalView && !active && <div className="main"><Welcome /></div>}
-      <ProfileDialog />
-      <SshImportDialog />
-      <Prompts />
-      <ReconnectPrompt />
-      <ConfirmHost />
-      {newWebsite && sessions[newWebsite] && <NewWebsiteDialog sid={newWebsite} />}
+      {!globalView && !active && <div className="main"><CrashGuard name="Home"><Welcome /></CrashGuard></div>}
+      <CrashGuard name="Server settings" layer onDismiss={() => setEditing(null)}><ProfileDialog /></CrashGuard>
+      <CrashGuard name="SSH config import" layer><SshImportDialog /></CrashGuard>
+      <CrashGuard name="Sign-in questions" layer><Prompts /></CrashGuard>
+      <CrashGuard name="Reconnect question" layer><ReconnectPrompt /></CrashGuard>
+      {explaining && <CrashGuard name="Explain this" layer onDismiss={() => useExplain.getState().close()}><ExplainDialog /></CrashGuard>}
+      <CrashGuard name="Confirmations" layer><ConfirmHost /></CrashGuard>
+      {newWebsite && sessions[newWebsite] && <CrashGuard name="New website" layer onDismiss={() => useStore.getState().setNewWebsite(null)}><NewWebsiteDialog sid={newWebsite} /></CrashGuard>}
     </div>
     {/* Outside the grid: these draw floating layers, not columns. */}
     {isMainWindow && <MainWindowJobs />}
-    <Toasts />
-    <CommandMenu />
-    <ContextMenuHost />
-    <Tooltips />
+    <CrashGuard name="Messages" layer><Toasts /></CrashGuard>
+    <CrashGuard name="Search (⌘K)" layer><CommandMenu /></CrashGuard>
+    <CrashGuard name="Right-click menu" layer><ContextMenuHost /></CrashGuard>
+    <CrashGuard name="Tooltips" layer><Tooltips /></CrashGuard>
     {isDemoSite && <DemoBanner />}
-    <ShortcutSheet />
-    <StatsPrompt />
-    <WhatsNewDialog />
+    <CrashGuard name="Shortcuts" layer><ShortcutSheet /></CrashGuard>
+    <CrashGuard name="Statistics question" layer><StatsPrompt /></CrashGuard>
+    <CrashGuard name="What's new" layer><WhatsNewDialog /></CrashGuard>
     </>
   );
 }

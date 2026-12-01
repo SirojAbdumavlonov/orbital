@@ -12,12 +12,26 @@ pub enum Error {
     Ssh(String),
     #[error("SFTP error: {0}")]
     Sftp(String),
+    /// A server on the route couldn't be reached, or the key or agent meant
+    /// for it couldn't be used: a known cause, which the UI explains.
+    #[error("Couldn't connect: {}", .cause.sentence(.host, *.port))]
+    ConnectFailed {
+        cause: crate::connecting::ConnectCause,
+        host: String,
+        port: u16,
+        /// Which profile on the route failed (the target or a jump host).
+        profile_id: String,
+        /// The system's own words.
+        detail: String,
+    },
     #[error("Authentication failed for {user}@{host}")]
     AuthFailed {
         user: String,
         host: String,
         /// Which profile on the route was rejected (the target or a jump host).
         profile_id: String,
+        /// What the server said about it.
+        detail: crate::connecting::AuthDetail,
     },
     #[error("The authenticity of host {host}:{port} can't be established ({algorithm} {fingerprint})")]
     UnknownHostKey {
@@ -40,6 +54,8 @@ pub enum Error {
         host: String,
         /// Which profile on the route needs the secret (the target or a jump host).
         profile_id: String,
+        /// One was given (typed or saved) and is wrong: a passphrase that doesn't open the key.
+        rejected: bool,
     },
     #[error("Authentication on this Mac is required to use saved credentials: {0}")]
     PresenceRequired(String),
@@ -79,6 +95,7 @@ impl Error {
         match self {
             Error::Ssh(_) => "Ssh",
             Error::Sftp(_) => "Sftp",
+            Error::ConnectFailed { .. } => "ConnectFailed",
             Error::AuthFailed { .. } => "AuthFailed",
             Error::UnknownHostKey { .. } => "UnknownHostKey",
             Error::HostKeyMismatch { .. } => "HostKeyMismatch",
@@ -124,8 +141,21 @@ impl Error {
                 user,
                 host,
                 profile_id,
-            } => json!({ "what": what, "user": user, "host": host, "profileId": profile_id }),
-            Error::AuthFailed { user, host, profile_id } => json!({ "user": user, "host": host, "profileId": profile_id }),
+                rejected,
+            } => json!({ "what": what, "user": user, "host": host, "profileId": profile_id, "rejected": rejected }),
+            Error::AuthFailed {
+                user,
+                host,
+                profile_id,
+                detail,
+            } => json!({ "user": user, "host": host, "profileId": profile_id, "detail": detail }),
+            Error::ConnectFailed {
+                cause,
+                host,
+                port,
+                profile_id,
+                detail,
+            } => json!({ "cause": cause, "host": host, "port": port, "profileId": profile_id, "detail": detail }),
             Error::Remote { code, stderr } => json!({ "code": code, "stderr": stderr }),
             Error::Conflict { remote_mtime } => json!({ "remoteMtime": remote_mtime }),
             Error::ValidationFailed { validator, output } => json!({ "validator": validator, "output": output }),

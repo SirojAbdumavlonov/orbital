@@ -231,6 +231,69 @@ fn check_jump(db: &Database, id: Option<&str>, jump_id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether a secret saved for `saved` may be used for `new`: only when
+/// everything that decides where it's sent, as whom and how is the same.
+pub fn same_sign_in(saved: &Profile, new: &Profile) -> bool {
+    let jump = |p: &Profile| p.jump_profile_id.clone().filter(|j| !j.is_empty());
+    saved.protocol == new.protocol
+        && saved.host == new.host
+        && saved.port == new.port
+        && saved.username == new.username
+        && saved.auth_method == new.auth_method
+        && saved.key_path == new.key_path
+        && jump(saved) == jump(new)
+}
+
+/// Whether a saved password still belongs to this profile: it goes to the
+/// same account on the same server. How it gets there (a jump host) or which
+/// key is used doesn't matter: the server's own identity is checked.
+pub fn same_account(saved: &Profile, new: &Profile) -> bool {
+    saved.protocol == new.protocol && saved.host.eq_ignore_ascii_case(&new.host) && saved.port == new.port && saved.username == new.username
+}
+
+/// The route for settings that aren't saved (Test connection), checked like
+/// saving them would. `saved` is the profile being edited. The result keeps
+/// that profile's id, and so may use its saved secrets, only if
+/// [`same_sign_in`]; otherwise it gets an id nothing is saved under. It never
+/// uses sudo.
+pub fn draft_route(db: &Database, saved: Option<&str>, input: ProfileInput) -> Result<Vec<Profile>> {
+    input.validate()?;
+    let jump = input.jump_profile_id.clone().filter(|j| !j.is_empty());
+    let mut route = match &jump {
+        Some(j) => {
+            check_jump(db, saved, j)?;
+            chain(db, j)?
+        }
+        None => vec![],
+    };
+    let mut draft = Profile {
+        id: format!("draft:{}", uuid::Uuid::new_v4()),
+        name: input.name,
+        host: input.host.trim().into(),
+        port: input.port.unwrap_or(input.protocol.default_port()),
+        username: input.username.trim().into(),
+        auth_method: input.auth_method,
+        key_path: input.key_path,
+        sudo_mode: SudoMode::Never,
+        group_name: None,
+        color: None,
+        initial_path: input.initial_path,
+        jump_profile_id: jump,
+        protocol: input.protocol,
+        region: input.region,
+        path_style: input.path_style,
+        created_at: String::new(),
+        last_connected_at: None,
+    };
+    if let Some(p) = saved.map(|id| get(db, id)).transpose()? {
+        if same_sign_in(&p, &draft) {
+            draft.id = p.id;
+        }
+    }
+    route.push(draft);
+    Ok(route)
+}
+
 /// Names of profiles that connect through `id`.
 pub fn dependents(db: &Database, id: &str) -> Result<Vec<String>> {
     let conn = db.conn();

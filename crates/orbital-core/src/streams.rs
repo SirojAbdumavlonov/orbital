@@ -56,6 +56,7 @@ impl SshSession {
                     user: self.profile.username.clone(),
                     host: self.profile.host.clone(),
                     profile_id: self.profile.id.clone(),
+                    rejected: false,
                 })
             }
             _ => None,

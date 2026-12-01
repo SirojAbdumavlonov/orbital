@@ -1,10 +1,9 @@
 import { Bug, CheckCircle2, ExternalLink, Heart, Lightbulb, MessageSquare, Send } from "lucide-react";
 import { useEffect, useState } from "react";
-import { create } from "zustand";
 import { api, asApiError, FeedbackKind } from "../lib/api";
 import { issueUrl, openRepoUrl } from "../lib/links";
+import { FEEDBACK_AREAS, MAX_MESSAGE, useFeedbackDraft } from "../lib/feedbackDraft";
 import { useAppVersion } from "../components/WhatsNew";
-import { useStore } from "../store";
 
 // The Feedback page: a problem, an idea or a word of thanks, sent to the
 // project's own server (stats-server/, the same place as the usage numbers)
@@ -12,16 +11,7 @@ import { useStore } from "../store";
 // version and OS leave this computer. Builds without that server (development)
 // offer a pre-filled GitHub issue instead.
 
-const MAX_MESSAGE = 4000;
 const MAX_CONTACT = 200;
-
-/** The parts of Orbital people usually write about; a change from the Changes page adds its own. */
-export const FEEDBACK_AREAS = [
-  "Orbital in general", "Connecting and servers", "Files", "Editor and safe save", "Terminal", "Monitor", "Services",
-  "Docker", "Moving containers", "Nginx and websites", "HTTPS certificates", "Domains (DNS)", "Databases",
-  "Firewall and security", "Users and SSH keys", "Cron", "Logs", "Port forwarding", "Deploy", "Uptime",
-  "AI agent (Telegram)", "Snippets", "Updates and installing", "Something else",
-];
 
 const KINDS: { id: FeedbackKind; label: string; icon: typeof Bug; placeholder: string }[] = [
   { id: "problem", label: "Something's wrong", icon: Bug, placeholder: "What did you do, what happened, and what did you expect? An error message helps a lot." },
@@ -29,29 +19,6 @@ const KINDS: { id: FeedbackKind; label: string; icon: typeof Bug; placeholder: s
   { id: "praise", label: "Something I like", icon: Heart, placeholder: "What works well for you? It helps to know what to keep." },
   { id: "other", label: "Something else", icon: MessageSquare, placeholder: "Anything you'd like to tell us." },
 ];
-
-interface Draft {
-  kind: FeedbackKind;
-  about: string;
-  message: string;
-  contact: string;
-  set(p: Partial<Omit<Draft, "set">>): void;
-}
-
-/** The draft survives switching pages while Orbital is open. */
-export const useFeedbackDraft = create<Draft>((set) => ({
-  kind: "idea",
-  about: FEEDBACK_AREAS[0],
-  message: "",
-  contact: "",
-  set: (p) => set(p),
-}));
-
-/** Opens the Feedback page about one thing (a change from the Changes page, say). */
-export function feedbackAbout(about: string, kind: FeedbackKind = "idea") {
-  useFeedbackDraft.getState().set({ about: about.slice(0, 80), kind });
-  useStore.getState().setGlobalView("feedback");
-}
 
 export function FeedbackView() {
   const d = useFeedbackDraft();

@@ -1,8 +1,11 @@
 import { open } from "@tauri-apps/plugin-dialog";
-import { FolderOpen } from "lucide-react";
-import { useEffect, useState } from "react";
-import { api, asApiError, AuthMethod, Profile, ProfileInput, Protocol, SudoMode } from "../lib/api";
+import { CheckCircle2, ChevronDown, FolderOpen, Loader2, PlugZap, ShieldQuestion } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { api, ApiError, asApiError, AuthMethod, ConnectOpts, LocalKey, Profile, ProfileInput, Protocol, SudoMode } from "../lib/api";
+import { ParsedAddress, parseAddress } from "../lib/connectHelp";
+import { accountChanged, advancedSummary, defaultSignIn } from "../lib/profileForm";
 import { useStore } from "../store";
+import { ConnectProblem, connectProblem } from "./ConnectProblem";
 import { confirm, Modal } from "./ui";
 
 const COLORS = ["#8fb4ff", "#4fbf8b", "#f2b544", "#e5645a", "#c79bff", "#7fd1b9"];
@@ -49,6 +52,8 @@ function presetFor(p: Pick<Profile, "protocol" | "host" | "initialPath">): Prese
   return byHost ?? byPath ?? PRESETS.find((x) => x.protocol === proto) ?? PRESETS[0];
 }
 
+type TestState = { step: "running" } | { step: "ok"; ms: number; via: string[] } | { step: "failed"; error: ApiError };
+
 export function ProfileDialog() {
   const { editing, setEditing, loadProfiles, toast, connect, profiles, profileSaved, setReconnectAsk, reconnect, sessions } = useStore();
   const existing = editing && editing !== "new" ? editing : null;
@@ -58,11 +63,41 @@ export function ProfileDialog() {
   const [savedSecret, setSavedSecret] = useState(false);
   const [busy, setBusy] = useState(false);
   const [preset, setPreset] = useState<Preset>(PRESETS[0]);
+  const [advanced, setAdvanced] = useState(false);
+  const [keys, setKeys] = useState<LocalKey[]>([]);
+  /** The user chose how to sign in, so it isn't suggested any more. */
+  const [chosen, setChosen] = useState(false);
+  /** What was taken over from a pasted address, said once. */
+  const [taken, setTaken] = useState<string | null>(null);
+  const [test, setTest] = useState<TestState | null>(null);
+  const testRun = useRef(0);
+  const testBox = useRef<HTMLDivElement>(null);
+
+  // A result is only about the settings it was made with: any change drops it, and one still running.
+  useEffect(() => {
+    testRun.current++;
+    setTest(null);
+  }, [editing, f, password]);
+  useEffect(() => { if (test) testBox.current?.scrollIntoView({ block: "nearest" }); }, [test]);
+
+  // A new server signs in with this computer's key, if there is one, until the user chooses.
+  useEffect(() => {
+    if (!editing) return;
+    let gone = false;
+    api.localSshKeys().then((k) => !gone && setKeys(k)).catch(() => {});
+    return () => { gone = true; };
+  }, [editing]);
+  useEffect(() => {
+    if (editing === "new" && !chosen && keys.length) setF((x) => ((x.protocol ?? "sftp") === "sftp" ? { ...x, ...defaultSignIn(keys) } : x));
+  }, [editing, keys, chosen]);
 
   useEffect(() => {
     if (!editing) return;
     setPassword("");
     setSudoPassword("");
+    setAdvanced(!!existing);
+    setChosen(!!existing);
+    setTaken(null);
     if (existing) {
       setF({ ...existing });
       setPreset(presetFor(existing));
@@ -93,20 +128,57 @@ export function ProfileDialog() {
       pathStyle: !!p.pathStyle,
       initialPath: p.path ? p.path.replace("{user}", x.username || "{user}") : null,
       jumpProfileId: p.protocol === "sftp" ? x.jumpProfileId : null,
-      authMethod: p.protocol === "sftp" ? x.authMethod : "password",
+      // authMethod stays as chosen, for switching back to SSH; toInput() leaves it out for storage.
     }));
+  }
+
+  const toInput = (): ProfileInput => ({
+    ...f,
+    name: f.name || (s3 && !f.initialPath ? `${preset.label}` : f.initialPath && s3 ? f.initialPath : f.host),
+    port: Number(f.port) || preset.port,
+    ...(ssh ? {} : { authMethod: "password" as AuthMethod, sudoMode: "never" as SudoMode, jumpProfileId: null, keyPath: null }),
+    initialPath: f.initialPath?.includes("{user}") ? f.initialPath.replace("{user}", f.username) : f.initialPath,
+  });
+
+  /** Fill the form from a pasted address or ssh command. */
+  function take(a: ParsedAddress) {
+    setF((x) => ({
+      ...x,
+      host: a.host,
+      username: a.username ?? x.username,
+      port: a.port ?? x.port,
+      ...(a.keyPath ? { authMethod: "key" as AuthMethod, keyPath: a.keyPath } : {}),
+    }));
+    if (a.keyPath) setChosen(true);
+    const got = [a.username && `user ${a.username}`, a.port && `port ${a.port}`, a.keyPath && `key ${a.keyPath}`].filter(Boolean);
+    setTaken([
+      got.length ? `Filled in from what you entered: ${got.join(", ")}.` : "",
+      a.ignored.includes("-J") ? "The jump host (-J) isn't filled in: choose it under Advanced → Connect through." : "",
+      a.ignored.some((o) => o !== "-J") ? `Not used: ${a.ignored.filter((o) => o !== "-J").join(", ")}.` : "",
+    ].filter(Boolean).join(" ") || null);
+  }
+
+  async function runTest(trust?: { fingerprint: string; host: string; port: number }) {
+    const run = ++testRun.current;
+    setTest({ step: "running" });
+    const opts: ConnectOpts = {
+      ...(password && !(ssh && f.authMethod === "agent") ? { secret: password } : {}),
+      // The confirmation is for the endpoint it was shown for; the engine trusts the key only there.
+      ...(trust ? { acceptFingerprint: trust.fingerprint, acceptHost: trust.host, acceptPort: trust.port } : {}),
+    };
+    let result: TestState;
+    try {
+      result = { step: "ok", ...(await api.testConnection(existing?.id ?? null, toInput(), opts)) };
+    } catch (e) {
+      result = { step: "failed", error: asApiError(e) };
+    }
+    if (run === testRun.current) setTest(result);
   }
 
   async function save(andConnect: boolean) {
     setBusy(true);
     try {
-      const input: ProfileInput = {
-        ...f,
-        name: f.name || (s3 && !f.initialPath ? `${preset.label}` : f.initialPath && s3 ? f.initialPath : f.host),
-        port: Number(f.port) || preset.port,
-        ...(ssh ? {} : { authMethod: "password" as AuthMethod, sudoMode: "never" as SudoMode, jumpProfileId: null, keyPath: null }),
-        initialPath: f.initialPath?.includes("{user}") ? f.initialPath.replace("{user}", f.username) : f.initialPath,
-      };
+      const input = toInput();
       const p = existing ? await api.updateProfile(existing.id, input) : await api.createProfile(input);
       if (password) await api.setSecret(p.id, ssh && f.authMethod === "key" ? "keyPassphrase" : "password", password);
       if (sudoPassword) await api.setSecret(p.id, "sudoPassword", sudoPassword);
@@ -147,10 +219,79 @@ export function ProfileDialog() {
 
   async function pickKey() {
     const path = await open({ multiple: false, directory: false, title: "Choose a private key", defaultPath: "~/.ssh" });
-    if (typeof path === "string") set("keyPath", path);
+    if (typeof path === "string") {
+      setChosen(true);
+      set("keyPath", path);
+    }
+  }
+
+  /** A failed test: a question to answer, or what went wrong and what to try. */
+  function testProblem(error: ApiError) {
+    const d = error.data ?? {};
+    const hop = profiles.find((p) => p.id === d.profileId && p.id !== existing?.id);
+    if (error.kind === "UnknownHostKey") {
+      return (
+        <>
+          <div className="test-head"><ShieldQuestion size={15} /> <b>Is this your server?</b> <span className="faint">{d.host}:{d.port}</span></div>
+          <p>Orbital hasn't connected to it before. Compare this fingerprint with the one your provider shows. Trusting it saves the fingerprint even if you don't save the server; you can remove it on the Security page.</p>
+          <div className="fingerprint"><span className="faint">{d.algorithm}</span> {d.fingerprint}</div>
+          <div><button className="btn primary" onClick={() => void runTest({ fingerprint: d.fingerprint, host: d.host, port: d.port })}>Trust and test</button></div>
+        </>
+      );
+    }
+    if (error.kind === "HostKeyMismatch") {
+      return (
+        <>
+          <div className="test-head"><ShieldQuestion size={15} /> <b>This server's identity has changed</b></div>
+          <p>{d.host}:{d.port} showed a different key from the one you trusted, so Orbital stopped. This happens when a server is reinstalled, or when someone is intercepting the connection. If you know it was reinstalled, remove its old key on the Security page, then test again.</p>
+        </>
+      );
+    }
+    if (error.kind === "CredentialsRequired") {
+      const what = String(d.what ?? "password").toLowerCase();
+      return (
+        <>
+          <div className="test-head"><b>{d.rejected ? "That passphrase doesn't open the key" : hop ? `${hop.name} needs its ${what}` : `Enter the ${what} to test`}</b></div>
+          <p>
+            {hop ? (d.rejected ? `It's the saved passphrase for ${hop.name}, the jump host. Enter the right one in its settings, then test again.` : `It's the jump host on the way. Save its ${what} in its settings, then test again.`)
+              : d.rejected ? "Check the passphrase, or choose another key."
+              : savedSecret ? `The saved ${what} is only used with the address and sign-in it was saved for, and those have changed.`
+              : "It's used for this test only, unless you save the server."}
+          </p>
+        </>
+      );
+    }
+    if (error.kind === "PresenceRequired" || error.kind === "InvalidInput") return <div className="test-head"><b>{error.message}</b></div>;
+    const help = connectProblem(error, hop ?? { ...f, port: Number(f.port) || preset.port, protocol: proto, keyPath: f.keyPath ?? null, jumpProfileId: f.jumpProfileId ?? null }, profiles);
+    return (
+      <>
+        <div className="test-head"><b>{help.title}</b>{hop && <span className="faint">{hop.name}, the jump host</span>}</div>
+        <ConnectProblem help={help} />
+      </>
+    );
   }
 
   const secretLabel = s3 ? "Secret access key" : ssh && f.authMethod === "key" ? "Key passphrase" : "Password";
+  const portField = (
+    <label className="field">
+      <span>Port</span>
+      <input className="input mono" inputMode="numeric" value={f.port ?? preset.port} onChange={(e) => set("port", Number(e.target.value.replace(/\D/g, "")) || preset.port)} />
+    </label>
+  );
+  const usernameField = (
+    <label className="field">
+      <span>{s3 ? "Access key ID" : "Username"}</span>
+      <input className="input mono" placeholder={s3 ? "AKIA…" : proto === "ftp" || proto === "ftps" ? "anonymous" : "root, ubuntu, deploy…"} value={f.username} onChange={(e) => set("username", e.target.value.trim())} />
+    </label>
+  );
+  // Passwords saved for another server or account aren't offered: saving removes them.
+  const moved = !!existing && accountChanged(existing, { ...f, port: Number(f.port) || preset.port });
+  const isPassphrase = ssh && f.authMethod === "key";
+  const keepsSecret = savedSecret && (!moved || isPassphrase);
+  const chosenKey = keys.find((k) => k.path === f.keyPath);
+  // A key known to have no passphrase needs no field for one.
+  const needsSecret = f.authMethod === "password" || (f.authMethod === "key" && (!chosenKey || chosenKey.encrypted || savedSecret || !!password));
+  const summary = advancedSummary(f, preset.port, profiles.find((p) => p.id === f.jumpProfileId)?.name ?? null);
   const groups = ["Servers", "File servers", "Cloud storage"] as const;
   return (
     <Modal
@@ -159,7 +300,10 @@ export function ProfileDialog() {
       onClose={close}
       footer={
         <>
-          {existing && <button className="btn danger left" onClick={remove}>Delete</button>}
+          {existing && <button className="btn danger" onClick={remove}>Delete</button>}
+          <button className="btn left" disabled={test?.step === "running" || !f.host || !f.username} title="Connects and signs in with these settings, then disconnects. Doesn't save the server or its password." onClick={() => void runTest()}>
+            {test?.step === "running" ? <Loader2 size={13} className="spin" /> : <PlugZap size={13} />} Test connection
+          </button>
           <button className="btn" onClick={close}>Cancel</button>
           <button className="btn" disabled={busy || !f.host || !f.username} onClick={() => save(false)}>Save</button>
           <button className="btn primary" disabled={busy || !f.host || !f.username} onClick={() => save(true)}>Save and connect</button>
@@ -177,26 +321,29 @@ export function ProfileDialog() {
         </select>
         {ssh ? <span className="hint">The full workbench: files, services, terminal, monitoring and every tool.</span> : <span className="hint">{preset.note ? `${preset.note} ` : ""}Files only: browse, edit, upload and download.</span>}
       </label>
-      <div className="grid-host">
+      <div className={ssh ? "grid2" : "grid-host"}>
         <label className="field">
-          <span>{s3 ? "Endpoint" : "Host"}</span>
-          <input className="input mono" autoFocus placeholder={preset.hostHint ?? preset.host ?? "203.0.113.10 or web-01.example.com"} value={f.host} onChange={(e) => set("host", e.target.value.trim())} />
+          <span>{s3 ? "Endpoint" : ssh ? "Address" : "Host"}</span>
+          <input
+            className="input mono"
+            autoFocus
+            placeholder={preset.hostHint ?? preset.host ?? "203.0.113.10 or web-01.example.com"}
+            value={f.host}
+            onChange={(e) => { set("host", e.target.value.trim()); setTaken(null); }}
+            // "deploy@host:2222", or a whole ssh command, fills in the rest of the form.
+            onPaste={(e) => {
+              const el = e.currentTarget;
+              const replacesAll = !el.value || (el.selectionStart === 0 && el.selectionEnd === el.value.length);
+              const a = ssh && replacesAll ? parseAddress(e.clipboardData.getData("text")) : null;
+              if (a) { e.preventDefault(); take(a); }
+            }}
+            onBlur={() => { const a = ssh ? parseAddress(f.host) : null; if (a) take(a); }}
+          />
         </label>
-        <label className="field">
-          <span>Port</span>
-          <input className="input mono" inputMode="numeric" value={f.port ?? preset.port} onChange={(e) => set("port", Number(e.target.value.replace(/\D/g, "")) || preset.port)} />
-        </label>
+        {ssh ? usernameField : portField}
       </div>
-      <div className="grid2">
-        <label className="field">
-          <span>{s3 ? "Access key ID" : "Username"}</span>
-          <input className="input mono" placeholder={s3 ? "AKIA…" : proto === "ftp" || proto === "ftps" ? "anonymous" : "deploy"} value={f.username} onChange={(e) => set("username", e.target.value.trim())} />
-        </label>
-        <label className="field">
-          <span>Name</span>
-          <input className="input" placeholder={f.host || "Production web"} value={f.name} onChange={(e) => set("name", e.target.value)} />
-        </label>
-      </div>
+      {taken && <p className="hint" role="status" style={{ margin: "-6px 0 0" }}>{taken}</p>}
+      {!ssh && usernameField}
 
       {!ssh && (
         <label className="field">
@@ -204,7 +351,7 @@ export function ProfileDialog() {
           <input
             className="input"
             type="password"
-            placeholder={savedSecret ? "Saved — leave empty to keep" : "Ask when connecting"}
+            placeholder={keepsSecret ? "Saved — leave empty to keep" : "Ask when connecting"}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
           />
@@ -237,7 +384,7 @@ export function ProfileDialog() {
         <span>Sign in with</span>
         <div className="segmented">
           {(["password", "key", "agent"] as AuthMethod[]).map((m) => (
-            <button key={m} className={f.authMethod === m ? "on" : ""} onClick={() => set("authMethod", m)}>
+            <button key={m} className={f.authMethod === m ? "on" : ""} onClick={() => { setChosen(true); set("authMethod", m); if (m === "key" && !f.keyPath && keys.length) set("keyPath", defaultSignIn(keys).keyPath); }}>
               {m === "password" ? "Password" : m === "key" ? "Private key" : "SSH agent"}
             </button>
           ))}
@@ -248,27 +395,55 @@ export function ProfileDialog() {
         <label className="field">
           <span>Private key</span>
           <div style={{ display: "flex", gap: 6 }}>
-            <input className="input mono" placeholder="~/.ssh/id_ed25519" value={f.keyPath ?? ""} onChange={(e) => set("keyPath", e.target.value)} />
+            <input className="input mono" placeholder="~/.ssh/id_ed25519" value={f.keyPath ?? ""} onChange={(e) => { setChosen(true); set("keyPath", e.target.value); }} />
             <button className="btn" onClick={pickKey}><FolderOpen size={14} /> Choose</button>
           </div>
+          {keys.length > 0 && (
+            <div className="key-choices" role="group" aria-label="Keys on this computer">
+              {keys.map((k) => (
+                <button key={k.path} type="button" className={`chip ${k.path === f.keyPath ? "on" : ""}`} aria-pressed={k.path === f.keyPath} title={[k.comment, k.encrypted ? "Has a passphrase" : ""].filter(Boolean).join(" · ")} onClick={(e) => { e.preventDefault(); setChosen(true); set("keyPath", k.path); }}>{k.name}</button>
+              ))}
+            </div>
+          )}
         </label>
       )}
       {f.authMethod === "agent" && (
         <p className="note">Uses the keys loaded in your SSH agent (ssh-add, 1Password, Secretive). Nothing is stored by Orbital.</p>
       )}
-      {f.authMethod !== "agent" && (
+      {needsSecret && (
         <label className="field">
           <span>{secretLabel}</span>
           <input
             className="input"
             type="password"
-            placeholder={savedSecret ? "Saved — leave empty to keep" : f.authMethod === "key" ? "Leave empty if the key has none" : "Ask when connecting"}
+            placeholder={keepsSecret ? "Saved — leave empty to keep" : f.authMethod !== "key" ? "Ask when connecting" : chosenKey?.encrypted ? "Ask when connecting" : "Leave empty if the key has none"}
             value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            onChange={(e) => { setChosen(true); setPassword(e.target.value); }}
           />
         </label>
       )}
+      </>}
 
+      {moved && (
+        <p className="note" style={{ margin: 0 }} role="status">
+          This is a different server or account. When you save, any password saved for {existing.username}@{existing.host} is removed, so it can't be sent here. Enter this one's password now, or when connecting.
+        </p>
+      )}
+
+      <div className="advanced">
+        <button type="button" className={`advanced-head ${advanced ? "open" : ""}`} aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>
+          <ChevronDown size={14} /> <b>Advanced</b>
+          <span className="faint">{!advanced && (summary.length ? summary.join(" · ") : ssh ? "name, port, jump host, admin access, group" : "name, group")}</span>
+        </button>
+        {advanced && <div className="advanced-body">
+      <div className={ssh ? "grid-host" : ""}>
+        <label className="field">
+          <span>Name</span>
+          <input className="input" placeholder={f.host || "Production web"} value={f.name} onChange={(e) => set("name", e.target.value)} />
+        </label>
+        {ssh && portField}
+      </div>
+      {ssh && <>
       <div className="grid2">
         <label className="field">
           <span>Administrator access</span>
@@ -283,7 +458,7 @@ export function ProfileDialog() {
         {f.sudoMode === "password" ? (
           <label className="field">
             <span>sudo password</span>
-            <input className="input" type="password" placeholder={f.authMethod === "password" ? "Same as login if empty" : "Required for sudo"} value={sudoPassword} onChange={(e) => setSudoPassword(e.target.value)} />
+            <input className="input" type="password" placeholder={moved ? "Enter it for this server" : f.authMethod === "password" ? "Same as login if empty" : "Required for sudo"} value={sudoPassword} onChange={(e) => setSudoPassword(e.target.value)} />
           </label>
         ) : (
           <label className="field">
@@ -304,7 +479,6 @@ export function ProfileDialog() {
         <span className="hint">Jump host (bastion). Each server on the route keeps its own host key check and credentials.</span>
       </label>
       </>}
-
       <div className="grid2">
         <label className="field">
           <span>Group</span>
@@ -324,10 +498,25 @@ export function ProfileDialog() {
           </div>
         </div>
       </div>
+        </div>}
+      </div>
+
+      {test && (
+        <div ref={testBox} className={`test-result ${test.step}`} role="status">
+          {test.step === "running" && <div className="test-head"><Loader2 size={15} className="spin" /> Connecting to {f.host}…</div>}
+          {test.step === "ok" && (
+            <>
+              <div className="test-head"><CheckCircle2 size={15} /> <b>It works</b> <span className="faint">signed in as {f.username}{test.via.length ? `, through ${test.via.join(", ")}` : ""} · {test.ms < 1000 ? `${test.ms} ms` : `${(test.ms / 1000).toFixed(1)} s`}</span></div>
+              <p>Orbital disconnected again. {existing ? "Your changes aren't saved" : "The server isn't saved"} yet.</p>
+            </>
+          )}
+          {test.step === "failed" && testProblem(test.error)}
+        </div>
+      )}
     </Modal>
   );
 }
 
 function blank(): ProfileInput {
-  return { name: "", host: "", port: 22, username: "", authMethod: "agent", keyPath: null, sudoMode: "auto", groupName: null, color: null, initialPath: null, jumpProfileId: null, protocol: "sftp", region: null, pathStyle: false };
+  return { name: "", host: "", port: 22, username: "", authMethod: "password", keyPath: null, sudoMode: "auto", groupName: null, color: null, initialPath: null, jumpProfileId: null, protocol: "sftp", region: null, pathStyle: false };
 }

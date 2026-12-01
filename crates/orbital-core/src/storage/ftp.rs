@@ -64,6 +64,7 @@ impl FtpClient {
                 user: p.username.clone(),
                 host: p.host.clone(),
                 profile_id: p.id.clone(),
+                detail: Default::default(),
             },
             e => err(e),
         })?;

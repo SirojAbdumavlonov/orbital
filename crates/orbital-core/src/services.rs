@@ -165,7 +165,7 @@ impl SshSession {
         let props = self
             .exec(&format!(
                 "systemctl show {q} --no-pager -p Id,Description,LoadState,ActiveState,SubState,UnitFileState,MainPID,\
-                 ExecMainStartTimestamp,ActiveEnterTimestamp,MemoryCurrent,CPUUsageNSec,TasksCurrent,NRestarts,FragmentPath,User,Restart"
+                 ExecMainStartTimestamp,ActiveEnterTimestamp,MemoryCurrent,CPUUsageNSec,TasksCurrent,NRestarts,FragmentPath,User,Restart,Result,ExecMainStatus"
             ))
             .await?
             .check()?;

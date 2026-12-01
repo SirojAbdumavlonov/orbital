@@ -232,6 +232,7 @@ impl S3Client {
             user: p.username.clone(),
             host: p.host.clone(),
             profile_id: p.id.clone(),
+            rejected: false,
         })?;
         let host = p
             .host
@@ -383,6 +384,7 @@ impl S3Client {
                 user: self.access_key.clone(),
                 host: self.host.clone(),
                 profile_id: self.profile.id.clone(),
+                detail: Default::default(),
             },
             (StatusCode::FORBIDDEN, _) => {
                 Error::PermissionDenied(format!("{what}{}", if msg.is_empty() { String::new() } else { format!(": {msg}") }))

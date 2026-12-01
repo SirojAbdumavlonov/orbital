@@ -1,5 +1,6 @@
 //! SSH session: connect, verify host key, authenticate, run commands.
 
+use crate::connecting::{self, AuthDetail, ConnectCause, KeyProblem};
 use crate::db::Database;
 use crate::error::{Error, Result};
 use crate::known_hosts::{self, HostKeyStatus};
@@ -293,24 +294,47 @@ impl SshSession {
             rejection: rejection.clone(),
         };
         let timeout = opts.timeout.unwrap_or(Duration::from_secs(15));
+        let progress = connecting::Progress::default();
+        let fail = |f: connecting::Failure| {
+            connecting::failed::<std::convert::Infallible>(f, &profile.host, profile.port, &profile.id).unwrap_err()
+        };
+        // Set when something that isn't an SSH server answered.
+        let other = std::sync::OnceLock::new();
         let transport = async {
             match via {
-                None => client::connect(config, (profile.host.as_str(), profile.port), handler).await,
+                None => match connecting::dial(&profile.host, profile.port, &progress).await {
+                    Ok(tcp) => {
+                        let (tcp, flag) = connecting::Listening::new(tcp);
+                        let _ = other.set(flag);
+                        client::connect_stream(config, tcp, handler).await
+                    }
+                    Err(f) => {
+                        *rejection.lock().unwrap() = Some(fail(f));
+                        Err(russh::Error::Disconnect)
+                    }
+                },
                 Some(jump) => {
+                    progress.opening();
                     let channel = jump
                         .handle
                         .channel_open_direct_tcpip(profile.host.clone(), profile.port as u32, "127.0.0.1", 0)
                         .await
                         .map_err(|e| {
-                            Error::Ssh(format!(
+                            let said = format!(
                                 "jump host {} couldn't open a connection to {}:{}: {e}",
                                 jump.label(),
                                 profile.host,
                                 profile.port
-                            ))
+                            );
+                            fail((connecting::jump_cause(&e), said))
                         });
                     match channel {
-                        Ok(ch) => client::connect_stream(config, ch.into_stream(), handler).await,
+                        Ok(ch) => {
+                            progress.speaking();
+                            let (ch, flag) = connecting::Listening::new(ch.into_stream());
+                            let _ = other.set(flag);
+                            client::connect_stream(config, ch, handler).await
+                        }
                         Err(e) => {
                             *rejection.lock().unwrap() = Some(e);
                             Err(russh::Error::Disconnect)
@@ -319,13 +343,20 @@ impl SshSession {
                 }
             }
         };
+        let not_ssh = || other.get().is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed));
         let mut handle = match tokio::time::timeout(timeout, transport).await {
-            Err(_) => return Err(Error::Ssh(format!("connection to {}:{} timed out", profile.host, profile.port))),
+            Err(_) if not_ssh() => return Err(fail((Some(ConnectCause::NotSsh), "something else answered".into()))),
+            Err(_) => {
+                return Err(fail((
+                    Some(progress.timed_out()),
+                    format!("no answer within {} seconds", timeout.as_secs()),
+                )))
+            }
             Ok(Err(e)) => {
                 if let Some(rej) = rejection.lock().unwrap().take() {
                     return Err(rej);
                 }
-                return Err(e.into());
+                return Err(fail((connecting::handshake_cause(&e, not_ssh()), e.to_string())));
             }
             Ok(Ok(h)) => h,
         };
@@ -349,8 +380,10 @@ impl SshSession {
             user: user.clone(),
             host: profile.host.clone(),
             profile_id: profile.id.clone(),
+            rejected: false,
         };
         let typed: Option<Secret> = opts.typed_for(profile, is_target);
+        let mut detail = AuthDetail::default();
 
         let (authed, used_secret_kind) = match profile.auth_method {
             AuthMethod::Password => {
@@ -360,9 +393,12 @@ impl SshSession {
                         .get(&secret_key(&profile.id, SecretKind::Password))?
                         .ok_or_else(|| needs("Password"))?,
                 };
-                let mut ok = handle.authenticate_password(user.clone(), pw.as_str()).await?.success();
+                let r = handle.authenticate_password(user.clone(), pw.as_str()).await?;
+                detail.refused(&r);
+                let mut ok = r.success();
                 if !ok {
-                    ok = keyboard_interactive(handle, &user, &pw).await?;
+                    // The password was refused already: a server that hangs up now only confirms it.
+                    ok = keyboard_interactive(handle, &user, &pw, &mut detail).await.unwrap_or(false);
                 }
                 (ok, Some(SecretKind::Password))
             }
@@ -372,25 +408,40 @@ impl SshSession {
                     Some(p) => Some(p),
                     None => secrets.get(&secret_key(&profile.id, SecretKind::KeyPassphrase))?,
                 };
-                let key = match russh::keys::load_secret_key(&path, pass.as_ref().map(|p| p.as_str())) {
+                let key = match connecting::load_key(&path, pass.as_ref().map(|p| p.as_str())) {
                     Ok(k) => k,
-                    Err(russh::keys::Error::KeyIsEncrypted) => return Err(needs("Key passphrase")),
-                    Err(e) => return Err(Error::Ssh(format!("cannot load private key {path}: {e}"))),
+                    Err(KeyProblem::Passphrase { wrong }) => {
+                        let mut e = needs("Key passphrase");
+                        if let Error::CredentialsRequired { rejected, .. } = &mut e {
+                            *rejected = wrong;
+                        }
+                        return Err(e);
+                    }
+                    Err(KeyProblem::Cause(cause, why)) => {
+                        let said = if why.is_empty() { path } else { format!("{path}: {why}") };
+                        return connecting::failed((Some(cause), said), &profile.host, profile.port, &profile.id);
+                    }
                 };
                 let hash = handle.best_supported_rsa_hash().await?.flatten();
-                let ok = handle
+                let r = handle
                     .authenticate_publickey(user.clone(), PrivateKeyWithHashAlg::new(Arc::new(key), hash))
-                    .await?
-                    .success();
+                    .await?;
+                detail.refused(&r);
+                detail.keys_tried = 1;
+                let ok = r.success();
                 (ok, typed.as_ref().map(|_| SecretKind::KeyPassphrase))
             }
-            AuthMethod::Agent => (agent_auth(handle, &user).await?, None),
+            AuthMethod::Agent => match agent_auth(handle, &user, &mut detail).await? {
+                Ok(ok) => (ok, None),
+                Err((cause, why)) => return connecting::failed((Some(cause), why), &profile.host, profile.port, &profile.id),
+            },
         };
         if !authed {
             return Err(Error::AuthFailed {
                 user,
                 host: profile.host.clone(),
                 profile_id: profile.id.clone(),
+                detail,
             });
         }
         if opts.remember {
@@ -545,6 +596,7 @@ impl SshSession {
                     user: self.profile.username.clone(),
                     host: self.profile.host.clone(),
                     profile_id: self.profile.id.clone(),
+                    rejected: false,
                 })
             }
             _ => {}
@@ -578,6 +630,7 @@ impl SshSession {
                     user: self.profile.username.clone(),
                     host: self.profile.host.clone(),
                     profile_id: self.profile.id.clone(),
+                    rejected: false,
                 })
             }
             _ => {}
@@ -628,12 +681,18 @@ fn is_sudo_failure(stderr: &str) -> bool {
             || s.contains("may not run sudo"))
 }
 
-async fn keyboard_interactive(handle: &mut Handle<ClientHandler>, user: &str, pw: &str) -> Result<bool> {
+async fn keyboard_interactive(handle: &mut Handle<ClientHandler>, user: &str, pw: &str, detail: &mut AuthDetail) -> Result<bool> {
     let mut resp = handle.authenticate_keyboard_interactive_start(user.to_string(), None).await?;
     for _ in 0..5 {
         match resp {
             KeyboardInteractiveAuthResponse::Success => return Ok(true),
-            KeyboardInteractiveAuthResponse::Failure { .. } => return Ok(false),
+            KeyboardInteractiveAuthResponse::Failure {
+                remaining_methods,
+                partial_success,
+            } => {
+                detail.add(&remaining_methods, partial_success);
+                return Ok(false);
+            }
             KeyboardInteractiveAuthResponse::InfoRequest { prompts, .. } => {
                 let answers = prompts.iter().map(|_| pw.to_string()).collect();
                 resp = handle.authenticate_keyboard_interactive_respond(answers).await?;
@@ -686,22 +745,42 @@ pub(crate) async fn agent_fingerprints() -> Vec<String> {
         .collect()
 }
 
-async fn agent_auth(handle: &mut Handle<ClientHandler>, user: &str) -> Result<bool> {
-    let mut agent = open_agent().await?;
-    let identities = agent.request_identities().await?;
+/// Offer the agent's keys one by one. The inner error is a problem with the
+/// agent on this computer; the outer one, with the connection.
+async fn agent_auth(
+    handle: &mut Handle<ClientHandler>,
+    user: &str,
+    detail: &mut AuthDetail,
+) -> Result<std::result::Result<bool, (ConnectCause, String)>> {
+    let mut agent = match open_agent().await {
+        Ok(a) => a,
+        Err(e) => return Ok(Err((ConnectCause::AgentMissing, e.to_string()))),
+    };
+    let identities = match agent.request_identities().await {
+        Ok(i) => i,
+        Err(e) => return Ok(Err((ConnectCause::AgentMissing, e.to_string()))),
+    };
     if identities.is_empty() {
-        return Err(Error::Ssh("ssh-agent has no identities (run ssh-add)".into()));
+        return Ok(Err((ConnectCause::AgentEmpty, "the agent has no keys (run ssh-add)".into())));
     }
     let hash = handle.best_supported_rsa_hash().await?.flatten();
     for id in identities {
         if let russh::keys::agent::AgentIdentity::PublicKey { key, .. } = id {
+            detail.keys_tried += 1;
             match handle.authenticate_publickey_with(user.to_string(), key, hash, &mut agent).await {
-                Ok(r) if r.success() => return Ok(true),
-                _ => continue,
+                Ok(r) if r.success() => return Ok(Ok(true)),
+                Ok(r) => detail.refused(&r),
+                // The agent may refuse one key (a declined Touch ID) while the
+                // server still listens; one that hung up won't hear the rest.
+                Err(_) if handle.is_closed() => {
+                    detail.cut_off = true;
+                    break;
+                }
+                Err(_) => {}
             }
         }
     }
-    Ok(false)
+    Ok(Ok(false))
 }
 
 #[cfg(test)]

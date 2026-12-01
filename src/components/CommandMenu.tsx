@@ -3,7 +3,8 @@ import { Boxes, FileText, Activity, ArrowRightLeft, Cable, HeartPulse, SquareCod
 import { useEffect, useState } from "react";
 import { useResolvedTheme, useSettings } from "../lib/settings";
 import { useUpdates } from "../lib/updates";
-import { KEYS, mod } from "../lib/platform";
+import { isMac, KEYS, mod } from "../lib/platform";
+import { openSetting, SETTINGS } from "../lib/settingsSearch";
 import { goTo, Tab, useStore } from "../store";
 import { toolIcon } from "./ServerHeader";
 import { openItem, refreshIndex, SearchKind, useSearchIndex } from "../lib/searchIndex";
@@ -135,6 +136,11 @@ export function CommandMenu() {
           <Command.Item value="uptime monitoring websites checks down" onSelect={run(() => st.setGlobalView("uptime"))}><HeartPulse size={14} /> Uptime</Command.Item>
           <Command.Item value="security touch id hosts" onSelect={run(() => st.setGlobalView("knownHosts"))}><KeyRound size={14} /> Security</Command.Item>
           <Command.Item value="settings preferences" onSelect={run(() => st.setGlobalView("settings"))}><Settings size={14} /> Settings</Command.Item>
+          {query.trim() && SETTINGS.filter((x) => isMac || x.title !== "Touch ID and trusted hosts").map((x) => (
+            <Command.Item key={`${x.section}:${x.title}`} value={`setting ${x.section} ${x.title}`} keywords={[x.words]} onSelect={run(() => openSetting(x))}>
+              <Settings size={14} /> {x.title} <span className="faint">Settings · {x.section}</span>
+            </Command.Item>
+          ))}
           <Command.Item value="check for updates new version" onSelect={run(() => { st.setGlobalView("settings"); void useUpdates.getState().check(); })}><Download size={14} /> Check for updates…</Command.Item>
           <Command.Item value="what's new release notes changelog" onSelect={run(() => st.setGlobalView("changes"))}><Sparkles size={14} /> What's new</Command.Item>
           <Command.Item value="help getting started troubleshooting shortcuts" onSelect={run(() => st.setGlobalView("help"))}><LifeBuoy size={14} /> Help</Command.Item>

@@ -165,6 +165,10 @@ function ContainersView({ s, modeSwitch }: { s: SessionState; modeSwitch: ReactN
     name: cur?.names.split(",")[0] ?? "container",
     follow: cur ? { type: "container", id: cur.id } : null,
     load: (r) => (r ? api.containerLogs(sid, cur!.id, 5000, rangeIso(r.from), rangeIso(r.to)) : api.containerLogs(sid, cur!.id, 400)),
+    facts: () => {
+      const f = crashFacts(inspect);
+      return [["Status", cur?.status ?? ""], ["Image", cur?.image ?? ""], ...(f ? [["Exit code", String(f.exitCode ?? "")], ["Out of memory", f.oomKilled ? "yes" : ""], ["Restarts", String(f.restarts)], ["Health", f.health ?? ""], ["Error", f.error ?? ""]] as [string, string][] : [])];
+    },
   });
   const logs = log.text;
 

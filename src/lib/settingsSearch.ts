@@ -1,0 +1,61 @@
+import { create } from "zustand";
+import { useStore } from "../store";
+
+/** What's typed in Settings' search box; cleared when Settings closes. */
+export const useSettingsSearch = create<{ q: string; set: (q: string) => void }>((set) => ({ q: "", set: (q) => set({ q }) }));
+useStore.subscribe((st, prev) => {
+  if (prev.globalView === "settings" && st.globalView !== "settings") useSettingsSearch.getState().set("");
+});
+
+/** Opens Settings showing one setting. */
+export function openSetting(s: SettingEntry) {
+  useStore.getState().setGlobalView("settings");
+  useSettingsSearch.getState().set(`${s.section} ${s.title}`.toLowerCase());
+}
+
+/** Whether a row is found: every word typed is somewhere in its section, name, explanation or other words for it. */
+export function settingMatches(q: string, section: string, text: string): boolean {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const extra = SETTINGS.filter((s) => s.section.toLowerCase() === section.toLowerCase() && text.includes(s.title)).map((s) => s.words).join(" ");
+  const all = `${section} ${text} ${extra}`.toLowerCase();
+  return words.every((w) => all.includes(w));
+}
+
+export interface SettingEntry {
+  section: string;
+  title: string;
+  /** Other words people look for. */
+  words: string;
+}
+
+/** Every setting, for ⌘K. A test compares this with the Settings page. */
+export const SETTINGS: SettingEntry[] = [
+  { section: "Appearance", title: "Theme", words: "dark light mode night colour color" },
+  { section: "Appearance", title: "Density", words: "compact spacing rows size small" },
+  { section: "Appearance", title: "Interface size", words: "zoom scale bigger smaller text font" },
+  { section: "Appearance", title: "Accent colour", words: "color highlight theme" },
+  { section: "Editor", title: "Font size", words: "text bigger smaller zoom" },
+  { section: "Editor", title: "Wrap long lines", words: "word wrap" },
+  { section: "Editor", title: "Minimap", words: "overview" },
+  { section: "Terminal", title: "Record terminals", words: "recording asciinema playback" },
+  { section: "Terminal", title: "Open as root when sudo is set up", words: "admin administrator" },
+  { section: "Terminal", title: "Font size", words: "text bigger smaller zoom" },
+  { section: "Terminal", title: "Open terminals in tmux", words: "keep running session reconnect" },
+  { section: "Terminal", title: "Show typing at once", words: "lag latency slow echo ping" },
+  { section: "Terminal", title: "Suggest commands", words: "autocomplete history completion" },
+  { section: "Starting Orbital", title: "Reopen the servers you had open", words: "restore session launch startup" },
+  { section: "Starting Orbital", title: "Files opens in", words: "start folder home directory" },
+  { section: "Monitoring", title: "When to warn", words: "threshold limit disk memory load alert" },
+  { section: "Monitoring", title: "Health alerts", words: "notification notify" },
+  { section: "Monitoring", title: "Also send alerts to", words: "telegram email smtp notification channel" },
+  { section: "Monitoring", title: "Refresh every", words: "interval seconds metrics" },
+  { section: "AI explanations", title: "AI provider", words: "claude openai chatgpt api key explain model" },
+  { section: "AI explanations", title: "Model", words: "claude gpt opus haiku" },
+  { section: "Updates", title: "Check automatically", words: "update version upgrade" },
+  { section: "Privacy", title: "Share anonymous usage statistics", words: "telemetry tracking analytics" },
+  { section: "Security", title: "Touch ID and trusted hosts", words: "fingerprint password credentials host keys" },
+  { section: "Security", title: "SSH config to import from", words: "import ~/.ssh/config" },
+  { section: "Reset", title: "Remembered tabs", words: "forget clear" },
+  { section: "Reset", title: "All preferences on this page", words: "restore defaults" },
+];

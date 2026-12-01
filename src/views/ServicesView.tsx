@@ -11,6 +11,11 @@ import { useKept } from "../lib/kept";
 import { NewServiceDialog } from "./NewService";
 import { LimitsDialog } from "../components/LimitsDialog";
 
+/** What "Explain this" may say about a service: how it ended, never its settings or environment. */
+const serviceFacts = (p: Record<string, string>): [string, string][] =>
+  ([["State", "ActiveState"], ["Detail", "SubState"], ["Result", "Result"], ["Exit status", "ExecMainStatus"], ["Restarts", "NRestarts"]] as const)
+    .filter(([, k]) => p[k]).map(([label, k]) => [label, p[k]]);
+
 type Filter = "all" | "running" | "failed" | "stopped";
 
 export function ServicesView({ s }: { s: SessionState }) {
@@ -32,6 +37,7 @@ export function ServicesView({ s }: { s: SessionState }) {
     name: (sel ?? "service").replace(/\.service$/, ""),
     follow: sel ? { type: "unit", unit: sel } : null,
     load: (r) => api.unitLogs(sid, sel!, r ? 5000 : 400, r ? rangeSeconds(r.from) : null, r ? rangeSeconds(r.to) : null),
+    facts: () => serviceFacts(detail?.properties ?? {}),
   });
 
   const load = async () => {

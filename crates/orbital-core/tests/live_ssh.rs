@@ -3547,6 +3547,11 @@ async fn service_limits_are_written_applied_and_removed() {
     };
     engine.create_service(&s.id, &spec).await.unwrap();
     let unit = format!("{name}.service");
+    // What "Explain" needs to know about a service, and never its environment.
+    let detail = engine.service_detail(&s.id, &unit).await.unwrap();
+    let props = serde_json::to_value(&detail).unwrap()["properties"].to_string();
+    assert!(props.contains("\"Result\"") && props.contains("\"ExecMainStatus\""), "{props}");
+    assert!(!props.contains("Environment"), "{props}");
     let wanted = Limits {
         restart: Some("on-failure".into()),
         restart_sec: Some(3),
@@ -3719,4 +3724,173 @@ async fn container_limits_and_networks() {
     );
     assert!(engine.set_container_limits(&s.id, "x;id", &wanted).await.is_err());
     engine.disconnect(&s.id).await.unwrap();
+}
+
+/// Failures say why: what the server accepts, a key it doesn't know, a wrong
+/// passphrase, a missing key file, a closed port.
+#[tokio::test]
+async fn connection_failures_say_why() {
+    use orbital_core::connecting::ConnectCause;
+    let Some(e) = env() else { return };
+    let Some(key) = e.key.clone() else { return };
+    let keys_only = std::env::var("ORBITAL_IT_NO_PASSWORD").is_ok();
+    let engine = engine();
+    let good = engine.create_profile(profile(&e, AuthMethod::Key, Some(key))).unwrap();
+    let s = connect(&engine, &good.id, None).await; // pins the host key
+    engine.disconnect(&s.id).await.unwrap();
+    let typed = |pw: &str| ConnectOptions {
+        secret: Some(pw.into()),
+        ..Default::default()
+    };
+    let cause = |r: Result<orbital_core::engine::SessionInfo, Error>| match r {
+        Err(Error::ConnectFailed { cause, .. }) => cause,
+        other => panic!("{:?}", other.map(|s| s.label)),
+    };
+
+    // A wrong password, or one the server doesn't take at all: it says what it accepts.
+    let pw = engine.create_profile(profile(&e, AuthMethod::Password, None)).unwrap();
+    match engine.connect(&pw.id, typed("nope")).await {
+        Err(Error::AuthFailed { detail, .. }) => {
+            assert!(detail.accepts.contains(&"publickey".to_string()), "{detail:?}");
+            assert_eq!(detail.accepts.contains(&"password".to_string()), !keys_only, "{detail:?}");
+            assert!(!detail.partial);
+        }
+        other => panic!("{:?}", other.map(|s| s.label)),
+    }
+
+    // A key the server doesn't know: refused, not a question about its passphrase.
+    let dir = std::env::temp_dir().join(format!("orbital-it-keys-{}", uuid_like()));
+    std::fs::create_dir_all(&dir).unwrap();
+    orbital_core::sshkeys::generate(&dir, "id_new", "it", None).unwrap();
+    let new_key = dir.join("id_new").to_string_lossy().into_owned();
+    let unknown = engine.create_profile(profile(&e, AuthMethod::Key, Some(new_key))).unwrap();
+    match engine.connect(&unknown.id, ConnectOptions::default()).await {
+        Err(Error::AuthFailed { detail, .. }) => assert_eq!((detail.keys_tried, detail.cut_off), (1, false)),
+        other => panic!("{:?}", other.map(|s| s.label)),
+    }
+
+    // A locked key: asks for its passphrase, and says when the given one is wrong.
+    if let Ok(enc) = std::env::var("ORBITAL_IT_ENC_KEY") {
+        let locked = engine.create_profile(profile(&e, AuthMethod::Key, Some(enc))).unwrap();
+        for (opts, wrong) in [(ConnectOptions::default(), false), (typed("not it"), true)] {
+            match engine.connect(&locked.id, opts).await {
+                Err(Error::CredentialsRequired { rejected, what, .. }) => assert_eq!((rejected, what.as_str()), (wrong, "Key passphrase")),
+                other => panic!("{:?}", other.map(|s| s.label)),
+            }
+        }
+    }
+
+    let missing = engine
+        .create_profile(profile(&e, AuthMethod::Key, Some("/no/such/key".into())))
+        .unwrap();
+    assert_eq!(
+        cause(engine.connect(&missing.id, ConnectOptions::default()).await),
+        ConnectCause::KeyMissing
+    );
+    let closed = ProfileInput {
+        port: Some(1),
+        ..profile(&e, AuthMethod::Agent, None)
+    };
+    let closed = engine.create_profile(closed).unwrap();
+    assert_eq!(
+        cause(engine.connect(&closed.id, ConnectOptions::default()).await),
+        ConnectCause::Refused
+    );
+
+    // Through a jump host, the one that failed is named.
+    let behind = ProfileInput {
+        host: "127.0.0.1".into(),
+        port: Some(1),
+        jump_profile_id: Some(good.id.clone()),
+        ..profile(&e, AuthMethod::Agent, None)
+    };
+    let behind = engine.create_profile(behind).unwrap();
+    match engine.connect(&behind.id, ConnectOptions::default()).await {
+        Err(Error::ConnectFailed { cause, profile_id, .. }) => {
+            assert_eq!((cause, profile_id), (ConnectCause::JumpCantReach, behind.id.clone()));
+        }
+        other => panic!("{:?}", other.map(|s| s.label)),
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Test connection: asks about the host key, signs in, hangs up and leaves
+/// nothing behind but the key the user confirmed and the log entries.
+#[tokio::test]
+async fn a_connection_is_tested_without_saving_anything() {
+    let Some(e) = env() else { return };
+    let Some(key) = e.key.clone() else { return };
+    let engine = engine();
+    let input = || profile(&e, AuthMethod::Key, Some(key.clone()));
+    let fp = match engine.test_connection(None, input(), ConnectOptions::default()).await {
+        Err(Error::UnknownHostKey { fingerprint, .. }) => fingerprint,
+        other => panic!("{other:?}"),
+    };
+    assert!(engine.known_hosts().unwrap().is_empty(), "not trusted until the user says so");
+    // A confirmation for another endpoint doesn't count here.
+    let elsewhere = ConnectOptions {
+        accept_fingerprint: Some(fp.clone()),
+        accept_host: Some(("other.example.com".into(), 22)),
+        ..Default::default()
+    };
+    assert!(matches!(
+        engine.test_connection(None, input(), elsewhere).await,
+        Err(Error::UnknownHostKey { .. })
+    ));
+    let trust = ConnectOptions {
+        accept_fingerprint: Some(fp),
+        accept_host: Some((e.host.clone(), e.port)),
+        remember: true,
+        ..Default::default()
+    };
+    let ok = engine.test_connection(None, input(), trust).await.unwrap();
+    assert!(ok.ms > 0 && ok.via.is_empty());
+    assert!(engine.list_profiles().unwrap().is_empty() && engine.known_hosts().unwrap().len() == 1);
+
+    if std::env::var("ORBITAL_IT_NO_PASSWORD").is_err() {
+        // A typed password works once; the saved one only for the saved sign-in.
+        let saved = engine.create_profile(profile(&e, AuthMethod::Password, None)).unwrap();
+        let pw = || profile(&e, AuthMethod::Password, None);
+        let typed = ConnectOptions {
+            secret: Some(e.pass.clone()),
+            remember: true,
+            ..Default::default()
+        };
+        engine.test_connection(Some(&saved.id), pw(), typed).await.unwrap();
+        let again = engine.test_connection(Some(&saved.id), pw(), ConnectOptions::default()).await;
+        assert!(
+            matches!(again, Err(Error::CredentialsRequired { .. })),
+            "the typed password wasn't kept: {again:?}"
+        );
+        engine.set_secret(&saved.id, SecretKind::Password, Some(&e.pass)).unwrap();
+        engine
+            .test_connection(Some(&saved.id), pw(), ConnectOptions::default())
+            .await
+            .unwrap();
+        let other_user = ProfileInput {
+            username: "root".into(),
+            ..pw()
+        };
+        let r = engine.test_connection(Some(&saved.id), other_user, ConnectOptions::default()).await;
+        assert!(
+            matches!(r, Err(Error::CredentialsRequired { .. })),
+            "the saved password isn't tried for another user: {r:?}"
+        );
+    }
+    let log = engine.audit_query(&AuditFilter::default()).unwrap();
+    assert!(log.iter().any(|ev| ev.action == "session.test" && ev.outcome == Outcome::Success));
+    assert!(log.iter().any(|ev| ev.action == "hostkey.trust"));
+    assert!(!log.iter().any(|ev| ev.action == "session.open"), "a test isn't a connection");
+    assert!(!engine.audit_export("json").unwrap().contains(&e.pass));
+}
+
+fn uuid_like() -> String {
+    format!(
+        "{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    )
 }

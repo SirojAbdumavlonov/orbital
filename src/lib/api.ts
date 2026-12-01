@@ -22,7 +22,7 @@ const reconnecting = new Map<string, Promise<string | null>>();
 const replacedBy = new Map<string, string>();
 
 /** Calls that are never repeated on a new connection: connecting itself, and terminals (they died with it). */
-export const NO_RETRY = /^(connect|disconnect|session_info|open_window|terminal_|open_terminal|close_terminal|resize_terminal|write_terminal|tmux_)/;
+export const NO_RETRY = /^(connect|test_connection|disconnect|session_info|open_window|terminal_|open_terminal|close_terminal|resize_terminal|write_terminal|tmux_)/;
 
 /** The same arguments, pointing at the new session. */
 export function withSession(args: Record<string, unknown>, from: string, to: string): Record<string, unknown> {
@@ -178,12 +178,26 @@ export interface PresenceStatus {
 
 export interface ApiError {
   kind:
-    | "Ssh" | "Sftp" | "AuthFailed" | "UnknownHostKey" | "HostKeyMismatch" | "CredentialsRequired"
+    | "Ssh" | "Sftp" | "ConnectFailed" | "AuthFailed" | "UnknownHostKey" | "HostKeyMismatch" | "CredentialsRequired"
     | "PresenceRequired" | "Secret" | "Db" | "InvalidInput" | "NotFound" | "Remote" | "PermissionDenied" | "Conflict"
     | "ValidationFailed" | "PreflightFailed" | "NotConnected" | "Io" | "Cancelled" | "Other";
   message: string;
   data: any;
 }
+
+// ---------- Explain this ----------
+
+export interface AiSettings { provider: AiProvider; model: string }
+export interface ExplainSubject {
+  kind: "service" | "container" | "log";
+  name: string;
+  /** State, exit code and the like. Never environment variables. */
+  facts: [string, string][];
+  log: string;
+}
+/** The text to review; `hidden` counts the private-looking values taken out. */
+export interface ExplainPrepared { text: string; hidden: number; linesLeftOut: number; instructions: string }
+export interface ExplainAnswer { answer: string; model: string; cutShort: boolean; sent: string }
 
 export function asApiError(e: unknown): ApiError {
   if (e && typeof e === "object" && "kind" in e && "message" in e) return e as ApiError;
@@ -1341,6 +1355,19 @@ export const api = {
   setPresenceGate: (enabled: boolean) => invoke<PresenceStatus>("set_presence_gate", { enabled }),
 
   connect: (profileId: string, opts?: ConnectOpts) => invoke<SessionInfo>("connect", { profileId, opts }),
+  /** Try settings that aren't saved (`profileId`: the server being edited). Saves nothing but a host key confirmed in `opts`. */
+  testConnection: (profileId: string | null, input: ProfileInput, opts?: ConnectOpts) =>
+    invoke<{ ms: number; via: string[] }>("test_connection", { profileId, input, opts }),
+  aiSettings: () => invoke<AiSettings | null>("ai_settings"),
+  aiModels: () => invoke<{ id: string; name: string }[]>("ai_models"),
+  /** Checks the key with its provider (free), then saves it. */
+  saveAiKey: (provider: AiProvider, key: string, model: string | null) => invoke<AiSettings>("save_ai_key", { provider, key, model }),
+  setAiModel: (model: string) => invoke<AiSettings>("set_ai_model", { model }),
+  removeAiKey: () => invoke<void>("remove_ai_key"),
+  /** The text to review. Sends nothing. */
+  explainPreview: (subject: ExplainSubject) => invoke<ExplainPrepared>("explain_preview", { subject }),
+  /** Sends the reviewed text to the AI provider; a job, so it can be stopped. */
+  explain: (text: string, onProgress?: OnProgress) => invoke<ExplainAnswer>("explain", { text, progress: progressChannel(onProgress) }),
   disconnect: (sessionId: string) => invoke<void>("disconnect", { sessionId }),
 
   listDir: (sessionId: string, path: string) => invoke<FileEntry[]>("list_dir", { sessionId, path }),

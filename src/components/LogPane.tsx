@@ -1,5 +1,6 @@
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { CalendarClock, Download, Filter, Play, X } from "lucide-react";
+import { CalendarClock, Download, Filter, Play, X, Sparkles } from "lucide-react";
+import { useExplain } from "../lib/explain";
 import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { api, asApiError, LogSource } from "../lib/api";
 import { filterLines, keepTail } from "../lib/logs";
@@ -23,7 +24,7 @@ function rangeLabel(r: LogRange) {
  * written between two times (`load(range)`); search and "errors only" on top.
  * Returns the header buttons and the body, so it fits a VSplit pane or a drawer.
  */
-export function useLogPane({ sid, id, follow, load, name }: {
+export function useLogPane({ sid, id, follow, load, name, facts }: {
   sid: string;
   /** What is shown (container id, unit); null shows nothing. */
   id: string | null;
@@ -31,6 +32,8 @@ export function useLogPane({ sid, id, follow, load, name }: {
   load: (range: LogRange | null) => Promise<string>;
   /** For the saved file's name. */
   name: string;
+  /** What's known besides the log, for "Explain this" (state, exit code; never environment variables). */
+  facts?: () => [string, string][];
 }): { text: string; extra: ReactNode; body: ReactNode } {
   const toast = useStore((st) => st.toast);
   const [text, setText] = useState("");
@@ -95,8 +98,10 @@ export function useLogPane({ sid, id, follow, load, name }: {
     }
   }
 
+  const kind = follow?.type === "container" ? "container" : follow?.type === "unit" ? "service" : "log";
   const extra = (
     <>
+      <button className="btn ghost explain-btn" disabled={!lines.some((l) => l.text.trim())} title="Have AI explain the lines shown. You see what will be sent first." onClick={() => useExplain.getState().open({ kind, name, facts: facts?.() ?? [], log: lines.map((l) => l.text).join("\n") })}><Sparkles size={13} /> Explain</button>
       <button className={`icon-btn ${filterOpen || filtering ? "on" : ""}`} aria-label="Search the log" title="Search, or show only errors and warnings" onClick={() => setFilterOpen(!filterOpen)}><Filter size={13} /></button>
       <button className={`icon-btn ${rangeOpen || range ? "on" : ""}`} aria-label="Logs between two times" title="Show what was written between two times" onClick={() => setRangeOpen(!rangeOpen)}><CalendarClock size={13} /></button>
       <button className="icon-btn" aria-label="Save the log" title="Save the lines shown to a file" onClick={save}><Download size={13} /></button>

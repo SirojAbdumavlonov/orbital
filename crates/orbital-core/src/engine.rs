@@ -52,11 +52,13 @@ use tokio::sync::{Mutex, RwLock};
 
 #[path = "engine_advanced.rs"]
 mod advanced;
+#[path = "engine_ai.rs"]
+mod ai_calls;
 #[path = "engine_more.rs"]
 mod more;
 #[path = "engine_notify.rs"]
 mod notify_calls;
-pub use more::ImageResult;
+pub use more::{ConnectionTest, ImageResult};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -108,6 +110,8 @@ pub struct Engine {
     /// Telegram's Bot API; tests point it at a local stand-in.
     telegram_base: std::sync::RwLock<String>,
     notify_brake: crate::notify::Brake,
+    /// Where the AI providers are; tests point them at a local stand-in.
+    ai_bases: std::sync::RwLock<crate::explain::Bases>,
 }
 
 /// What a deploy reports while it runs.
@@ -118,6 +122,16 @@ pub enum DeployEvent {
     Output { text: String },
     StepEnd { ok: bool, code: Option<i32> },
     Done { ok: bool, record: DeployRecord },
+}
+
+/// How a failed connection is recorded.
+fn connect_outcome(e: &Error) -> (Category, Outcome) {
+    match e {
+        Error::HostKeyMismatch { .. } | Error::PresenceRequired(_) => (Category::Security, Outcome::Denied),
+        Error::UnknownHostKey { .. } | Error::CredentialsRequired { .. } => (Category::Connection, Outcome::Denied),
+        Error::AuthFailed { .. } => (Category::Security, Outcome::Failure),
+        _ => (Category::Connection, Outcome::Failure),
+    }
 }
 
 fn sha256(data: &[u8]) -> String {
@@ -166,6 +180,7 @@ impl Engine {
             uptime: Default::default(),
             uptime_listener: Default::default(),
             http: Default::default(),
+            ai_bases: Default::default(),
             telegram_base: std::sync::RwLock::new("https://api.telegram.org".into()),
             notify_brake: Default::default(),
         }
@@ -320,43 +335,45 @@ impl Engine {
         r
     }
 
+    /// Sign in to a file-storage connection with the typed or saved secret.
+    async fn open_storage(&self, profile: &Profile, opts: &ConnectOptions) -> Result<StorageSession> {
+        let _unlock = self.unlock_for(std::slice::from_ref(profile), opts).await?;
+        let typed = opts.typed_for(profile, true);
+        let key = secret_key(&profile.id, SecretKind::Password);
+        let secret = match &typed {
+            Some(s) => Some(s.clone()),
+            None => self.secrets.get(&key)?,
+        };
+        let anonymous = profile.protocol != Protocol::S3
+            && (profile.username.is_empty() || profile.username == "anonymous" || profile.username == "ftp");
+        if secret.is_none() && !anonymous {
+            return Err(Error::CredentialsRequired {
+                what: if profile.protocol == Protocol::S3 {
+                    "Secret access key".into()
+                } else {
+                    "Password".into()
+                },
+                user: profile.username.clone(),
+                host: profile.host.clone(),
+                profile_id: profile.id.clone(),
+                rejected: false,
+            });
+        }
+        let s = StorageSession::connect(profile.clone(), secret).await?;
+        if opts.remember {
+            if let Some(t) = &typed {
+                self.secrets.set(&key, t)?;
+            }
+        }
+        Ok(s)
+    }
+
     /// Connect over FTP, FTPS, WebDAV or S3. The password (or S3 secret key)
     /// is the one typed now, or the saved one, read only through the gate.
     async fn connect_storage(&self, profile: Profile, opts: ConnectOptions) -> Result<SessionInfo> {
         let target = format!("{}@{}:{}", profile.username, profile.host, profile.port);
         let t = Instant::now();
-        let res = async {
-            let route = vec![profile.clone()];
-            let _unlock = self.unlock_for(&route, &opts).await?;
-            let typed = opts.typed_for(&profile, true);
-            let key = secret_key(&profile.id, SecretKind::Password);
-            let secret = match &typed {
-                Some(s) => Some(s.clone()),
-                None => self.secrets.get(&key)?,
-            };
-            let anonymous = profile.protocol != Protocol::S3
-                && (profile.username.is_empty() || profile.username == "anonymous" || profile.username == "ftp");
-            if secret.is_none() && !anonymous {
-                return Err(Error::CredentialsRequired {
-                    what: if profile.protocol == Protocol::S3 {
-                        "Secret access key".into()
-                    } else {
-                        "Password".into()
-                    },
-                    user: profile.username.clone(),
-                    host: profile.host.clone(),
-                    profile_id: profile.id.clone(),
-                });
-            }
-            let s = StorageSession::connect(profile.clone(), secret).await?;
-            if opts.remember {
-                if let Some(t) = &typed {
-                    self.secrets.set(&key, t)?;
-                }
-            }
-            Ok(s)
-        }
-        .await;
+        let res = self.open_storage(&profile, &opts).await;
         let s = match res {
             Ok(s) => s,
             Err(e) => {
@@ -466,7 +483,36 @@ impl Engine {
         Ok(p)
     }
 
+    /// Change a profile. When it points to another account or server, its
+    /// saved password and sudo password are removed first, so they're never
+    /// sent there; a key's passphrase stays (it's only used on this computer).
     pub fn update_profile(&self, id: &str, input: ProfileInput) -> Result<Profile> {
+        let old = profiles::get(&self.db, id)?;
+        // Checked before anything is removed: a refused change must change nothing.
+        let new = profiles::draft_route(&self.db, Some(id), input.clone())?.pop();
+        if new.is_some_and(|n| !profiles::same_account(&old, &n)) {
+            let mut removed = 0;
+            for kind in [SecretKind::Password, SecretKind::SudoPassword] {
+                let key = secret_key(id, kind);
+                if self.secrets.exists(&key)? {
+                    self.secrets.delete(&key)?;
+                    removed += 1;
+                }
+            }
+            if removed > 0 {
+                self.record(
+                    None,
+                    NewEvent {
+                        category: Some(Category::Security),
+                        action: "secret.forget".into(),
+                        profile_id: Some(id.into()),
+                        target: Some(format!("{}@{}:{}", old.username, old.host, old.port)),
+                        details: Some(serde_json::json!({ "reason": "the server or account changed", "removed": removed })),
+                        ..Default::default()
+                    },
+                );
+            }
+        }
         let p = profiles::update(&self.db, id, input)?;
         self.record(
             None,
@@ -717,6 +763,29 @@ impl Engine {
         r.map(|()| self.presence_status())
     }
 
+    /// Record that the user's confirmation of `fingerprint` pinned a host key (if it did).
+    fn record_trust(&self, profile_id: Option<&str>, server: &str, host: &str, port: u16, fingerprint: Option<&str>) -> Result<()> {
+        let Some(fp) = fingerprint else { return Ok(()) };
+        let pinned = known_hosts::list(&self.db)?
+            .into_iter()
+            .any(|k| k.host == host && k.port == port && k.fingerprint == fp);
+        if pinned {
+            self.record(
+                None,
+                NewEvent {
+                    category: Some(Category::Security),
+                    action: "hostkey.trust".into(),
+                    profile_id: profile_id.map(String::from),
+                    server: Some(server.into()),
+                    target: Some(format!("{host}:{port}")),
+                    details: Some(serde_json::json!({ "fingerprint": fp })),
+                    ..Default::default()
+                },
+            );
+        }
+        Ok(())
+    }
+
     /// If connecting along `route` would read saved credentials while the gate
     /// is on, verify the user and return the unlock that makes them readable.
     /// The store itself refuses locked reads, so a mistake here fails closed.
@@ -782,34 +851,11 @@ impl Engine {
         }
         .await;
         // A host key may get pinned even if authentication then fails — audit it either way.
-        if let Some(fp) = &accepted {
-            let pinned = known_hosts::list(&self.db)?
-                .into_iter()
-                .any(|k| k.host == pin_host && k.port == pin_port && &k.fingerprint == fp);
-            if pinned {
-                self.record(
-                    None,
-                    NewEvent {
-                        category: Some(Category::Security),
-                        action: "hostkey.trust".into(),
-                        profile_id: Some(profile.id.clone()),
-                        server: Some(target.clone()),
-                        target: Some(format!("{pin_host}:{pin_port}")),
-                        details: Some(serde_json::json!({ "fingerprint": fp })),
-                        ..Default::default()
-                    },
-                );
-            }
-        }
+        self.record_trust(Some(&profile.id), &target, &pin_host, pin_port, accepted.as_deref())?;
         let session = match res {
             Ok(s) => s,
             Err(e) => {
-                let (cat, outcome) = match &e {
-                    Error::HostKeyMismatch { .. } | Error::PresenceRequired(_) => (Category::Security, Outcome::Denied),
-                    Error::UnknownHostKey { .. } | Error::CredentialsRequired { .. } => (Category::Connection, Outcome::Denied),
-                    Error::AuthFailed { .. } => (Category::Security, Outcome::Failure),
-                    _ => (Category::Connection, Outcome::Failure),
-                };
+                let (cat, outcome) = connect_outcome(&e);
                 self.record(
                     None,
                     NewEvent {
@@ -4825,6 +4871,229 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn testing_a_connection_uses_saved_secrets_only_for_the_saved_sign_in_and_saves_nothing() {
+        let presence = Arc::new(FakePresence::default());
+        let engine = Engine::with_presence(
+            Arc::new(Database::in_memory().unwrap()),
+            Arc::new(MemoryStore::default()),
+            presence.clone(),
+        );
+        let bastion = engine.create_profile(input(AuthMethod::Agent)).unwrap();
+        let p = engine.create_profile(input(AuthMethod::Password)).unwrap();
+        engine.set_secret(&p.id, SecretKind::Password, Some("hunter2")).unwrap();
+        engine.set_secret(&p.id, SecretKind::SudoPassword, Some("hunter2")).unwrap();
+        presence.approve.store(true, Ordering::SeqCst);
+        engine.set_presence_gate(true).await.unwrap();
+        presence.approve.store(false, Ordering::SeqCst);
+        let asked = || presence.asked.load(Ordering::SeqCst);
+
+        // Unchanged settings would use the saved password, so the user is asked first (and says no).
+        let before = asked();
+        let same = engine.test_connection(Some(&p.id), input(AuthMethod::Password), quick()).await;
+        assert!(matches!(same, Err(Error::PresenceRequired(_))), "{same:?}");
+        assert_eq!(asked(), before + 1);
+
+        // Changing anything about where, as whom or how to sign in leaves the
+        // saved password out of it: it isn't looked up, so nobody is asked.
+        let base = || input(AuthMethod::Password);
+        let changed = [
+            ProfileInput {
+                host: "127.0.0.2".into(),
+                ..base()
+            },
+            ProfileInput { port: Some(2), ..base() },
+            ProfileInput {
+                username: "someone-else".into(),
+                ..base()
+            },
+            ProfileInput {
+                auth_method: AuthMethod::Key,
+                key_path: Some("/no/such/key".into()),
+                ..base()
+            },
+            ProfileInput {
+                jump_profile_id: Some(bastion.id.clone()),
+                ..base()
+            },
+            ProfileInput {
+                protocol: Protocol::Ftp,
+                ..base()
+            },
+        ];
+        for c in changed {
+            let what = format!("{c:?}");
+            let r = engine.test_connection(Some(&p.id), c, quick()).await;
+            assert!(r.is_err() && !matches!(r, Err(Error::PresenceRequired(_))), "{what}: {r:?}");
+            assert_eq!(asked(), before + 1, "{what}");
+        }
+        // Nor for a new server with the same address.
+        let _ = engine.test_connection(None, base(), quick()).await;
+        assert_eq!(asked(), before + 1);
+
+        // A typed password is used once and never kept, whatever the caller asks.
+        let typed = ConnectOptions {
+            secret: Some("typed-pw".into()),
+            remember: true,
+            ..quick()
+        };
+        let with_sudo = ProfileInput {
+            sudo_mode: Some(SudoMode::Password),
+            ..base()
+        };
+        let _ = engine.test_connection(Some(&p.id), with_sudo, typed).await;
+        assert_eq!(asked(), before + 1, "a test never reads the sudo password");
+        presence.approve.store(true, Ordering::SeqCst);
+        engine.set_presence_gate(false).await.unwrap();
+        assert_eq!(
+            engine
+                .secrets
+                .get(&secret_key(&p.id, SecretKind::Password))
+                .unwrap()
+                .unwrap()
+                .as_str(),
+            "hunter2"
+        );
+        assert_eq!(engine.list_profiles().unwrap().len(), 2, "no profile is created");
+
+        // Bad settings are refused like saving them would be, loops included.
+        let bad = engine
+            .test_connection(
+                None,
+                ProfileInput {
+                    host: "a b".into(),
+                    ..base()
+                },
+                quick(),
+            )
+            .await;
+        assert!(matches!(bad, Err(Error::InvalidInput(_))));
+        let own = ProfileInput {
+            jump_profile_id: Some(p.id.clone()),
+            ..base()
+        };
+        assert!(matches!(
+            engine.test_connection(Some(&p.id), own, quick()).await,
+            Err(Error::InvalidInput(_))
+        ));
+
+        // Every test that got as far as connecting is in the log, without secrets.
+        assert!(outcomes(&engine, "session.test").len() >= 8);
+        let dump = engine.audit_export("json").unwrap();
+        assert!(!dump.contains("hunter2") && !dump.contains("typed-pw"));
+    }
+
+    #[tokio::test]
+    async fn the_ai_key_is_behind_the_gate_and_nothing_is_sent_without_the_user() {
+        let presence = Arc::new(FakePresence::default());
+        let e = Engine::with_presence(
+            Arc::new(Database::in_memory().unwrap()),
+            Arc::new(MemoryStore::default()),
+            presence.clone(),
+        );
+        // Nothing listens here, so reaching the network would be another error.
+        e.set_ai_bases(crate::explain::Bases {
+            claude: "http://127.0.0.1:1".into(),
+            openai: "http://127.0.0.1:1".into(),
+        });
+        e.secrets.set(crate::explain::KEY, "sk-ant-api03-hunter2").unwrap();
+        e.db.set_setting("ai.provider", "claude").unwrap();
+        presence.approve.store(true, Ordering::SeqCst);
+        e.set_presence_gate(true).await.unwrap();
+        presence.approve.store(false, Ordering::SeqCst);
+        assert!(e.ai_settings().unwrap().is_some(), "seeing what's set up needs no key");
+        assert!(matches!(e.explain("hello").await, Err(Error::PresenceRequired(_))));
+        assert!(matches!(e.ai_models().await, Err(Error::PresenceRequired(_))));
+        assert_eq!(outcomes(&e, "ai.explain"), [Outcome::Denied]);
+        presence.approve.store(true, Ordering::SeqCst);
+        assert!(matches!(e.explain("hello").await, Err(Error::Other(_))));
+        assert!(
+            matches!(e.secrets.get(crate::explain::KEY), Err(Error::PresenceRequired(_))),
+            "locked again"
+        );
+        assert!(!e.audit_export("json").unwrap().contains("hunter2"));
+    }
+
+    #[test]
+    fn saved_passwords_stay_with_their_server() {
+        let saved = |e: &Engine, id: &str, k: SecretKind| e.has_secret(id, k).unwrap();
+        let fresh = || {
+            let e = Engine::new(Arc::new(Database::in_memory().unwrap()), Arc::new(MemoryStore::default()));
+            let p = e.create_profile(input(AuthMethod::Password)).unwrap();
+            for k in [SecretKind::Password, SecretKind::SudoPassword, SecretKind::KeyPassphrase] {
+                e.set_secret(&p.id, k, Some("hunter2")).unwrap();
+            }
+            (e, p.id)
+        };
+        let base = || input(AuthMethod::Password);
+        // Another server or account: the passwords go, the key's passphrase stays.
+        for changed in [
+            ProfileInput {
+                host: "other.example.com".into(),
+                ..base()
+            },
+            ProfileInput {
+                port: Some(2222),
+                ..base()
+            },
+            ProfileInput {
+                username: "root".into(),
+                ..base()
+            },
+            ProfileInput {
+                protocol: Protocol::Ftp,
+                ..base()
+            },
+        ] {
+            let what = format!("{changed:?}");
+            let (e, id) = fresh();
+            e.update_profile(&id, changed).unwrap();
+            assert!(
+                !saved(&e, &id, SecretKind::Password) && !saved(&e, &id, SecretKind::SudoPassword),
+                "{what}"
+            );
+            assert!(saved(&e, &id, SecretKind::KeyPassphrase), "{what}");
+            assert_eq!(outcomes(&e, "secret.forget").len(), 1, "{what}");
+            assert!(!e.audit_export("json").unwrap().contains("hunter2"));
+        }
+        // Anything else keeps them, and so does a change that's refused.
+        let (e, id) = fresh();
+        let bastion = e.create_profile(input(AuthMethod::Agent)).unwrap();
+        for same in [
+            ProfileInput {
+                name: "renamed".into(),
+                group_name: Some("g".into()),
+                ..base()
+            },
+            ProfileInput {
+                auth_method: AuthMethod::Agent,
+                ..base()
+            },
+            ProfileInput {
+                jump_profile_id: Some(bastion.id.clone()),
+                ..base()
+            },
+            ProfileInput {
+                sudo_mode: Some(SudoMode::Password),
+                ..base()
+            },
+        ] {
+            e.update_profile(&id, same).unwrap();
+            assert!(saved(&e, &id, SecretKind::Password) && saved(&e, &id, SecretKind::SudoPassword));
+        }
+        assert!(e
+            .update_profile(
+                &id,
+                ProfileInput {
+                    host: "a b".into(),
+                    ..base()
+                }
+            )
+            .is_err());
+        assert!(saved(&e, &id, SecretKind::Password));
+        assert!(outcomes(&e, "secret.forget").is_empty());
+    }
+
+    #[tokio::test]
     async fn gate_requires_the_user_before_saved_credentials_are_used() {
         let presence = Arc::new(FakePresence::default());
         let engine = Engine::with_presence(
@@ -4859,7 +5128,7 @@ mod tests {
         // and the credentials are locked again afterwards.
         presence.approve.store(true, Ordering::SeqCst);
         let r = engine.connect(&p.id, quick()).await;
-        assert!(matches!(r, Err(Error::Ssh(_)) | Err(Error::Io(_))), "{:?}", r.map(|s| s.label));
+        assert!(matches!(r, Err(Error::ConnectFailed { .. })), "{:?}", r.map(|s| s.label));
         assert_eq!(presence.asked.load(Ordering::SeqCst), asked + 2);
         assert!(matches!(engine.secrets.get(&key), Err(Error::PresenceRequired(_))));
 

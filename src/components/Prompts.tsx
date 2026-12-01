@@ -2,11 +2,12 @@ import { ShieldAlert, ShieldQuestion } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { useStore } from "../store";
+import { ConnectProblem, connectProblem } from "./ConnectProblem";
 import { Modal } from "./ui";
 
 /** Host-key trust, host-key mismatch and credential prompts — Cyberduck-style connection security. */
 export function Prompts() {
-  const { prompt, setPrompt, connect, profiles, toast } = useStore();
+  const { prompt, setPrompt, setEditing, connect, profiles, toast } = useStore();
   const [secret, setSecret] = useState("");
   const [remember, setRemember] = useState(true);
   useEffect(() => setSecret(""), [prompt]);
@@ -84,6 +85,29 @@ export function Prompts() {
           <div className="faint" style={{ fontSize: 12, marginTop: 8 }}>Presented now</div>
           {prompt.actual}
         </div>
+      </Modal>
+    );
+  }
+
+  if (prompt.type === "failed") {
+    // The server or jump host that failed; the one asked for if that's gone meanwhile.
+    const at = profiles.find((p) => p.id === prompt.forProfileId) ?? profile;
+    if (!at) return null;
+    const help = connectProblem(prompt.error, at, profiles);
+    return (
+      <Modal
+        title={help.title}
+        subtitle={at.id === prompt.profileId ? at.name : <>{at.name}, the jump host for {profile?.name ?? "this server"}</>}
+        onClose={close}
+        footer={
+          <>
+            <button className="btn left" onClick={() => { close(); setEditing(at); }}>Edit {at.name}</button>
+            <button className="btn" onClick={close}>Close</button>
+            <button className="btn primary" autoFocus onClick={() => { close(); void connect(prompt.profileId); }}>Try again</button>
+          </>
+        }
+      >
+        <ConnectProblem help={help} />
       </Modal>
     );
   }

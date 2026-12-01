@@ -1,8 +1,7 @@
-import Editor, { OnMount } from "@monaco-editor/react";
+import { Editor, OnMount } from "./CodeEditor";
 import { Copy, History, Lock, Play, Unlock } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { api, asApiError, DbKind, SqlResult } from "../lib/api";
-import "../lib/monaco";
 import { useResolvedTheme, useSettings } from "../lib/settings";
 import { SessionState, useStore } from "../store";
 import { confirm, Modal } from "./ui";

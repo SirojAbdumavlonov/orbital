@@ -8,7 +8,7 @@ import { useStatsAsking } from "./StatsPrompt";
 import { Modal } from "./ui";
 import { openRepoUrl, REPO_URL } from "../lib/links";
 import { useStore } from "../store";
-import { feedbackAbout } from "../views/FeedbackView";
+import { feedbackAbout } from "../lib/feedbackDraft";
 
 /** Every release in CHANGELOG.md, newest first, bundled at build time. */
 export const RELEASES = parseChangelog(changelog);

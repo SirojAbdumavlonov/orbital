@@ -20,6 +20,15 @@ pub struct ImageResult {
     pub storage: Storage,
 }
 
+/// A connection test that signed in.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionTest {
+    pub ms: i64,
+    /// Jump hosts it went through, outermost first.
+    pub via: Vec<String>,
+}
+
 impl Engine {
     // ---------- Docker images and volumes ----------
 
@@ -316,5 +325,67 @@ impl Engine {
             .await?
             .check()?;
         self.system_settings(sid).await
+    }
+
+    // ---------- testing a connection ----------
+
+    /// Try settings that aren't saved: reach the server, check its key and
+    /// sign in, then disconnect. Saves nothing (a host key only when the user
+    /// confirmed it in `opts`). A saved secret is used only if the settings
+    /// sign in exactly as the saved profile does ([`profiles::draft_route`]).
+    pub async fn test_connection(
+        &self,
+        saved: Option<&str>,
+        input: profiles::ProfileInput,
+        opts: ConnectOptions,
+    ) -> Result<ConnectionTest> {
+        // Whatever the caller asks, a test remembers nothing and has one typed secret: the target's.
+        let opts = ConnectOptions {
+            remember: false,
+            hop_secrets: Default::default(),
+            ..opts
+        };
+        let route = profiles::draft_route(&self.db, saved, input)?;
+        let draft = route.last().cloned().ok_or_else(|| Error::InvalidInput("empty route".into()))?;
+        let target = format!("{}@{}:{}", draft.username, draft.host, draft.port);
+        let accepted = opts.accept_fingerprint.clone();
+        let (pin_host, pin_port) = opts.accept_host.clone().unwrap_or((draft.host.clone(), draft.port));
+        let t = Instant::now();
+        let res = async {
+            if !draft.protocol.is_ssh() {
+                self.open_storage(&draft, &opts).await?;
+                return Ok(vec![]);
+            }
+            let _unlock = self.unlock_for(&route, &opts).await?;
+            let secrets: &dyn SecretStore = self.secrets.as_ref();
+            let s = SshSession::connect_route(self.db.clone(), secrets, route, opts).await?;
+            let via = s.via();
+            s.close().await;
+            Ok(via)
+        }
+        .await;
+        self.record_trust(saved, &target, &pin_host, pin_port, accepted.as_deref())?;
+        let ms = t.elapsed().as_millis() as i64;
+        let (category, outcome) = res
+            .as_ref()
+            .map_or_else(connect_outcome, |_: &Vec<String>| (Category::Connection, Outcome::Success));
+        self.record(
+            None,
+            NewEvent {
+                category: Some(category),
+                action: "session.test".into(),
+                profile_id: saved.map(String::from),
+                server: Some(target.clone()),
+                target: Some(target),
+                outcome: Some(outcome),
+                duration_ms: Some(ms),
+                details: res
+                    .as_ref()
+                    .err()
+                    .map(|e| serde_json::json!({ "error": e.to_string(), "kind": e.kind() })),
+                ..Default::default()
+            },
+        );
+        res.map(|via| ConnectionTest { ms, via })
     }
 }
