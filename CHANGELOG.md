@@ -4,6 +4,9 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+### Fixed
+- **Choosing a folder as the key file on Windows**: if its path ended in `\`, Orbital said the key file wasn't there. It now says to choose the key file itself, not a folder.
+
 ## 1.16.0 (2026-12-01)
 
 ### Added

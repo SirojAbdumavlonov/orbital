@@ -314,7 +314,8 @@ pub(crate) enum KeyProblem {
 pub(crate) fn load_key(path: &str, passphrase: Option<&str>) -> std::result::Result<PrivateKey, KeyProblem> {
     let bytes = std::fs::read(path).map(Zeroizing::new).map_err(|e| {
         let cause = match e.kind() {
-            ErrorKind::NotFound => ConnectCause::KeyMissing,
+            // Windows says "not found" for a folder whose path ends in a backslash.
+            ErrorKind::NotFound if !std::path::Path::new(path).is_dir() => ConnectCause::KeyMissing,
             _ => ConnectCause::KeyUnreadable,
         };
         KeyProblem::Cause(cause, e.to_string())
