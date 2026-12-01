@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 1.15.0 (2026-12-01)
+
 ### Added
 - **Getting started** (Home, for new users): four steps that tick themselves off: add a server, connect, see how it's doing, open a tool. Each has a button that takes you there; hide it any time. If you already have servers saved, it never shows.
 
