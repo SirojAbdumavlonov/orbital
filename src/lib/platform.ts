@@ -26,6 +26,9 @@ export function navKey(e: KeyboardEvent): -1 | 0 | 1 {
 /** Running as the desktop app (Tauri), not in a plain browser (`npm run demo`). */
 export const isApp = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window && !import.meta.env.VITE_DEMO;
 
+/** The public browser demo (`npm run demo:build`): no app prompts, and a note that the servers are made up. */
+export const isDemoSite = !!import.meta.env.VITE_DEMO && import.meta.env.PROD;
+
 /**
  * Set once at startup so the stylesheet can follow the platform (window buttons, title bar).
  * In a browser there are no window buttons to leave room for, whatever the computer.

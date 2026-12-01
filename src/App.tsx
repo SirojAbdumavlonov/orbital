@@ -65,7 +65,10 @@ import { SshKeysView } from "./views/SshKeysView";
 import { SecurityAuditView } from "./views/SecurityAuditView";
 import { SystemView } from "./views/SystemView";
 import { Tooltips } from "./components/Tooltips";
+import { DemoBanner } from "./components/DemoBanner";
+import { isDemoSite } from "./lib/platform";
 import { useGlide } from "./lib/glide";
+import { useGuideTracking } from "./lib/guide";
 import { KernelView } from "./views/KernelView";
 import { ProcessesView } from "./views/ProcessesView";
 import { DisksView } from "./views/DisksView";
@@ -220,6 +223,7 @@ function MainWindowJobs() {
   useWhatsNewAnnounce();
   useUptimeAlerts();
   useHistoryMigration();
+  useGuideTracking();
   const profilesLoaded = useStore((x) => x.profilesLoaded);
   useSessionRestore(profilesLoaded);
   return null;
@@ -304,6 +308,7 @@ export default function App() {
     <CommandMenu />
     <ContextMenuHost />
     <Tooltips />
+    {isDemoSite && <DemoBanner />}
     <ShortcutSheet />
     <StatsPrompt />
     <WhatsNewDialog />

@@ -1,3 +1,4 @@
+import { isDemoSite } from "./platform";
 import { useEffect } from "react";
 import { create } from "zustand";
 import { useSettings } from "./settings";
@@ -37,7 +38,7 @@ let announced: string | undefined;
  * update, and asking would only log the updater's error. The demo (a fake
  * backend) still shows the whole flow.
  */
-export const updatesDisabled = import.meta.env.DEV && !import.meta.env.VITE_DEMO;
+export const updatesDisabled = (import.meta.env.DEV && !import.meta.env.VITE_DEMO) || isDemoSite;
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 

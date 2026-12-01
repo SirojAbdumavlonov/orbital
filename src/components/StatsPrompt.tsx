@@ -2,6 +2,7 @@ import { BarChart3 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { create } from "zustand";
 import { STATS_WHAT, useStats } from "../lib/stats";
+import { isDemoSite } from "../lib/platform";
 import { Modal } from "./ui";
 
 /**
@@ -24,7 +25,7 @@ export function StatsPrompt() {
   // Decided once per run: a question already asked earlier never shows.
   const [skip] = useState(askedBefore);
   const [done, setDone] = useState(false);
-  const show = !skip && !done && !!state?.available && state.enabled === null;
+  const show = !isDemoSite && !skip && !done && !!state?.available && state.enabled === null;
   useEffect(() => {
     useStatsAsking.setState(show, true);
     if (show) try { localStorage.setItem(ASKED_KEY, "1"); } catch { /* asked again next time */ }

@@ -4,6 +4,12 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+### Added
+- **Getting started** (Home, for new users): four steps that tick themselves off: add a server, connect, see how it's doing, open a tool. Each has a button that takes you there; hide it any time. If you already have servers saved, it never shows.
+
+### Changed
+- **The "+" menu is easier to find your way in**: up to four suggestions for this server come first, with the reason (a disk filling up, failed services, high load, Docker or nginx found), then everything else grouped by area (Health & logs, Web & apps, Data & backups, Security & access, System, Notes & AI), with buttons to show one area.
+
 ## 1.14.1 (2026-11-30)
 
 ### Fixed

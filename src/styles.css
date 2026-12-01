@@ -1490,3 +1490,28 @@ button.group-name:hover .group-count, .group-name.folded .group-count { opacity:
 :root[data-density="compact"] .toolbar { padding-top: 6px; padding-bottom: 6px; }
 :root[data-density="compact"] .modal-body { gap: 10px; }
 :root[data-density="compact"] .group-name { padding-top: 6px; }
+
+/* ---- "+" menu: areas and suggestions ---- */
+.picker-areas { margin-bottom: 10px; flex-wrap: wrap; }
+.picker-card.suggested { border-color: var(--amber-soft); background: linear-gradient(180deg, var(--amber-soft), var(--slate-1) 70%); }
+.picker-card.suggested small { color: var(--ink-2); }
+
+/* ---- getting started (Home) ---- */
+.guide { width: 100%; max-width: 640px; text-align: left; border: 1px solid var(--slate-4); border-radius: var(--radius-m); background: var(--slate-2); padding: 14px 16px; margin: 16px 0 18px; }
+.guide-head { display: flex; align-items: center; gap: 8px; }
+.guide-head .spacer { flex: 1; }
+.guide-head .faint { font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.guide-bar { height: 4px; border-radius: 2px; background: var(--slate-4); overflow: hidden; margin: 8px 0 4px; }
+.guide-bar span { display: block; height: 100%; background: var(--amber); transition: width 400ms var(--ease-spring); }
+.guide-steps { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.guide-steps li { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 10px; align-items: center; color: var(--ink-3); }
+.guide-steps li b { font-weight: 500; }
+.guide-steps li.now { color: var(--ink); align-items: start; }
+.guide-steps li p { margin: 3px 0 0; color: var(--ink-2); font-size: 12.5px; line-height: 1.45; }
+.guide-dot { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid var(--slate-4); color: var(--amber-ink); }
+.guide-steps li.now .guide-dot { border-color: var(--amber); box-shadow: 0 0 0 3px var(--amber-soft); }
+.guide-steps li.done .guide-dot { background: var(--amber); border-color: var(--amber); }
+
+/* ---- public browser demo ---- */
+.demo-banner { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 45; display: flex; align-items: center; gap: 12px; max-width: calc(100vw - 32px); padding: 8px 8px 8px 14px; border: 1px solid var(--amber); border-radius: 10px; background: var(--slate-2); box-shadow: 0 10px 30px var(--shadow); font-size: 13px; }
+.demo-banner a { text-decoration: none; flex: none; }

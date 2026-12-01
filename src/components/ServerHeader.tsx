@@ -1,4 +1,6 @@
 import { AppWindow, Archive, X as CloseIcon, Unplug, Bot, FileSearch, Layers, LogIn, NotebookPen, HardDrive, PackageCheck, Stethoscope, ArrowLeftRight, Rocket, ScrollText, Users as UsersIcon, KeyRound, Radar, Download, ListTree, PackageSearch, Settings2 } from "lucide-react";
+import { AREAS, Area, areaOfCategory, suggestTools, TOOL_AREA } from "../lib/toolAreas";
+import { useFailed } from "../lib/health";
 import { Activity, Boxes, Cable, Clock, Cpu, Database, FolderTree, Gauge, Globe, ListChecks, LockKeyhole, Network, PanelRightClose, PanelRightOpen, Plus, RefreshCw, ShieldCheck, SquareTerminal, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, asApiError, DetectedTool, InstallOption } from "../lib/api";
@@ -67,6 +69,8 @@ function AddToolMenu({ s }: { s: SessionState }) {
   const [open, setOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [q, setQ] = useState("");
+  const [area, setArea] = useState<Area | "all">("all");
+  const failed = useFailed((f) => f.bySession[s.info.id]?.length ?? 0);
   const [installable, setInstallable] = useState<InstallOption[]>([]);
   const [installing, setInstalling] = useState<string | null>(null);
   useEffect(() => { if (open && installable.length === 0) api.installOptions().then(setInstallable).catch(() => {}); }, [open]);
@@ -114,7 +118,32 @@ function AddToolMenu({ s }: { s: SessionState }) {
       setInstalling(null);
     }
   }
-  const first = foundShown[0]?.id ?? builtinShown[0];
+  const last = s.metrics[s.metrics.length - 1];
+  const realDisks = (last?.disks ?? []).filter((d) => d.totalBytes > 0 && !/^(tmpfs|devtmpfs|overlay|squashfs)$/.test(d.fsType));
+  const suggestions = q || area !== "all" ? [] : suggestTools({
+    open: s.toolTabs,
+    found: (s.tools ?? []).map((t) => t.id),
+    diskPct: realDisks.length ? Math.max(...realDisks.map((d) => d.usedPercent)) : null,
+    memPct: last && last.memTotal ? (last.memUsed / last.memTotal) * 100 : null,
+    load: last && last.cores ? last.load[0] / last.cores : null,
+    failedServices: failed,
+  }).filter((x) => BUILTIN[x.id] || (s.tools ?? []).some((t) => t.id === x.id));
+  const inArea = (a: Area) => area === "all" || area === a;
+  const foundInArea = foundShown.filter((t) => inArea(areaOfCategory(t.category)) && !suggestions.some((x) => x.id === t.id));
+  const builtinByArea = AREAS.map((a) => ({ ...a, ids: builtinShown.filter((id) => (TOOL_AREA[id] ?? "more") === a.id && inArea(a.id) && !suggestions.some((x) => x.id === id)) })).filter((a) => a.ids.length);
+  const first = suggestions[0]?.id ?? foundInArea[0]?.id ?? builtinByArea[0]?.ids[0];
+  const card = (id: string, why?: string) => {
+    const t = (s.tools ?? []).find((x) => x.id === id);
+    const b = BUILTIN[id];
+    const Icon = t ? toolIcon(t) : b.icon;
+    return (
+      <button key={id} className={`picker-card ${why ? "suggested" : ""}`} onClick={() => pick(id)}>
+        <Icon size={17} />
+        <span className="picker-text"><b>{t?.name ?? b.name}</b><small>{why ?? t?.category ?? b.hint}</small></span>
+        {t && <StateDot state={t.running ? "running" : "inactive"} label={t.running ? "running" : "stopped"} />}
+      </button>
+    );
+  };
   return (
     <>
       <button className="tab tab-add" aria-label="Add a tab for software on this server" aria-haspopup="dialog" title="Add a tab" onClick={() => { setOpen(true); refresh(); }}>
@@ -126,24 +155,21 @@ function AddToolMenu({ s }: { s: SessionState }) {
             <input className="input" autoFocus placeholder="Search: docker, logs, firewall, database…" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && first && pick(first)} />
             <button className="icon-btn" aria-label="Look again" title="Look for software again" onClick={refresh}><RefreshCw size={14} className={refreshing ? "spin" : ""} /></button>
           </div>
+          <div className="segmented picker-areas" aria-label="Show tools for">
+            <button className={area === "all" ? "on" : ""} onClick={() => setArea("all")}>All</button>
+            {AREAS.map((x) => <button key={x.id} className={area === x.id ? "on" : ""} onClick={() => setArea(x.id)}>{x.label}</button>)}
+          </div>
           <div className="picker">
+            {suggestions.length > 0 && <>
+              <div className="picker-title">Suggested for {s.profile.name}</div>
+              <div className="picker-grid">{suggestions.map((x) => card(x.id, x.why))}</div>
+            </>}
             <div className="picker-title">Found on this server{s.tools === null ? " · looking…" : ""}</div>
-            {s.tools !== null && foundShown.length === 0 && (
-              <div className="faint picker-empty">{q ? "Nothing found on this server matches." : s.tools.length === 0 ? "Nothing Orbital recognises yet." : "Everything found is already open."}</div>
+            {s.tools !== null && foundInArea.length === 0 && (
+              <div className="faint picker-empty">{q || area !== "all" ? "Nothing found on this server matches." : s.tools.length === 0 ? "Nothing Orbital recognises yet." : "Everything found is already open."}</div>
             )}
-            <div className="picker-grid">
-              {foundShown.map((t) => {
-                const Icon = toolIcon(t);
-                return (
-                  <button key={t.id} className="picker-card" onClick={() => pick(t.id)}>
-                    <Icon size={17} />
-                    <span className="picker-text"><b>{t.name}</b><small>{t.category}</small></span>
-                    <StateDot state={t.running ? "running" : "inactive"} label={t.running ? "running" : "stopped"} />
-                  </button>
-                );
-              })}
-            </div>
-            {tryShown.length > 0 && (
+            <div className="picker-grid">{foundInArea.map((t) => card(t.id))}</div>
+            {tryShown.length > 0 && area === "all" && (
               <>
                 <div className="picker-title">You may try <span className="faint">· not on this server yet; Orbital installs and starts it</span></div>
                 <div className="picker-grid">
@@ -153,19 +179,13 @@ function AddToolMenu({ s }: { s: SessionState }) {
                 </div>
               </>
             )}
-            <div className="picker-title">Tools for every server</div>
-            {builtinShown.length === 0 && <div className="faint picker-empty">{q ? "No tool matches." : "All of them are open."}</div>}
-            <div className="picker-grid">
-              {builtinShown.map((id) => {
-                const b = BUILTIN[id];
-                return (
-                  <button key={id} className="picker-card" onClick={() => pick(id)}>
-                    <b.icon size={17} />
-                    <span className="picker-text"><b>{b.name}</b><small>{b.hint}</small></span>
-                  </button>
-                );
-              })}
-            </div>
+            {builtinByArea.map((a) => (
+              <div key={a.id}>
+                <div className="picker-title">{a.label}</div>
+                <div className="picker-grid">{a.ids.map((id) => card(id))}</div>
+              </div>
+            ))}
+            {builtinByArea.length === 0 && foundInArea.length === 0 && suggestions.length === 0 && <div className="faint picker-empty">{q ? `Nothing matches "${q}".` : "All of these are open."}</div>}
           </div>
         </Modal>
       )}

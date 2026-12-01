@@ -15,6 +15,7 @@ import { duration, relativeTime } from "../lib/format";
 // Bundled with the code (not fetched from /logo.svg), so it shows however the page is served.
 import logo from "../assets/logo.svg";
 import { WhatsNewCard } from "./WhatsNew";
+import { GettingStarted } from "./GettingStarted";
 
 export function Welcome() {
   const { profiles, setEditing, setImportingSsh } = useStore();
@@ -31,6 +32,7 @@ export function Welcome() {
           <button className="btn primary" onClick={() => setEditing("new")}><Plus size={14} /> Add server</button>
           <button className="btn" onClick={() => setImportingSsh(true)}><FileInput size={14} /> Import from ~/.ssh/config</button>
         </div>
+        <GettingStarted />
         {profiles.length > 0 && <Overview />}
         <WhatsNewCard />
       </div>

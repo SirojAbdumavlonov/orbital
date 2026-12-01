@@ -6,10 +6,10 @@ import { mockIPC } from "@tauri-apps/api/mocks";
 const now = () => Math.floor(Date.now() / 1000);
 const profiles: any[] = [
   { id: "p4", name: "media (R2)", host: "a1b2c3d4.r2.cloudflarestorage.com", port: 443, username: "6f1e0c2b9a", authMethod: "password", keyPath: null, sudoMode: "never", groupName: "Storage", color: null, initialPath: null, jumpProfileId: null, protocol: "s3", region: "auto", pathStyle: false, createdAt: "2026-10-01T10:00:00Z", lastConnectedAt: null },
-  { id: "p5", name: "team cloud", host: "cloud.example.com", port: 443, username: "sirojiddin", authMethod: "password", keyPath: null, sudoMode: "never", groupName: "Storage", color: null, initialPath: "/remote.php/dav/files/sirojiddin", jumpProfileId: null, protocol: "webdavs", region: null, pathStyle: false, createdAt: "2026-10-01T10:00:00Z", lastConnectedAt: null },
+  { id: "p5", name: "team cloud", host: "cloud.example.com", port: 443, username: "alex", authMethod: "password", keyPath: null, sudoMode: "never", groupName: "Storage", color: null, initialPath: "/remote.php/dav/files/alex", jumpProfileId: null, protocol: "webdavs", region: null, pathStyle: false, createdAt: "2026-10-01T10:00:00Z", lastConnectedAt: null },
   { id: "p1", name: "prod-web-01", host: "203.0.113.10", port: 22, username: "deploy", authMethod: "agent", keyPath: null, sudoMode: "password", groupName: "Production", color: "#e5645a", initialPath: null, jumpProfileId: null, protocol: "sftp", region: null, pathStyle: false, createdAt: "2026-10-01T10:00:00Z", lastConnectedAt: "2026-11-14T18:00:00Z" },
   { id: "p2", name: "db-primary", host: "10.0.4.21", port: 22, username: "ops", authMethod: "key", keyPath: "~/.ssh/id_ed25519", sudoMode: "noPassword", groupName: "Production", color: "#8fb4ff", initialPath: null, jumpProfileId: "p1", protocol: "sftp", region: null, pathStyle: false, createdAt: "2026-10-01T10:00:00Z", lastConnectedAt: "2026-11-12T08:00:00Z" },
-  { id: "p3", name: "staging", host: "staging.example.dev", port: 2222, username: "sirojiddin", authMethod: "password", keyPath: null, sudoMode: "auto", groupName: "Staging", color: null, initialPath: null, jumpProfileId: null, protocol: "sftp", region: null, pathStyle: false, createdAt: "2026-10-01T10:00:00Z", lastConnectedAt: null },
+  { id: "p3", name: "staging", host: "staging.example.dev", port: 2222, username: "alex", authMethod: "password", keyPath: null, sudoMode: "auto", groupName: "Staging", color: null, initialPath: null, jumpProfileId: null, protocol: "sftp", region: null, pathStyle: false, createdAt: "2026-10-01T10:00:00Z", lastConnectedAt: null },
 ];
 const trusted = new Set(["p1", "p2"]);
 
@@ -38,10 +38,10 @@ function fakeRun(cmd: string, sid: string) {
 }
 
 // SSH keys: two key pairs on this computer; the server lets one of them and a colleague's in.
-const KEY_A = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl sirojiddin@macbook";
+const KEY_A = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl alex@macbook";
 const KEY_B = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIK8sZ3Lr6xv1k7mJdF0q2WcB9yPnT4eRuHa5oGiXsQ2D work@macbook";
 let localKeys: any[] = [
-  { name: "id_ed25519", path: "~/.ssh/id_ed25519", algorithm: "ssh-ed25519", comment: "sirojiddin@macbook", fingerprint: "SHA256:Xw2pRfa9Lw0YkU0yV5mJbqzB2hD1tXcN7pGfE4sHjAo", publicLine: KEY_A, encrypted: false },
+  { name: "id_ed25519", path: "~/.ssh/id_ed25519", algorithm: "ssh-ed25519", comment: "alex@macbook", fingerprint: "SHA256:Xw2pRfa9Lw0YkU0yV5mJbqzB2hD1tXcN7pGfE4sHjAo", publicLine: KEY_A, encrypted: false },
   { name: "id_ed25519_work", path: "~/.ssh/id_ed25519_work", algorithm: "ssh-ed25519", comment: "work@macbook", fingerprint: "SHA256:q8Lr1mVt7cNbS3xK2wPz9yHd4fJe6aUo0gTiR5nQkBc", publicLine: KEY_B, encrypted: true },
 ];
 let authLines = [
@@ -234,7 +234,7 @@ const audit = [
   ["session.open", "connection", "deploy@203.0.113.10:22", null, "success", null],
 ].map(([action, category, target, command, outcome, exitCode], i) => ({
   seq: 100 - i, id: String(i), ts: new Date(Date.now() - i * 1000 * 60 * 37).toISOString(), profileId: "p1",
-  server: "deploy@203.0.113.10", actor: "sirojiddin", category, action, target, command, outcome, exitCode,
+  server: "deploy@203.0.113.10", actor: "alex", category, action, target, command, outcome, exitCode,
   durationMs: 40 + i * 31, details: outcome === "failure" ? { error: "Validation failed, change was rolled back: nginx: [emerg] unexpected \"}\" in /etc/nginx/sites-enabled/shop:41", validator: "nginx" } : { sha256: "9f86d081884c7d65…", backup: target?.toString().startsWith("/etc") ? `${target}.orbital-bak-20261114" ` : undefined },
   prevHash: "a3c1…", hash: "5be0d2f4c8a1e9b7…",
 }));
@@ -459,8 +459,8 @@ function agentCode() {
   const stamp = () => new Date().toISOString().slice(0, 19);
   setTimeout(() => {
     if (!agent.installed) return;
-    Object.assign(agent, { owner: "sirojiddin", pairedAt: Math.floor(Date.now() / 1000), pairCodeActive: false });
-    agentLog.push({ time: stamp(), event: "paired", name: "sirojiddin" }, { time: stamp(), event: "question", chars: 18 }, { time: stamp(), event: "tool", tool: "server_overview" }, { time: stamp(), event: "tool", tool: "container_logs" }, { time: stamp(), event: "approval_asked", tool: "container_action", action: "docker restart shop-worker-1" }, { time: stamp(), event: "approved", tool: "container_action", action: "docker restart shop-worker-1" }, { time: stamp(), event: "action_done", tool: "container_action", action: "docker restart shop-worker-1" });
+    Object.assign(agent, { owner: "alex", pairedAt: Math.floor(Date.now() / 1000), pairCodeActive: false });
+    agentLog.push({ time: stamp(), event: "paired", name: "alex" }, { time: stamp(), event: "question", chars: 18 }, { time: stamp(), event: "tool", tool: "server_overview" }, { time: stamp(), event: "tool", tool: "container_logs" }, { time: stamp(), event: "approval_asked", tool: "container_action", action: "docker restart shop-worker-1" }, { time: stamp(), event: "approved", tool: "container_action", action: "docker restart shop-worker-1" }, { time: stamp(), event: "action_done", tool: "container_action", action: "docker restart shop-worker-1" });
   }, 8000);
   return { code, expires: Math.floor(Date.now() / 1000) + 15 * 60, bot: "my_server_helper_bot" };
 }
@@ -686,7 +686,7 @@ const logTimers: Record<string, number> = {};
 let apps: any[] = [{ id: "app1", profileId: "p1", name: "shop", path: "/srv/shop", branch: "main", build: "npm ci && npm run build", restartKind: "service", restartTarget: "shop-api.service", createdAt: "2026-10-02T09:00:00Z" }];
 const commits = [
   { id: "9f2c1e7a", short: "9f2c1e7", author: "Aziza", when: "3 hours ago", subject: "Checkout: retry the payment provider once" },
-  { id: "4be81d02", short: "4be81d0", author: "Sirojiddin", when: "19 hours ago", subject: "Product page: lazy-load images" },
+  { id: "4be81d02", short: "4be81d0", author: "Alex", when: "19 hours ago", subject: "Product page: lazy-load images" },
   { id: "c07a9b13", short: "c07a9b1", author: "Aziza", when: "2 days ago", subject: "Bump dependencies" },
 ];
 let head = "4be81d02";
@@ -708,14 +708,14 @@ const sshImport = () => withSaved({
     note('Match host *.corp exec "test -f ~/.vpn" (~/.ssh/config:40) was skipped: Match conditions can\'t be checked before connecting', "warn"),
   ],
   candidates: [
-    cand({ key: "sirojiddin@staging.example.dev:2222", name: "staging", host: "staging.example.dev", port: 2222, username: "sirojiddin", source: "~/.ssh/config.d/10-staging:1", notes: [note("No IdentityFile: signs in with ssh-agent")] }),
+    cand({ key: "alex@staging.example.dev:2222", name: "staging", host: "staging.example.dev", port: 2222, username: "alex", source: "~/.ssh/config.d/10-staging:1", notes: [note("No IdentityFile: signs in with ssh-agent")] }),
     cand({ key: "ops@bastion.example.com:2222", name: "bastion", host: "bastion.example.com", port: 2222, username: "ops", keyPath: "~/.ssh/id_ed25519", source: "~/.ssh/config:5" }),
     cand({ key: "deploy@203.0.113.10:22", name: "web", aliases: ["web.example.com"], host: "203.0.113.10", username: "deploy", keyPath: "~/.ssh/id_ed25519", source: "~/.ssh/config:11", notes: [note("Also listed as web.example.com")], }),
     cand({ key: "postgres@10.0.4.30:22 via admin@10.0.0.5:2200 via ops@bastion.example.com:2222", name: "db-replica", host: "10.0.4.30", username: "postgres", keyPath: "~/.ssh/keys/10.0.4.30_postgres", jumpKey: "admin@10.0.0.5:2200 via ops@bastion.example.com:2222", source: "~/.ssh/config:15", notes: [note("2 identity files are listed; Orbital uses the first")] }),
     cand({ key: "deploy@app.prod:22 via ops@bastion.example.com:2222", name: "app.prod", host: "app.prod", username: "deploy", keyPath: "~/.ssh/id_ed25519", jumpKey: "ops@bastion.example.com:2222", source: "~/.ssh/config:34", notes: [note("Port forwards aren't imported; open them from the Tunnels tab")] }),
-    cand({ key: "sirojiddin@legacy.internal:22 via ops@bastion.example.com:2222", name: "legacy", host: "legacy.internal", username: "sirojiddin", jumpKey: "ops@bastion.example.com:2222", source: "~/.ssh/config:21", notes: [note("ProxyCommand (~/.ssh/config:23) is read as jump host bastion"), note("No IdentityFile: signs in with ssh-agent")] }),
-    cand({ key: "sirojiddin@weird.internal:22", name: "weird", host: "weird.internal", username: "sirojiddin", source: "~/.ssh/config:25", notes: [note("ProxyCommand (~/.ssh/config:27) isn't supported: this server is imported without it. Set a jump host after importing if it needs one", "warn")] }),
-    cand({ key: "!loop-a", name: "loop-a", host: "loop-a", username: "sirojiddin", importable: false, source: "~/.ssh/config:44", notes: [note("ProxyJump loop: loop-a → loop-b → loop-a", "warn")] }),
+    cand({ key: "alex@legacy.internal:22 via ops@bastion.example.com:2222", name: "legacy", host: "legacy.internal", username: "alex", jumpKey: "ops@bastion.example.com:2222", source: "~/.ssh/config:21", notes: [note("ProxyCommand (~/.ssh/config:23) is read as jump host bastion"), note("No IdentityFile: signs in with ssh-agent")] }),
+    cand({ key: "alex@weird.internal:22", name: "weird", host: "weird.internal", username: "alex", source: "~/.ssh/config:25", notes: [note("ProxyCommand (~/.ssh/config:27) isn't supported: this server is imported without it. Set a jump host after importing if it needs one", "warn")] }),
+    cand({ key: "!loop-a", name: "loop-a", host: "loop-a", username: "alex", importable: false, source: "~/.ssh/config:44", notes: [note("ProxyJump loop: loop-a → loop-b → loop-a", "warn")] }),
     cand({ key: "admin@10.0.0.5:2200 via ops@bastion.example.com:2222", name: "admin@10.0.0.5:2200", host: "10.0.0.5", port: 2200, username: "admin", jumpKey: "ops@bastion.example.com:2222", jumpOnly: true, notes: [note("No IdentityFile: signs in with ssh-agent")] }),
   ],
 });
@@ -1749,7 +1749,7 @@ export function install() {
           // Demo: writing under /etc is refused without sudo, with a button to retry.
           const refused = !s.sudo && !args.withSudo && /\/etc\//.test(cmd) && /tee|>|cp |mv |rm /.test(cmd);
           const output = refused ? { stdout: "", stderr: `tee: /etc/motd: Permission denied`, exitCode: 1, durationMs: 120 } : { ...fakeRun(cmd, sid), durationMs: 380 + i * 210 };
-          return { sessionId: sid, server: sid === "s-p1" ? "deploy@203.0.113.10" : sid === "s-p2" ? "ops@10.0.4.21" : "sirojiddin@staging.example.dev", command: cmd, output, error: null, needsSudo: refused };
+          return { sessionId: sid, server: sid === "s-p1" ? "deploy@203.0.113.10" : sid === "s-p2" ? "ops@10.0.4.21" : "alex@staging.example.dev", command: cmd, output, error: null, needsSudo: refused };
         });
       }
       case "local_ssh_keys": return localKeys.map((k) => ({ ...k }));
