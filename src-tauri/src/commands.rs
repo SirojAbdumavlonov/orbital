@@ -1604,6 +1604,16 @@ pub async fn watch_update(engine: Eng<'_>, session_id: String, progress: Channel
 }
 
 #[tauri::command]
+pub async fn watch_ignore(engine: Eng<'_>, session_id: String, key: String, ignore: bool) -> R<orbital_core::watch::WatchStatus> {
+    engine.watch_ignore(&session_id, &key, ignore).await
+}
+
+#[tauri::command]
+pub async fn watch_set_daily(engine: Eng<'_>, session_id: String, time: Option<String>) -> R<orbital_core::watch::WatchStatus> {
+    engine.watch_set_daily(&session_id, time.as_deref()).await
+}
+
+#[tauri::command]
 pub async fn watch_remove(engine: Eng<'_>, session_id: String) -> R<()> {
     engine.watch_remove(&session_id).await
 }

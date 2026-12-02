@@ -37,7 +37,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 # Tests point everything at a scratch folder; the installed service never sets this.
 _BASE = os.environ.get("ORBITAL_WATCH_DIR")
@@ -703,6 +703,75 @@ class Lock:
         os.close(self.fd)
 
 
+KEY_RE = re.compile(r"^(disk|inode|memory|load|service|container|cert)(:[^\x00-\x1f]{1,200})?$")
+DAILY_RE = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
+
+
+def without_ignored(cfg, state, problems):
+    """Problems the owner chose to ignore are dropped, silently (no "fixed" message)."""
+    ignored = set(cfg.get("ignore") or [])
+    for key in list(state["keys"]):
+        if key in ignored:
+            del state["keys"][key]
+    return {k: v for k, v in problems.items() if k not in ignored}
+
+
+def snapshot():
+    """A few plain numbers for the daily summary; whatever can't be read is left out."""
+    lines = []
+    try:
+        code, out = run(["df", "-P", "-T", "-l", "-k"])
+        disks = []
+        for line in out.splitlines()[1:] if code == 0 else []:
+            f = line.split()
+            if len(f) < 7 or not f[2].isdigit() or IGNORED_FS.match(f[1]):
+                continue
+            mount, used, avail = " ".join(f[6:]), int(f[3]) * 1024, int(f[4]) * 1024
+            if mount.startswith("/snap/") or int(f[2]) * 1024 < 64 * 1024 * 1024 or used + avail == 0:
+                continue
+            disks.append("%s %d%%" % (mount, round(100.0 * used / (used + avail))))
+        if disks:
+            lines.append("Disks: " + ", ".join(disks[:6]))
+    except Exception:
+        pass
+    try:
+        info = {}
+        with open("/proc/meminfo") as f:
+            for line in f:
+                k, _, v = line.partition(":")
+                info[k] = int(v.split()[0]) * 1024
+        if info.get("MemTotal"):
+            lines.append("Memory: %d%% used" % round(100 - 100.0 * info.get("MemAvailable", 0) / info["MemTotal"]))
+    except Exception:
+        pass
+    try:
+        with open("/proc/loadavg") as f:
+            load = f.read().split()[:3]
+        lines.append("Load: %s (%d cores)" % (" ".join(load), os.cpu_count() or 1))
+        with open("/proc/uptime") as f:
+            lines.append("Up for %s" % ago(float(f.read().split()[0])))
+    except Exception:
+        pass
+    return lines
+
+
+def daily_text(cfg, state, at):
+    """Once a day at the chosen time (server time): all fine, or what's open.
+    If these stop arriving, the watcher (or the server) is down."""
+    want = cfg.get("daily")
+    if not want or not DAILY_RE.match(str(want)):
+        return None
+    t = time.localtime(at)
+    today = time.strftime("%Y-%m-%d", t)
+    if time.strftime("%H:%M", t) < want or state.get("last_daily") == today:
+        return None
+    state["last_daily"] = today
+    open_now = [st["text"] for st in state["keys"].values() if st.get("alerted")]
+    head = "\u2600\ufe0f %s daily check: " % cfg["server"]
+    head += "all fine." if not open_now else "%d open problem%s:\n%s" % (len(open_now), "" if len(open_now) == 1 else "s", "\n".join("\u2022 " + x for x in open_now[:8]))
+    return "\n".join([head] + snapshot()) + "\n\u2014 Orbital server alerts"
+
+
 def cmd_run():
     with Lock(0) as got:
         if not got:
@@ -726,6 +795,7 @@ def cmd_run():
         except (OSError, ValueError, IndexError):
             pass
         problems, errors = collect(cfg, at)
+        problems = without_ignored(cfg, state, problems)
         for kind, err in errors.items():
             if state["check_errors"].get(kind) != err:
                 log("check_failed", check=kind, error=scrub(err))
@@ -734,6 +804,10 @@ def cmd_run():
         if text:
             log("alert", lines=text.count("•"))
             queue(state, text, at)
+        daily = daily_text(cfg, state, at)
+        if daily:
+            log("daily")
+            queue(state, daily, at)
         state["last_run"] = at
         save_state(state)  # before sending: a crash mid-send must not report twice
         deliver(state, cfg, at)
@@ -785,11 +859,48 @@ def cmd_test():
         return 1
 
 
+def cmd_change(args):
+    """`ignore add|remove KEY` and `set daily HH:MM|off`: small changes to the
+    settings, made here so Orbital doesn't need the bot token for them."""
+    with Lock(30) as got:
+        if not got:
+            print("a check is running right now; try again in a minute", file=sys.stderr)
+            return 1
+        try:
+            cfg = read_json(CONFIG)
+        except (OSError, ValueError) as e:
+            print("the settings can't be read: %s" % e, file=sys.stderr)
+            return 2
+        if len(args) == 3 and args[0] == "ignore" and args[1] in ("add", "remove") and KEY_RE.match(args[2]):
+            keys = [k for k in (cfg.get("ignore") or []) if k != args[2]]
+            if args[1] == "add":
+                keys.append(args[2])
+            cfg["ignore"] = keys[-50:]
+            log("ignore_" + args[1], key=args[2])
+        elif len(args) == 3 and args[:2] == ["set", "daily"] and (args[2] == "off" or DAILY_RE.match(args[2])):
+            cfg["daily"] = None if args[2] == "off" else args[2]
+            if cfg["daily"]:
+                # Set after today's time: the first one comes tomorrow, not now.
+                state = load_state()
+                if time.strftime("%H:%M") >= cfg["daily"]:
+                    state["last_daily"] = time.strftime("%Y-%m-%d")
+                else:
+                    state.pop("last_daily", None)
+                save_state(state)
+            log("daily_set", at=args[2])
+        else:
+            print("unknown change: %s" % " ".join(args)[:200], file=sys.stderr)
+            return 64
+        save_config(cfg)
+        print("ok")
+        return 0
+
+
 def cmd_status():
     out = {"version": VERSION}
     try:
         cfg = load_config()
-        out.update(server=cfg["server"], channel=cfg.get("channel"), channelId=cfg.get("channel_id"), checks=cfg["checks"], thresholds=cfg["thresholds"])
+        out.update(server=cfg["server"], channel=cfg.get("channel"), channelId=cfg.get("channel_id"), checks=cfg["checks"], thresholds=cfg["thresholds"], ignore=cfg.get("ignore") or [], daily=cfg.get("daily"))
     except ConfigError as e:
         out["configError"] = str(e)
     st = load_state()
@@ -1002,6 +1113,25 @@ def selftest():
     log("x", detail="bot123456789:AAH0abcdefghijklmnopqrstuvwxyz012345")
     assert "AAH0" not in open(LOG).read()
 
+    # Ignored problems are dropped without a "fixed" message.
+    s = fresh_state()
+    step(s, {"cert:old.example.com": ("warn", "Certificate old.example.com expires in 9 days", "Certificate old.example.com")}, {}, T0, "web-1")
+    assert s["keys"]
+    cfg2 = {"ignore": ["cert:old.example.com"]}
+    left = without_ignored(cfg2, s, {"cert:old.example.com": ("warn", "x", "y"), "load": ("bad", "Load 9", "Load")})
+    assert list(left) == ["load"] and not s["keys"]
+    assert KEY_RE.match("disk:/var/lib/docker") and KEY_RE.match("memory") and not KEY_RE.match("disk:/a\nb") and not KEY_RE.match("x; rm -rf /")
+    # The daily summary: once a day after its time, saying what's open.
+    s = fresh_state()
+    dcfg = {"server": "web-1", "daily": "00:00"}
+    assert daily_text(dict(dcfg, daily=None), s, T0) is None
+    first = daily_text(dcfg, s, T0)
+    assert first and "web-1 daily check: all fine." in first, first
+    assert daily_text(dcfg, s, T0 + 60) is None
+    s["keys"]["disk:/"] = {"alerted": "bad", "text": "Disk / is 97% full"}
+    s["last_daily"] = "1999-01-01"
+    assert "1 open problem:\n\u2022 Disk / is 97% full" in daily_text(dcfg, s, T0)
+
     print("ok")
     return 0
 
@@ -1014,6 +1144,8 @@ def main(argv):
         return cmd_test()
     if cmd == "status":
         return cmd_status()
+    if cmd in ("ignore", "set"):
+        return cmd_change(argv[1:])
     if cmd == "selftest":
         return selftest()
     if cmd == "version":

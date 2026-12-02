@@ -1,11 +1,11 @@
-import { AlertTriangle, ArrowUpCircle, BellRing, CheckCircle2, Pause, Play, RefreshCw, Send, Settings2, ShieldCheck, Trash2, XCircle } from "lucide-react";
+import { AlertTriangle, ArrowUpCircle, BellOff, BellRing, Sun, CheckCircle2, Pause, Play, RefreshCw, Send, Settings2, ShieldCheck, Trash2, XCircle } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { JobProgress } from "../components/JobProgress";
 import { confirm } from "../components/ui";
 import { api, asApiError, NotifyChannel, WatchChecks, WatchSetup, WatchStatus, WatchThresholds } from "../lib/api";
 import { runJob, useRunningJob } from "../lib/jobs";
 import { useRemote } from "../lib/remote";
-import { deliveryView, useWatched, watchActivity, watchedChannel } from "../lib/serverWatch";
+import { deliveryView, keyLabel, useWatched, watchActivity, watchedChannel } from "../lib/serverWatch";
 import { openSetting } from "../lib/settingsSearch";
 import { DEFAULT_THRESHOLDS, useSettings } from "../lib/settings";
 import { SessionState, useStore } from "../store";
@@ -199,6 +199,24 @@ function Installed({ s, st, reload, onEdit }: { s: SessionState; st: WatchStatus
     }
     reload();
   }
+  async function ignore(key: string, on: boolean) {
+    try {
+      await api.watchIgnore(sid, key, on);
+      toast({ kind: "success", title: on ? `No more messages about ${keyLabel(key)}` : `Watching ${keyLabel(key)} again` });
+    } catch (e) {
+      toast({ kind: "error", title: "That didn't work", body: clean(e) });
+    }
+    reload();
+  }
+  async function setDaily(t: string | null) {
+    try {
+      await api.watchSetDaily(sid, t);
+      toast({ kind: "success", title: t ? `Daily summary at ${t} (server time)` : "Daily summary is off", body: t ? "If it stops arriving, the server or the watcher is down." : undefined });
+    } catch (e) {
+      toast({ kind: "error", title: "That didn't work", body: clean(e) });
+    }
+    reload();
+  }
   async function remove() {
     if (!(await confirm({ title: `Remove server alerts from ${s.profile.name}?`, body: "The watcher, its settings (with the bot token), its state and its log are deleted from the server. Alerts about this server then come only from Orbital, while it's open.", confirmLabel: "Remove", danger: true }))) return;
     try {
@@ -255,6 +273,16 @@ function Installed({ s, st, reload, onEdit }: { s: SessionState; st: WatchStatus
         <div className="notice">The AI agent on this server sends its own alerts too, so some problems may arrive twice. Turn its alerts off in the AI agent tab if you only want these.</div>
       )}
 
+      <div className="agent-daily">
+        <Sun size={14} className="faint" />
+        <span>Daily summary in Telegram</span>
+        <select className="input" style={{ width: 150, height: 28 }} value={st.daily ?? ""} disabled={!!job} onChange={(e) => setDaily(e.target.value || null)}>
+          <option value="">Off</option>
+          {["07:00", "08:00", "09:00", "10:00", "12:00", "18:00", "21:00"].map((t) => <option key={t} value={t}>at {t}</option>)}
+        </select>
+        <span className="faint">"All fine" or what's open, with disks, memory and load, once a day (server time). If it stops arriving, the server or the watcher is down.</span>
+      </div>
+
       {st.checkErrors.length > 0 && (
         <div className="notice">Couldn't check: {st.checkErrors.map(([k, e]) => `${k} (${e})`).join("; ")}. The rest is still watched.</div>
       )}
@@ -262,8 +290,17 @@ function Installed({ s, st, reload, onEdit }: { s: SessionState; st: WatchStatus
       <div className="section-title">Open problems</div>
       {st.problems.length === 0 ? <p className="faint" style={{ padding: "0 16px" }}>Nothing right now.</p> : (
         <table className="table">
-          <tbody>{st.problems.map((p) => <tr key={p.key}><td style={{ width: 24 }}>{p.level === "bad" ? <XCircle size={14} className="bad-text" /> : <AlertTriangle size={14} className="warn-text" />}</td><td>{p.text}</td><td className="faint" style={{ whiteSpace: "nowrap" }}>{p.alerted ? "told you" : "watching whether it lasts"}</td></tr>)}</tbody>
+          <tbody>{st.problems.map((p) => <tr key={p.key}><td style={{ width: 24 }}>{p.level === "bad" ? <XCircle size={14} className="bad-text" /> : <AlertTriangle size={14} className="warn-text" />}</td><td>{p.text}</td><td className="faint" style={{ whiteSpace: "nowrap" }}>{p.alerted ? "told you" : "watching whether it lasts"}</td><td style={{ width: 1 }}><button className="btn" disabled={!!job} title="No more messages about this one (for example a certificate you no longer use)" onClick={() => ignore(p.key, true)}><BellOff size={13} /> Ignore</button></td></tr>)}</tbody>
         </table>
+      )}
+
+      {st.ignore.length > 0 && (
+        <>
+          <div className="section-title">Ignored</div>
+          <table className="table">
+            <tbody>{st.ignore.map((k) => <tr key={k}><td className="faint">{keyLabel(k)}</td><td style={{ width: 1 }}><button className="btn" disabled={!!job} onClick={() => ignore(k, false)}>Watch again</button></td></tr>)}</tbody>
+          </table>
+        </>
       )}
 
       <div className="section-title">Recent activity</div>

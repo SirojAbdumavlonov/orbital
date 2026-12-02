@@ -2408,6 +2408,29 @@ async fn server_alerts_install_check_and_remove() {
     }
     assert!(ran, "the timer didn't run the watcher");
 
+    // Ignoring a problem drops it at once, without a "fixed" message; the
+    // daily summary's time is kept; both survive saving the settings again.
+    let st = engine.watch_ignore(&s.id, "service:orbital-it-fails.service", true).await.unwrap();
+    assert_eq!(st.ignore, vec!["service:orbital-it-fails.service".to_string()]);
+    assert!(matches!(
+        engine.watch_ignore(&s.id, "x; rm -rf /", true).await,
+        Err(Error::InvalidInput(_))
+    ));
+    root("systemd-run --unit orbital-it-fails --quiet sh -c 'exit 3'; sleep 1; python3 /opt/orbital-watch/watch.py run".into()).await;
+    let st = engine.watch_status(&s.id).await.unwrap();
+    assert!(!st.problems.iter().any(|p| p.key.contains("orbital-it-fails")), "{:?}", st.problems);
+    root("systemctl reset-failed orbital-it-fails 2>/dev/null || true".into()).await;
+    let st = engine.watch_set_daily(&s.id, Some("23:59")).await.unwrap();
+    assert_eq!(st.daily.as_deref(), Some("23:59"));
+    assert!(engine.watch_set_daily(&s.id, Some("9am")).await.is_err());
+    let st = engine.watch_install(&s.id, &setup).await.unwrap().status;
+    assert_eq!(st.daily.as_deref(), Some("23:59"), "saving the settings kept the daily summary");
+    assert_eq!(st.ignore.len(), 1, "saving the settings kept what's ignored");
+    let st = engine.watch_ignore(&s.id, "service:orbital-it-fails.service", false).await.unwrap();
+    assert!(st.ignore.is_empty());
+    let st = engine.watch_set_daily(&s.id, None).await.unwrap();
+    assert!(st.daily.is_none());
+
     // Pause and resume.
     let st = engine.watch_set_active(&s.id, false).await.unwrap();
     assert!(st.installed && !st.active);

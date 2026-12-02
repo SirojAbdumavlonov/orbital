@@ -57,7 +57,15 @@ impl Engine {
                 return Err(refuse(e));
             }
         }
-        let config = w::config_json(setup, token.as_str(), &chat_id, &channel, &s.profile.name, &base).map_err(refuse)?;
+        // What was changed on the server itself stays (ignored problems, daily summary).
+        let keep = match s.watch_status().await {
+            Ok(st) if st.installed => w::Kept {
+                ignore: st.ignore,
+                daily: st.daily,
+            },
+            _ => w::Kept::default(),
+        };
+        let config = w::config_json(setup, token.as_str(), &chat_id, &channel, &s.profile.name, &base, &keep).map_err(refuse)?;
         let short = std::time::Duration::from_secs(60);
         progress::step("Preparing the server (Python, folders) …");
         self.system_exec_quiet(&s, "watch.prepare", &target, w::PREPARE_SCRIPT, std::time::Duration::from_secs(600))
@@ -141,6 +149,27 @@ impl Engine {
                 .await?
                 .check()?;
         }
+        s.watch_status().await
+    }
+
+    /// Stop (or start again) messages about one problem, e.g. a certificate no longer used.
+    pub async fn watch_ignore(&self, sid: &str, key: &str, ignore: bool) -> Result<WatchStatus> {
+        let s = self.session(sid).await?;
+        let cmd = w::ignore_command(key, ignore).map_err(|e| self.refused_as(&s, Category::Command, "watch.ignore", key, e))?;
+        let action = if ignore { "watch.ignore" } else { "watch.unignore" };
+        self.system_exec(&s, action, key.trim(), &cmd, std::time::Duration::from_secs(60))
+            .await?
+            .check()?;
+        s.watch_status().await
+    }
+
+    /// A daily summary at a time of day (server time), or none.
+    pub async fn watch_set_daily(&self, sid: &str, time: Option<&str>) -> Result<WatchStatus> {
+        let s = self.session(sid).await?;
+        let cmd = w::daily_command(time).map_err(|e| self.refused_as(&s, Category::Command, "watch.daily", time.unwrap_or("off"), e))?;
+        self.system_exec(&s, "watch.daily", time.unwrap_or("off"), &cmd, std::time::Duration::from_secs(60))
+            .await?
+            .check()?;
         s.watch_status().await
     }
 

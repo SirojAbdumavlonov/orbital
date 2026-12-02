@@ -101,7 +101,9 @@ function item(kind: ChangeKind, lines: string[]): ChangeItem {
   // ("…:"), preferring a paragraph over a sub-point.
   const usable = (t: string) => firstSentence(t.replace(/^\([^)]*\)\s*/, "").replace(/^•\s*/, ""));
   const candidates = [plain(rest), ...details.filter((d) => !d.startsWith("•")), ...details.filter((d) => d.startsWith("•"))];
-  const summary = candidates.map(usable).find((c) => c && !c.endsWith(":")) ?? "";
+  const found = candidates.map(usable).find((c) => c && !c.endsWith(":")) ?? "";
+  // After "(where to find it):" a sentence can start in lower case ("a small watcher …"); names like nginx stay as they are.
+  const summary = /^(a|an|the|it|this|these|you|your|when|if|each|every|one)\b/.test(found) ? found[0].toUpperCase() + found.slice(1) : found;
   return { kind, title, summary, details };
 }
 

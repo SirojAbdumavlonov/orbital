@@ -54,6 +54,7 @@ describe("parseChangelog", () => {
 
   it("summarises with the first sentence, without markdown or the leading place", () => {
     expect(all[0].items[0].summary).toBe("nginx's own check (nginx -t), a request on the server.");
+    expect(parseChangelog("## 1.0.0 (2026-01-01)\n\n### Added\n- **Alerts** (+ on a server): a small watcher checks it. More.\n")[0].items[0].summary).toBe("A small watcher checks it.");
     expect(all[0].items[2].summary).toBe("The message now says so.");
   });
 

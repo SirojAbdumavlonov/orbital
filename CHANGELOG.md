@@ -4,6 +4,13 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+### Added
+- **Ignore one problem in Server alerts**: Ignore next to an open problem (for example a certificate for a site you no longer run) stops messages about it, without a "fixed" message; Watch again brings it back. It's kept when you save the settings again.
+- **Daily summary from Server alerts**: once a day at a time you choose (server time), "all fine" or what's open, with disks, memory, load and uptime. If it stops arriving, the server or its watcher is down.
+
+### Fixed
+- **What's new**: a summary that followed "(where to find it):" could start with a small letter.
+
 ## 1.17.0 (2026-12-02)
 
 ### Added

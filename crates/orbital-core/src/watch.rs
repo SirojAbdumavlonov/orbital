@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 pub const WATCH_PY: &str = include_str!("watch/orbital_watch.py");
 /// Kept equal to `VERSION` in the script.
-pub const VERSION: &str = "1.0.0";
+pub const VERSION: &str = "1.1.0";
 pub const DEFAULT_API: &str = "https://api.telegram.org";
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -130,7 +130,15 @@ pub fn server_name(name: &str) -> String {
 }
 
 /// The config file: root-only on the server, sent on stdin.
-pub fn config_json(setup: &WatchSetup, token: &str, chat_id: &str, channel_name: &str, server: &str, api_base: &str) -> Result<String> {
+pub fn config_json(
+    setup: &WatchSetup,
+    token: &str,
+    chat_id: &str,
+    channel_name: &str,
+    server: &str,
+    api_base: &str,
+    keep: &Kept,
+) -> Result<String> {
     validate(setup)?;
     crate::notify::check_bot_token(token)?;
     let t = &setup.thresholds;
@@ -142,6 +150,8 @@ pub fn config_json(setup: &WatchSetup, token: &str, chat_id: &str, channel_name:
         "server": server_name(server),
         "api_base": api_base.trim_end_matches('/'),
         "checks": setup.checks,
+        "ignore": keep.ignore,
+        "daily": keep.daily,
         "thresholds": {
             "diskWarn": t.disk_warn, "diskBad": t.disk_bad,
             "memWarn": t.mem_warn, "memBad": t.mem_bad,
@@ -149,6 +159,55 @@ pub fn config_json(setup: &WatchSetup, token: &str, chat_id: &str, channel_name:
         },
     })
     .to_string())
+}
+
+/// Settings changed on the server itself (ignored problems, the daily
+/// summary's time), carried over when the settings are saved again.
+#[derive(Debug, Clone, Default)]
+pub struct Kept {
+    pub ignore: Vec<String>,
+    pub daily: Option<String>,
+}
+
+/// A problem's key, as the watcher names them (`disk:/var`, `service:nginx.service`, `memory`).
+pub fn check_key(key: &str) -> Result<&str> {
+    let k = key.trim();
+    let (kind, rest) = k.split_once(':').unwrap_or((k, ""));
+    let kinds = ["disk", "inode", "memory", "load", "service", "container", "cert"];
+    let ok =
+        kinds.contains(&kind) && rest.chars().count() <= 200 && !rest.chars().any(char::is_control) && (k.contains(':') != rest.is_empty());
+    if ok {
+        Ok(k)
+    } else {
+        Err(Error::InvalidInput(format!("{k:?} isn't a problem the watcher reports")))
+    }
+}
+
+/// Ignore a problem (no more messages about it) or watch it again.
+pub fn ignore_command(key: &str, ignore: bool) -> Result<String> {
+    Ok(format!(
+        "python3 /opt/orbital-watch/watch.py ignore {} {}",
+        if ignore { "add" } else { "remove" },
+        crate::shell::quote(check_key(key)?)
+    ))
+}
+
+/// A daily summary at `time` ("HH:MM", server time), or none.
+pub fn daily_command(time: Option<&str>) -> Result<String> {
+    let value = match time.map(str::trim).filter(|t| !t.is_empty()) {
+        None => "off".to_string(),
+        Some(t) => {
+            let ok = t.len() == 5
+                && t.as_bytes()[2] == b':'
+                && t[..2].parse::<u8>().is_ok_and(|h| h < 24)
+                && t[3..].parse::<u8>().is_ok_and(|m| m < 60);
+            if !ok {
+                return Err(Error::InvalidInput("give the time as HH:MM, like 09:00".into()));
+            }
+            t.to_string()
+        }
+    };
+    Ok(format!("python3 /opt/orbital-watch/watch.py set daily {value}"))
 }
 
 /// Python 3.6+ (installed when missing) and the folders. Exit 3: no way to
@@ -323,6 +382,10 @@ pub struct WatchStatus {
     pub channel_id: Option<String>,
     pub checks: Option<WatchChecks>,
     pub thresholds: Option<WatchThresholds>,
+    /// Problems the owner chose to ignore.
+    pub ignore: Vec<String>,
+    /// Time of the daily summary ("HH:MM", server time).
+    pub daily: Option<String>,
     pub config_error: Option<String>,
     pub delivery: Delivery,
     /// Messages waiting to be sent.
@@ -375,6 +438,12 @@ pub fn parse_status(out: &str) -> WatchStatus {
             st.channel = s("channel");
             st.channel_id = s("channelId");
             st.config_error = s("configError");
+            st.daily = s("daily");
+            st.ignore = v
+                .get("ignore")
+                .and_then(|x| x.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                .unwrap_or_default();
             st.checks = v.get("checks").and_then(|c| serde_json::from_value(c.clone()).ok());
             st.thresholds = v.get("thresholds").and_then(|c| serde_json::from_value(c.clone()).ok());
             st.delivery = v
@@ -516,14 +585,20 @@ mod tests {
 
     #[test]
     fn the_token_is_only_in_the_config_sent_on_stdin() {
-        let c = config_json(&setup(), TOKEN, "42", "My phone", "web-1\n", DEFAULT_API).unwrap();
+        let keep = Kept {
+            ignore: vec!["cert:old.example.com".into()],
+            daily: Some("08:00".into()),
+        };
+        let c = config_json(&setup(), TOKEN, "42", "My phone", "web-1\n", DEFAULT_API, &keep).unwrap();
         let v: serde_json::Value = serde_json::from_str(&c).unwrap();
         assert_eq!(v["token"], TOKEN);
         assert_eq!(v["server"], "web-1");
         assert_eq!(v["channel_id"], "c1");
+        assert_eq!(v["ignore"][0], "cert:old.example.com");
+        assert_eq!(v["daily"], "08:00");
         assert_eq!(v["thresholds"]["diskBad"], 95.0);
         assert_eq!(v["checks"]["containers"], true);
-        assert!(config_json(&setup(), "nope", "42", "x", "y", DEFAULT_API).is_err());
+        assert!(config_json(&setup(), "nope", "42", "x", "y", DEFAULT_API, &Kept::default()).is_err());
         for script in [
             PREPARE_SCRIPT,
             WRITE_SCRIPT,
@@ -558,6 +633,22 @@ mod tests {
     }
 
     #[test]
+    fn ignore_and_daily_commands_take_only_checked_values() {
+        assert_eq!(
+            ignore_command("disk:/var/lib/docker", true).unwrap(),
+            "python3 /opt/orbital-watch/watch.py ignore add disk:/var/lib/docker"
+        );
+        assert!(ignore_command("memory", false).unwrap().ends_with("remove memory"));
+        for bad in ["x; rm -rf /", "disk:/a\nb", "disk:", ""] {
+            assert!(ignore_command(bad, true).is_err(), "{bad}");
+        }
+        assert!(ignore_command("cert:it's mine", true).unwrap().ends_with("'cert:it'\\''s mine'"));
+        assert!(daily_command(Some("08:30")).unwrap().ends_with("set daily 08:30"));
+        assert!(daily_command(None).unwrap().ends_with("set daily off"));
+        assert!(daily_command(Some("8:30")).is_err() && daily_command(Some("24:00")).is_err());
+    }
+
+    #[test]
     fn server_names_stay_on_one_line() {
         assert_eq!(server_name("  db\r\n-1 "), "db-1");
         assert_eq!(server_name("\n"), "your server");
@@ -570,7 +661,7 @@ mod tests {
 @@scheduler systemd
 @@active active
 @@result success
-@@json {"version": "1.0.0", "server": "web-1", "channel": "My phone", "channelId": "c1", "checks": {"disk": true, "memory": true, "load": false, "services": true, "containers": true, "restart": true, "certificates": true}, "thresholds": {"diskWarn": 85, "diskBad": 95, "memWarn": 90, "memBad": 95, "loadWarn": 1.2, "loadBad": 2.0}, "delivery": {"state": "stopped", "reason": "blocked", "words": "the bot was blocked in Telegram", "since": 1800000000.0}, "outbox": 0, "held": 0, "dropped": 2, "lastRun": 1800000100.0, "lastSent": null, "checkErrors": {"container": "docker: Cannot connect to the Docker daemon"}, "problems": [{"key": "disk:/", "level": "bad", "text": "Disk / is 97% full", "alerted": true}], "now": 1800000130.0}
+@@json {"version": "1.1.0", "server": "web-1", "channel": "My phone", "channelId": "c1", "checks": {"disk": true, "memory": true, "load": false, "services": true, "containers": true, "restart": true, "certificates": true}, "thresholds": {"diskWarn": 85, "diskBad": 95, "memWarn": 90, "memBad": 95, "loadWarn": 1.2, "loadBad": 2.0}, "ignore": ["cert:old.example.com"], "daily": "09:00", "delivery": {"state": "stopped", "reason": "blocked", "words": "the bot was blocked in Telegram", "since": 1800000000.0}, "outbox": 0, "held": 0, "dropped": 2, "lastRun": 1800000100.0, "lastSent": null, "checkErrors": {"container": "docker: Cannot connect to the Docker daemon"}, "problems": [{"key": "disk:/", "level": "bad", "text": "Disk / is 97% full", "alerted": true}], "now": 1800000130.0}
 @@log {"time": "2026-12-02T10:00:00", "event": "stopped", "reason": "blocked"}
 "#;
         let st = parse_status(out);
@@ -585,6 +676,8 @@ mod tests {
         assert_eq!(st.problems[0].text, "Disk / is 97% full");
         assert_eq!(st.check_errors[0].0, "container");
         assert_eq!(st.recent.len(), 1);
+        assert_eq!(st.ignore, vec!["cert:old.example.com".to_string()]);
+        assert_eq!(st.daily.as_deref(), Some("09:00"));
 
         let old = parse_status("@@installed\n@@scheduler cron\n@@active inactive\n@@json {\"version\": \"0.9.0\"}\n");
         assert!(old.update_available && !old.active);

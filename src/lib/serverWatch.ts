@@ -96,6 +96,10 @@ export function watchActivity(line: string): { time: string; text: string; tone?
     held_back: ["Held a message back (more than 20 in an hour)", "warn"],
     dropped: [`Gave up on ${s("count")} old message(s)`, "warn"],
     restarted: ["The server restarted", "warn"],
+    daily: ["Daily summary queued", "ok"],
+    ignore_add: [`Ignoring: ${keyLabel(s("key"))}`],
+    ignore_remove: [`Watching again: ${keyLabel(s("key"))}`],
+    daily_set: [s("at") === "off" ? "Daily summary turned off" : `Daily summary at ${s("at")}`],
     check_failed: [`The ${s("check")} check failed: ${s("error")}`, "warn"],
     config_error: [`Settings unreadable: ${s("error")}`, "bad"],
     state_in_memory: ["The disk is full: keeping its state in memory", "warn"],
@@ -133,6 +137,14 @@ export const useWatched = create<{ byProfile: Record<string, string>; note(profi
     set({ byProfile: next });
   },
 }));
+
+/** A problem's key in words: "cert:old.example.com" → "Certificate old.example.com". Pure; tested. */
+export function keyLabel(key: string): string {
+  const [kind, ...rest] = key.split(":");
+  const what = rest.join(":");
+  const names: Record<string, string> = { disk: "Disk", inode: "Files on", memory: "Memory", load: "Load", service: "Service", container: "Container", cert: "Certificate" };
+  return `${names[kind] ?? kind}${what ? ` ${what.replace(/\.service$/, "")}` : ""}`;
+}
 
 /** The channel to leave out of this computer's alerts about a server: its own watcher sends there. */
 export function skipFor(profileId: string): string[] {

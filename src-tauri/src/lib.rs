@@ -457,6 +457,8 @@ pub fn run() {
             commands::watch_set_active,
             commands::watch_update,
             commands::watch_remove,
+            commands::watch_ignore,
+            commands::watch_set_daily,
             commands::agent_check,
             commands::agent_install,
             commands::agent_pair_code,

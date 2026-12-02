@@ -454,10 +454,10 @@ const demoWatch: Record<string, any> = {};
 const nowS = () => Date.now() / 1000;
 const watchLine = (event: string, extra: any = {}, agoS = 0) => JSON.stringify({ time: new Date(Date.now() - agoS * 1000).toISOString().slice(0, 19), event, ...extra });
 function demoWatchState(sid: string) {
-  const empty = { installed: false, scheduler: null, active: false, lastResult: null, version: null, latestVersion: "1.0.0", updateAvailable: false, server: null, channel: null, channelId: null, checks: null, thresholds: null, configError: null, delivery: { state: "ok", reason: null, words: null, since: null, nextTry: null }, outbox: 0, held: 0, dropped: 0, lastRun: null, lastSent: null, now: null, checkErrors: [], problems: [], recent: [], broken: null };
+  const empty = { installed: false, scheduler: null, active: false, lastResult: null, version: null, latestVersion: "1.1.0", updateAvailable: false, server: null, channel: null, channelId: null, checks: null, thresholds: null, ignore: [], daily: null, configError: null, delivery: { state: "ok", reason: null, words: null, since: null, nextTry: null }, outbox: 0, held: 0, dropped: 0, lastRun: null, lastSent: null, now: null, checkErrors: [], problems: [], recent: [], broken: null };
   if (!demoWatch[sid]) {
     demoWatch[sid] = sid === "s-p2"
-      ? { ...empty, installed: true, scheduler: "systemd", active: true, version: "1.0.0", server: "db-primary", channel: "My Telegram", channelId: notifyChannels.find((c) => c.config.kind === "telegram")?.id ?? null, checks: { disk: true, memory: true, load: true, services: true, containers: true, restart: true, certificates: true }, thresholds: { diskWarn: 85, diskBad: 95, memWarn: 90, memBad: 95, loadWarn: 1.2, loadBad: 2 }, delivery: { state: "stopped", reason: "blocked", words: "the bot was blocked in Telegram", since: nowS() - 7200, nextTry: null }, dropped: 3, lastSent: nowS() - 86400 * 2, problems: [{ key: "disk:/var", level: "warn", text: "Disk /var is 88% full (5.8 GB free)", alerted: true }],
+      ? { ...empty, installed: true, scheduler: "systemd", active: true, version: "1.1.0", server: "db-primary", channel: "My Telegram", channelId: notifyChannels.find((c) => c.config.kind === "telegram")?.id ?? null, checks: { disk: true, memory: true, load: true, services: true, containers: true, restart: true, certificates: true }, thresholds: { diskWarn: 85, diskBad: 95, memWarn: 90, memBad: 95, loadWarn: 1.2, loadBad: 2 }, delivery: { state: "stopped", reason: "blocked", words: "the bot was blocked in Telegram", since: nowS() - 7200, nextTry: null }, dropped: 3, lastSent: nowS() - 86400 * 2, problems: [{ key: "disk:/var", level: "warn", text: "Disk /var is 88% full (5.8 GB free)", alerted: true }, { key: "cert:old.example.com", level: "warn", text: "Certificate old.example.com expires in 9 days: renewing it seems to fail", alerted: true }],
           recent: [watchLine("alert", { lines: 1 }, 86400 * 2), watchLine("sent", { chars: 80 }, 86400 * 2), watchLine("alert", { lines: 1 }, 7300), watchLine("stopped", { reason: "blocked", words: "the bot was blocked in Telegram", dropped: 3 }, 7200)] }
       : empty;
   }
@@ -1469,7 +1469,7 @@ export function install() {
         if (!ch || ch.config.kind !== "telegram") throw { kind: "InvalidInput", message: "Invalid input: server alerts go to Telegram: pick a Telegram channel" };
         await progress(args.progress, [[0, "step", "Checking the bot with Telegram …"], [600, "step", "Preparing the server (Python, folders) …"], [1200, "step", "Installing the watcher …"], [400, "step", "Saving its settings …"], [400, "step", "Starting the checks (every minute) …"], [700, "step", "Sending a test message from the server …"]]);
         const w = demoWatchState(args.sessionId);
-        demoWatch[args.sessionId] = { ...w, installed: true, active: true, scheduler: "systemd", version: "1.0.0", updateAvailable: false, channel: ch.name, channelId: ch.id, checks: args.setup.checks, thresholds: args.setup.thresholds, delivery: { state: "ok", reason: null, words: null, since: null, nextTry: null }, lastSent: nowS(), recent: [...w.recent, watchLine("test_sent")] };
+        demoWatch[args.sessionId] = { ...w, installed: true, active: true, scheduler: "systemd", version: "1.1.0", updateAvailable: false, channel: ch.name, channelId: ch.id, checks: args.setup.checks, thresholds: args.setup.thresholds, delivery: { state: "ok", reason: null, words: null, since: null, nextTry: null }, lastSent: nowS(), recent: [...w.recent, watchLine("test_sent")] };
         return { status: demoWatchState(args.sessionId), testError: null };
       }
       case "watch_test": {
@@ -1485,6 +1485,14 @@ export function install() {
         w.recent.push(watchLine(resumed ? "resumed" : "test_sent", { after: "blocked" }));
         return resumed;
       }
+      case "watch_ignore": {
+        const w = demoWatch[args.sessionId];
+        w.ignore = args.ignore ? [...w.ignore.filter((k: string) => k !== args.key), args.key] : w.ignore.filter((k: string) => k !== args.key);
+        if (args.ignore) w.problems = w.problems.filter((p: any) => p.key !== args.key);
+        w.recent.push(watchLine(args.ignore ? "ignore_add" : "ignore_remove", { key: args.key }));
+        return demoWatchState(args.sessionId);
+      }
+      case "watch_set_daily": demoWatch[args.sessionId].daily = args.time; demoWatch[args.sessionId].recent.push(watchLine("daily_set", { at: args.time ?? "off" })); return demoWatchState(args.sessionId);
       case "watch_set_active": demoWatch[args.sessionId].active = args.on; return demoWatchState(args.sessionId);
       case "watch_update": await progress(args.progress, [[0, "step", "Updating the watcher …"], [1200, "step", "Starting the checks (every minute) …"]]); return demoWatchState(args.sessionId);
       case "watch_remove": delete demoWatch[args.sessionId]; demoWatch[args.sessionId] = { ...demoWatchState("none"), installed: false }; return null;

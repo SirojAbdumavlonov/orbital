@@ -1214,6 +1214,10 @@ export interface WatchStatus {
   channelId: string | null;
   checks: WatchChecks | null;
   thresholds: WatchThresholds | null;
+  /** Problems the owner chose to ignore (keys like "cert:old.example.com"). */
+  ignore: string[];
+  /** Time of the daily summary ("HH:MM", server time), or null. */
+  daily: string | null;
   configError: string | null;
   delivery: WatchDelivery;
   outbox: number;
@@ -1366,6 +1370,9 @@ export const api = {
   watchSetActive: (sessionId: string, on: boolean) => invoke<WatchStatus>("watch_set_active", { sessionId, on }),
   watchUpdate: (sessionId: string, onProgress?: OnProgress) => invoke<WatchStatus>("watch_update", { sessionId, progress: progressChannel(onProgress) }),
   watchRemove: (sessionId: string) => invoke<void>("watch_remove", { sessionId }),
+  /** No more messages about one problem (true), or watch it again (false). */
+  watchIgnore: (sessionId: string, key: string, ignore: boolean) => invoke<WatchStatus>("watch_ignore", { sessionId, key, ignore }),
+  watchSetDaily: (sessionId: string, time: string | null) => invoke<WatchStatus>("watch_set_daily", { sessionId, time }),
   agentStatus: (sessionId: string) => invoke<AgentStatus>("agent_status", { sessionId }),
   /** Checks the bot token with Telegram and the AI key with its provider; returns the bot's @name. */
   agentCheck: (setup: AgentSetup) => invoke<AgentCheck>("agent_check", { setup }),

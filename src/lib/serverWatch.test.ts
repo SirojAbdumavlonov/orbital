@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { WatchStatus } from "./api";
-import { deliveryView, watchActivity, watchedChannel } from "./serverWatch";
+import { deliveryView, keyLabel, watchActivity, watchedChannel } from "./serverWatch";
 
 const NOW = 1_800_000_000;
 const base: WatchStatus = {
   installed: true, scheduler: "systemd", active: true, lastResult: null, version: "1.0.0", latestVersion: "1.0.0", updateAvailable: false,
-  server: "web-1", channel: "Phone", channelId: "c1", checks: null, thresholds: null, configError: null,
+  server: "web-1", channel: "Phone", channelId: "c1", checks: null, thresholds: null, ignore: [], daily: null, configError: null,
   delivery: { state: "ok", reason: null, words: null, since: null, nextTry: null },
   outbox: 0, held: 0, dropped: 0, lastRun: NOW - 30, lastSent: null, now: NOW, checkErrors: [], problems: [], recent: [], broken: null,
 };
@@ -49,6 +49,12 @@ describe("server alerts in words", () => {
     expect(watchActivity('{"time":"2026-12-02T10:01:00","event":"alert","lines":1}')?.text).toBe("Found 1 problem to report");
     expect(watchActivity('{"event":"unknown"}')).toBeNull();
     expect(watchActivity("not json")).toBeNull();
+  });
+  it("names problems by their keys", () => {
+    expect(keyLabel("cert:old.example.com")).toBe("Certificate old.example.com");
+    expect(keyLabel("service:nginx.service")).toBe("Service nginx");
+    expect(keyLabel("memory")).toBe("Memory");
+    expect(keyLabel("disk:/var/lib/docker")).toBe("Disk /var/lib/docker");
   });
   it("leaves a channel out only while the watcher is on", () => {
     expect(watchedChannel(base)).toBe("c1");
