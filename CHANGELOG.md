@@ -8,7 +8,12 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 - **Ignore one problem in Server alerts**: Ignore next to an open problem (for example a certificate for a site you no longer run) stops messages about it, without a "fixed" message; Watch again brings it back. It's kept when you save the settings again.
 - **Daily summary from Server alerts**: once a day at a time you choose (server time), "all fine" or what's open, with disks, memory, load and uptime. If it stops arriving, the server or its watcher is down.
 
+### Changed
+- **Lighter in the background**: while Orbital's window is hidden or minimised, servers are measured every 30 seconds instead of every few, and fresh numbers come in as soon as you return. Server alerts read HTTPS certificates once an hour instead of every minute.
+
 ### Fixed
+- **Orbital's database after a crash during an update**: if the computer stopped at the wrong moment while Orbital upgraded its database, the next launch could fail with "table already exists". Each step and its record are now saved together.
+- **One failure no longer spreads**: an internal error while reading saved passwords, accepting a server's fingerprint or streaming a job's output could make every later attempt fail until Orbital restarted. Each attempt now starts clean.
 - **What's new**: a summary that followed "(where to find it):" could start with a small letter.
 
 ## 1.17.0 (2026-12-02)

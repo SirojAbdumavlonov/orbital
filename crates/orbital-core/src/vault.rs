@@ -159,7 +159,7 @@ impl VaultStore {
         })();
         match plain {
             Some(map) => {
-                *self.items.lock().unwrap() = map.into_iter().map(|(k, v)| (k, Zeroizing::new(v))).collect();
+                *self.items.lock().unwrap_or_else(|p| p.into_inner()) = map.into_iter().map(|(k, v)| (k, Zeroizing::new(v))).collect();
             }
             None => {
                 let aside = self.path.with_extension("unreadable");
@@ -187,17 +187,17 @@ impl VaultStore {
 
 impl SecretStore for VaultStore {
     fn set(&self, key: &str, secret: &str) -> Result<()> {
-        let mut items = self.items.lock().unwrap();
+        let mut items = self.items.lock().unwrap_or_else(|p| p.into_inner());
         items.insert(key.to_string(), Zeroizing::new(secret.to_string()));
         self.save(&items)
     }
 
     fn get(&self, key: &str) -> Result<Option<Secret>> {
-        Ok(self.items.lock().unwrap().get(key).cloned())
+        Ok(self.items.lock().unwrap_or_else(|p| p.into_inner()).get(key).cloned())
     }
 
     fn delete(&self, key: &str) -> Result<()> {
-        let mut items = self.items.lock().unwrap();
+        let mut items = self.items.lock().unwrap_or_else(|p| p.into_inner());
         if items.remove(key).is_some() {
             self.save(&items)?;
         }
@@ -205,7 +205,7 @@ impl SecretStore for VaultStore {
     }
 
     fn exists(&self, key: &str) -> Result<bool> {
-        Ok(self.items.lock().unwrap().contains_key(key))
+        Ok(self.items.lock().unwrap_or_else(|p| p.into_inner()).contains_key(key))
     }
 }
 

@@ -473,7 +473,8 @@ pub fn http_client() -> reqwest::Client {
         .tls_info(true)
         .user_agent(concat!("Orbital-Uptime/", env!("CARGO_PKG_VERSION")))
         .build()
-        .expect("HTTP client")
+        // Only a broken TLS setup fails here; the checks then report their own errors.
+        .unwrap_or_else(|_| reqwest::Client::new())
 }
 
 fn describe_reqwest(e: &reqwest::Error) -> String {

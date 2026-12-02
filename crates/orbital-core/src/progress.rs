@@ -234,7 +234,7 @@ mod tests {
     fn collect() -> (Sink, Arc<Mutex<Vec<ProgressEvent>>>) {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let s = seen.clone();
-        (Arc::new(move |e| s.lock().unwrap().push(e)), seen)
+        (Arc::new(move |e| s.lock().unwrap_or_else(|p| p.into_inner()).push(e)), seen)
     }
 
     #[test]
@@ -322,7 +322,7 @@ mod tests {
         })
         .await;
         assert_eq!(
-            *seen.lock().unwrap(),
+            *seen.lock().unwrap_or_else(|p| p.into_inner()),
             [
                 ProgressEvent::Step {
                     text: "Renewing example.com…".into()

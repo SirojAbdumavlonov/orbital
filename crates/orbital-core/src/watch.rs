@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 pub const WATCH_PY: &str = include_str!("watch/orbital_watch.py");
 /// Kept equal to `VERSION` in the script.
-pub const VERSION: &str = "1.1.0";
+pub const VERSION: &str = "1.2.0";
 pub const DEFAULT_API: &str = "https://api.telegram.org";
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -661,7 +661,7 @@ mod tests {
 @@scheduler systemd
 @@active active
 @@result success
-@@json {"version": "1.1.0", "server": "web-1", "channel": "My phone", "channelId": "c1", "checks": {"disk": true, "memory": true, "load": false, "services": true, "containers": true, "restart": true, "certificates": true}, "thresholds": {"diskWarn": 85, "diskBad": 95, "memWarn": 90, "memBad": 95, "loadWarn": 1.2, "loadBad": 2.0}, "ignore": ["cert:old.example.com"], "daily": "09:00", "delivery": {"state": "stopped", "reason": "blocked", "words": "the bot was blocked in Telegram", "since": 1800000000.0}, "outbox": 0, "held": 0, "dropped": 2, "lastRun": 1800000100.0, "lastSent": null, "checkErrors": {"container": "docker: Cannot connect to the Docker daemon"}, "problems": [{"key": "disk:/", "level": "bad", "text": "Disk / is 97% full", "alerted": true}], "now": 1800000130.0}
+@@json {"version": "1.2.0", "server": "web-1", "channel": "My phone", "channelId": "c1", "checks": {"disk": true, "memory": true, "load": false, "services": true, "containers": true, "restart": true, "certificates": true}, "thresholds": {"diskWarn": 85, "diskBad": 95, "memWarn": 90, "memBad": 95, "loadWarn": 1.2, "loadBad": 2.0}, "ignore": ["cert:old.example.com"], "daily": "09:00", "delivery": {"state": "stopped", "reason": "blocked", "words": "the bot was blocked in Telegram", "since": 1800000000.0}, "outbox": 0, "held": 0, "dropped": 2, "lastRun": 1800000100.0, "lastSent": null, "checkErrors": {"container": "docker: Cannot connect to the Docker daemon"}, "problems": [{"key": "disk:/", "level": "bad", "text": "Disk / is 97% full", "alerted": true}], "now": 1800000130.0}
 @@log {"time": "2026-12-02T10:00:00", "event": "stopped", "reason": "blocked"}
 "#;
         let st = parse_status(out);

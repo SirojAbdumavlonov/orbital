@@ -1,6 +1,7 @@
 import { AppWindow, Archive, BellRing, X as CloseIcon, Unplug, Bot, FileSearch, Layers, LogIn, NotebookPen, HardDrive, PackageCheck, Stethoscope, ArrowLeftRight, Rocket, ScrollText, Users as UsersIcon, KeyRound, Radar, Download, ListTree, PackageSearch, Settings2 } from "lucide-react";
 import { AREAS, Area, areaOfCategory, suggestTools, TOOL_AREA } from "../lib/toolAreas";
 import { useFailed } from "../lib/health";
+import { metricsDelay } from "../lib/polling";
 import { Activity, Boxes, Cable, Clock, Cpu, Database, FolderTree, Gauge, Globe, ListChecks, LockKeyhole, Network, PanelRightClose, PanelRightOpen, Plus, RefreshCw, ShieldCheck, SquareTerminal, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, asApiError, DetectedTool, InstallOption } from "../lib/api";
@@ -216,12 +217,21 @@ export function useMetricsPoller(s: SessionState, visible: boolean) {
           return;
         }
       }
-      if (!stop) timer = window.setTimeout(tick, visible ? useSettings.getState().refreshSecs * 1000 : 10000);
+      if (!stop) timer = window.setTimeout(tick, metricsDelay(visible, document.visibilityState === "hidden", useSettings.getState().refreshSecs));
     };
     tick();
+    // Back from a hidden window: fresh numbers now, not after the slow wait.
+    const onShow = () => {
+      if (document.visibilityState === "visible" && !stop) {
+        clearTimeout(timer);
+        void tick();
+      }
+    };
+    document.addEventListener("visibilitychange", onShow);
     return () => {
       stop = true;
       clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onShow);
     };
   }, [s.info.id, visible]);
 }

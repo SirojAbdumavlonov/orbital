@@ -2236,7 +2236,7 @@ impl Engine {
                 Err(e) => (false, e.to_string()),
             };
             if !text.trim().is_empty() {
-                log.lock().unwrap().push_str(&text);
+                log.lock().unwrap_or_else(|p| p.into_inner()).push_str(&text);
                 sink(DeployEvent::Output { text: text.clone() });
             }
             sink(DeployEvent::StepEnd {
@@ -2273,7 +2273,7 @@ impl Engine {
                 _ => "Deployed".to_string(),
             }
         };
-        let text = { log.lock().unwrap().clone() };
+        let text = { log.lock().unwrap_or_else(|p| p.into_inner()).clone() };
         let tail: String = text.chars().rev().take(64_000).collect::<Vec<_>>().into_iter().rev().collect();
         deploy::record_finish(&self.db, &run_id, ok, to.as_deref(), &summary, &tail)?;
         self.record(
@@ -2312,15 +2312,15 @@ impl Engine {
         F: Fn(DeployEvent) + Send + Sync + 'static,
     {
         sink(DeployEvent::Step { name: name.to_string() });
-        log.lock().unwrap().push_str(&format!("\n$ {name}\n"));
-        let mark = log.lock().unwrap().len();
+        log.lock().unwrap_or_else(|p| p.into_inner()).push_str(&format!("\n$ {name}\n"));
+        let mark = log.lock().unwrap_or_else(|p| p.into_inner()).len();
         let mut code = self.deploy_run(s, cmd, privileged, sink, log).await;
         // Refused as the login user (a folder owned by root, git's ownership
         // check): the same step once more with sudo, saying so.
-        let said = log.lock().unwrap()[mark..].to_string();
+        let said = log.lock().unwrap_or_else(|p| p.into_inner())[mark..].to_string();
         if code != Some(0) && !privileged && s.elevation_needed() && deploy::refused(&said) {
             let text = format!("\nNot allowed as {}; running this step again with sudo …\n", s.profile.username);
-            log.lock().unwrap().push_str(&text);
+            log.lock().unwrap_or_else(|p| p.into_inner()).push_str(&text);
             sink(DeployEvent::Output { text });
             code = self.deploy_run(s, &deploy::as_root(cmd), true, sink, log).await;
         }
@@ -2345,7 +2345,7 @@ impl Engine {
             .open_stream(cmd, privileged, move |ev| {
                 if let StreamEvent::Data(d) = ev {
                     let text = String::from_utf8_lossy(&d).into_owned();
-                    out_log.lock().unwrap().push_str(&text);
+                    out_log.lock().unwrap_or_else(|p| p.into_inner()).push_str(&text);
                     out_sink(DeployEvent::Output { text });
                 }
             })
@@ -2354,7 +2354,7 @@ impl Engine {
             Ok(st) => st.wait().await,
             Err(e) => {
                 let text = format!("{e}\n");
-                log.lock().unwrap().push_str(&text);
+                log.lock().unwrap_or_else(|p| p.into_inner()).push_str(&text);
                 sink(DeployEvent::Output { text });
                 None
             }

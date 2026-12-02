@@ -37,7 +37,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 # Tests point everything at a scratch folder; the installed service never sets this.
 _BASE = os.environ.get("ORBITAL_WATCH_DIR")
@@ -61,6 +61,7 @@ FLAP_EXTRA = 3
 LOG_MAX = 512 * 1024
 CERT_WARN_DAYS = 14
 CERT_BAD_DAYS = 3
+CERT_EVERY = 3600  # expiry is counted in days: once an hour is plenty
 
 # Checks in a row before a problem is reported.
 NEED = {"disk": 2, "inode": 2, "memory": 3, "load": 5, "service": 1, "container": 2, "cert": 1}
@@ -388,8 +389,9 @@ def cert_problems(at):
     return found, None
 
 
-def collect(cfg, at):
-    """(problems {key: (level, text, label)}, kinds that couldn't be checked {kind: error})."""
+def collect(cfg, at, skip=()):
+    """(problems {key: (level, text, label)}, kinds that couldn't be checked {kind: error}).
+    Kinds in `skip` aren't looked at this time."""
     checks, th = cfg["checks"], cfg["thresholds"]
     problems, errors = {}, {}
 
@@ -414,7 +416,7 @@ def collect(cfg, at):
         guard("service", failed_services)
     if checks.get("containers"):
         guard("container", container_problems)
-    if checks.get("certificates"):
+    if checks.get("certificates") and "cert" not in skip:
         guard("cert", lambda: cert_problems(at))
     if "disk" in errors:
         errors["inode"] = errors["disk"]
@@ -794,13 +796,21 @@ def cmd_run():
             state["boot_id"] = boot
         except (OSError, ValueError, IndexError):
             pass
-        problems, errors = collect(cfg, at)
+        skip = set()
+        if at - state.get("cert_checked", 0) < CERT_EVERY:
+            skip.add("cert")
+        else:
+            state["cert_checked"] = at
+        problems, errors = collect(cfg, at, skip)
         problems = without_ignored(cfg, state, problems)
         for kind, err in errors.items():
             if state["check_errors"].get(kind) != err:
                 log("check_failed", check=kind, error=scrub(err))
         state["check_errors"] = errors
-        text = step(state, problems, errors, at, cfg["server"], restarted)
+        # Kinds not looked at this time keep their state, like ones that failed.
+        unchecked = dict(errors)
+        unchecked.update({k: "not checked this time" for k in skip})
+        text = step(state, problems, unchecked, at, cfg["server"], restarted)
         if text:
             log("alert", lines=text.count("•"))
             queue(state, text, at)
@@ -985,6 +995,13 @@ def selftest():
     step(s, d1, {}, T0, "web-1")
     assert "\U0001F7E0" in step(s, d1, {}, T0 + 60, "web-1")
     assert "Worse: Disk /data is 96% full" in step(s, {"disk:/data": ("bad", "Disk /data is 96% full", "Disk /data")}, {}, T0 + 120, "web-1")
+    # A kind not checked this time (certificates, hourly) keeps its state.
+    s = fresh_state()
+    cert = {"cert:a.example.com": ("warn", "Certificate a.example.com expires in 9 days", "Certificate a.example.com")}
+    assert step(s, cert, {}, T0, "web-1")
+    for i in range(5):
+        assert step(s, {}, {"cert": "not checked this time"}, T0 + 60 * (i + 1), "web-1") is None
+    assert "cert:a.example.com" in s["keys"]
     # A restart is said at once.
     assert "restarted" in step(fresh_state(), {}, {}, T0, "web-1", restart_text("web-1", 180))
 

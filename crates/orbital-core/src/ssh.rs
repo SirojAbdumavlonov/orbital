@@ -147,7 +147,7 @@ impl client::Handler for ClientHandler {
         let status = match known_hosts::check(&self.db, &self.host, self.port, &key) {
             Ok(s) => s,
             Err(e) => {
-                *self.rejection.lock().unwrap() = Some(e);
+                *self.rejection.lock().unwrap_or_else(|p| p.into_inner()) = Some(e);
                 return Ok(false);
             }
         };
@@ -156,13 +156,13 @@ impl client::Handler for ClientHandler {
             HostKeyStatus::Unknown if self.accept_fingerprint.as_deref() == Some(fp.as_str()) => {
                 // User confirmed exactly this fingerprint -> pin it.
                 if let Err(e) = known_hosts::trust(&self.db, &self.host, self.port, &key) {
-                    *self.rejection.lock().unwrap() = Some(e);
+                    *self.rejection.lock().unwrap_or_else(|p| p.into_inner()) = Some(e);
                     return Ok(false);
                 }
                 Ok(true)
             }
             HostKeyStatus::Unknown => {
-                *self.rejection.lock().unwrap() = Some(Error::UnknownHostKey {
+                *self.rejection.lock().unwrap_or_else(|p| p.into_inner()) = Some(Error::UnknownHostKey {
                     host: self.host.clone(),
                     port: self.port,
                     algorithm: known_hosts::algorithm(&key),
@@ -173,7 +173,7 @@ impl client::Handler for ClientHandler {
             // A changed key is NEVER silently accepted: the user must remove the
             // old pin explicitly in Settings → Known Hosts.
             HostKeyStatus::Mismatch { expected } => {
-                *self.rejection.lock().unwrap() = Some(Error::HostKeyMismatch {
+                *self.rejection.lock().unwrap_or_else(|p| p.into_inner()) = Some(Error::HostKeyMismatch {
                     host: self.host.clone(),
                     port: self.port,
                     expected,
@@ -309,7 +309,7 @@ impl SshSession {
                         client::connect_stream(config, tcp, handler).await
                     }
                     Err(f) => {
-                        *rejection.lock().unwrap() = Some(fail(f));
+                        *rejection.lock().unwrap_or_else(|p| p.into_inner()) = Some(fail(f));
                         Err(russh::Error::Disconnect)
                     }
                 },
@@ -336,7 +336,7 @@ impl SshSession {
                             client::connect_stream(config, ch, handler).await
                         }
                         Err(e) => {
-                            *rejection.lock().unwrap() = Some(e);
+                            *rejection.lock().unwrap_or_else(|p| p.into_inner()) = Some(e);
                             Err(russh::Error::Disconnect)
                         }
                     }
@@ -353,7 +353,7 @@ impl SshSession {
                 )))
             }
             Ok(Err(e)) => {
-                if let Some(rej) = rejection.lock().unwrap().take() {
+                if let Some(rej) = rejection.lock().unwrap_or_else(|p| p.into_inner()).take() {
                     return Err(rej);
                 }
                 return Err(fail((connecting::handshake_cause(&e, not_ssh()), e.to_string())));

@@ -217,10 +217,17 @@ impl Database {
     fn init(conn: Connection) -> Result<Self> {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
+        // Another Orbital (a second window's process, a backup tool) may hold the file for a moment.
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
         let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         for (i, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
-            conn.execute_batch(&format!("BEGIN; {sql} COMMIT;"))?;
-            conn.pragma_update(None, "user_version", (i + 1) as i64)?;
+            // The version is written in the same transaction: a crash in between
+            // must not run a migration twice ("table already exists" on every launch).
+            let batch = format!("BEGIN; {sql}\n; PRAGMA user_version = {}; COMMIT;", i + 1);
+            if let Err(e) = conn.execute_batch(&batch) {
+                let _ = conn.execute_batch("ROLLBACK;");
+                return Err(e.into());
+            }
         }
         Ok(Self { conn: Mutex::new(conn) })
     }
@@ -243,5 +250,38 @@ impl Database {
             [key, value],
         )?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrations_record_their_version_with_them_and_reopen_cleanly() {
+        let dir = std::env::temp_dir().join(format!("orbital-db-test-{}", std::process::id()));
+        let path = dir.join("orbital.db");
+        let _ = std::fs::remove_dir_all(&dir);
+        for _ in 0..2 {
+            let db = Database::open(&path).unwrap();
+            let v: i64 = db.conn().pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+            assert_eq!(v as usize, MIGRATIONS.len());
+        }
+        // One migration behind: it runs again; if it fails (its table is
+        // there), the version doesn't move and nothing is left half-done.
+        Database::open(&path)
+            .unwrap()
+            .conn()
+            .pragma_update(None, "user_version", MIGRATIONS.len() as i64 - 1)
+            .unwrap();
+        let reopened = Database::open(&path);
+        let conn = Connection::open(&path).unwrap();
+        let v: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+        match reopened {
+            Ok(_) => assert_eq!(v as usize, MIGRATIONS.len()),
+            Err(_) => assert_eq!(v as usize, MIGRATIONS.len() - 1),
+        }
+        assert!(conn.is_autocommit(), "no transaction left open");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
