@@ -15,6 +15,7 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 - **Daily summary from Server alerts**: once a day at a time you choose (server time), "all fine" or what's open, with disks, memory, load and uptime. If it stops arriving, the server or its watcher is down.
 
 ### Changed
+- **Import from ~/.ssh/config only when there's something to import**: the button on the main page, in the sidebar's + menu and in ⌘K shows only when that file lists servers you haven't added yet. Settings → Security still offers it, to import from another file.
 - **Lighter in the background**: while Orbital's window is hidden or minimised, servers are measured every 30 seconds instead of every few, and fresh numbers come in as soon as you return. Server alerts read HTTPS certificates once an hour instead of every minute.
 
 ### Fixed

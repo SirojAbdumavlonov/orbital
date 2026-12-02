@@ -1,4 +1,5 @@
 import { PROTOCOL_NAMES } from "./ProfileDialog";
+import { useOfferSshImport } from "../lib/sshImportable";
 import { Animated } from "./ui";
 import { JobsMenu } from "./JobsMenu";
 import { Activity, AppWindow, HeartPulse, SquareCode, ChevronDown, ChevronLeft, ChevronRight, FileInput, Globe, Home, KeyRound, LifeBuoy, Loader2, MessageSquare, Moon, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Settings, Sparkles, SquareTerminal, Sun, Unplug } from "lucide-react";
@@ -201,6 +202,7 @@ export function NavButtons() {
 /** "+" at the top of the sidebar: add a server by hand or import from ~/.ssh/config. */
 function AddMenu() {
   const { setEditing, setImportingSsh } = useStore();
+  const offerImport = useOfferSshImport();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -228,9 +230,11 @@ function AddMenu() {
           <button role="menuitem" className="menu-item" onClick={pick(() => setEditing("new"))}>
             <Plus size={14} /><span className="menu-name">Add server…</span><span className="state">{KEYS.newServer}</span>
           </button>
-          <button role="menuitem" className="menu-item" onClick={pick(() => setImportingSsh(true))}>
-            <FileInput size={14} /><span className="menu-name">Import from ~/.ssh/config…<small>Pick hosts, jump hosts included</small></span>
-          </button>
+          {offerImport && (
+            <button role="menuitem" className="menu-item" onClick={pick(() => setImportingSsh(true))}>
+              <FileInput size={14} /><span className="menu-name">Import from ~/.ssh/config…<small>Pick hosts, jump hosts included</small></span>
+            </button>
+          )}
         </div>
       )}
     </div>

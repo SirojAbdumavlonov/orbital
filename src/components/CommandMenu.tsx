@@ -1,4 +1,5 @@
 import { Command } from "cmdk";
+import { useOfferSshImport } from "../lib/sshImportable";
 import { Boxes, FileText, Activity, ArrowRightLeft, Cable, HeartPulse, SquareCode, ArrowLeft, ArrowRight, Download, FileInput, FolderTree, Globe, Gauge, Home, KeyRound, LifeBuoy, ListChecks, MessageSquare, Moon, Plug, Plus, RefreshCw, Server, Settings, Sparkles, SquareTerminal, Sun, Unplug, Video, Lock } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useResolvedTheme, useSettings } from "../lib/settings";
@@ -35,6 +36,7 @@ const SEARCH_ICONS: Record<SearchKind, typeof Server> = { service: ListChecks, c
 
 /** ⌘K: jump to any server, tab or page, or run a common action, by typing. */
 export function CommandMenu() {
+  const offerImport = useOfferSshImport();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const st = useStore();
@@ -124,7 +126,7 @@ export function CommandMenu() {
             );
           })}
           <Command.Item value="add server new" onSelect={run(() => st.setEditing("new"))}><Plus size={14} /> Add server…</Command.Item>
-          <Command.Item value="import ssh config hosts" onSelect={run(() => st.setImportingSsh(true))}><FileInput size={14} /> Import from ~/.ssh/config…</Command.Item>
+          {offerImport && <Command.Item value="import ssh config hosts" onSelect={run(() => st.setImportingSsh(true))}><FileInput size={14} /> Import from ~/.ssh/config…</Command.Item>}
         </Command.Group>
         <Command.Group heading="Orbital">
           <Command.Item value="certificate check tls ssl https expiry" onSelect={run(() => st.setGlobalView("tls"))}><Lock size={14} /> Certificate check (TLS)</Command.Item>
