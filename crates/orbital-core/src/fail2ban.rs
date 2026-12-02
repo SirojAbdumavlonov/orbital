@@ -208,6 +208,30 @@ pub struct SshProtection {
     /// More addresses or networks never to ban.
     #[serde(default)]
     pub ignore: Vec<String>,
+    /// Slow attacks: `slow_max_retry` failures within `slow_find_time_mins`
+    /// also ban (a second jail, `sshd-slow`, reading the same log), for
+    /// those who stay under the quick limit.
+    #[serde(default = "yes")]
+    pub slow: bool,
+    #[serde(default = "slow_retry")]
+    pub slow_max_retry: u32,
+    #[serde(default = "slow_find")]
+    pub slow_find_time_mins: u32,
+    #[serde(default = "slow_ban")]
+    pub slow_ban_time_mins: i64,
+}
+
+fn yes() -> bool {
+    true
+}
+fn slow_retry() -> u32 {
+    40
+}
+fn slow_find() -> u32 {
+    12 * 60
+}
+fn slow_ban() -> i64 {
+    24 * 60
 }
 
 impl Default for SshProtection {
@@ -220,6 +244,10 @@ impl Default for SshProtection {
             ignore_self: true,
             recidive: true,
             ignore: Vec::new(),
+            slow: true,
+            slow_max_retry: slow_retry(),
+            slow_find_time_mins: slow_find(),
+            slow_ban_time_mins: slow_ban(),
         }
     }
 }
@@ -245,6 +273,22 @@ pub fn validate_protection(p: &SshProtection) -> Result<()> {
     }
     if p.ban_time_mins != -1 && !(1..=525_600).contains(&p.ban_time_mins) {
         return Err(Error::InvalidInput("ban for 1 minute to a year, or for good".into()));
+    }
+    if p.slow {
+        if !(10..=1000).contains(&p.slow_max_retry) || p.slow_max_retry <= p.max_retry {
+            return Err(Error::InvalidInput(format!(
+                "for slow attacks, allow 10 to 1000 failed attempts, more than the {} of the quick limit",
+                p.max_retry
+            )));
+        }
+        if !(60..=10_080).contains(&p.slow_find_time_mins) || p.slow_find_time_mins <= p.find_time_mins {
+            return Err(Error::InvalidInput(
+                "count slow attacks over 1 hour to 1 week, longer than the quick limit's time".into(),
+            ));
+        }
+        if p.slow_ban_time_mins != -1 && !(1..=525_600).contains(&p.slow_ban_time_mins) {
+            return Err(Error::InvalidInput("ban slow attackers for 1 minute to a year, or for good".into()));
+        }
     }
     if p.ignore.len() > 20 {
         return Err(Error::InvalidInput("up to 20 addresses never to ban".into()));
@@ -286,6 +330,19 @@ pub fn render_protection(p: &SshProtection, client_ip: Option<&str>) -> Result<S
     if p.increment && p.ban_time_mins != -1 {
         s.push_str("bantime.increment = true\nbantime.factor = 2\nbantime.maxtime = 1w\n");
     }
+    if p.slow {
+        let slow_ban = if p.slow_ban_time_mins == -1 {
+            "-1".to_string()
+        } else {
+            format!("{}m", p.slow_ban_time_mins)
+        };
+        s.push_str(&format!(
+            "\n[sshd-slow]\nenabled = true\nfilter = sshd\nport = ssh\nlogpath = %(sshd_log)s\nmaxretry = {}\nfindtime = {}m\nbantime = {slow_ban}\nignoreip = {}\n",
+            p.slow_max_retry,
+            p.slow_find_time_mins,
+            ignore.join(" ")
+        ));
+    }
     if p.recidive {
         s.push_str("\n[recidive]\nenabled = true\nfindtime = 1d\nmaxretry = 5\nbantime = 1w\n");
     }
@@ -300,7 +357,7 @@ f=/etc/fail2ban/jail.d/zz-orbital-sshd.local
 tmp=$(mktemp)
 cat > "$tmp"
 if [ ! -e /var/log/auth.log ] && [ ! -e /var/log/secure ] && command -v journalctl >/dev/null 2>&1; then
-  awk '{ print } $0 == "[sshd]" { print "backend = systemd" }' "$tmp" > "$tmp.b" && mv "$tmp.b" "$tmp"
+  awk '{ print } $0 == "[sshd]" || $0 == "[sshd-slow]" { print "backend = systemd" }' "$tmp" > "$tmp.b" && mv "$tmp.b" "$tmp"
 fi
 "#;
 
@@ -564,6 +621,7 @@ pub fn parse_protection(file: &str) -> Option<SshProtection> {
         increment: false,
         recidive: file.contains("[recidive]"),
         ignore_self: false,
+        slow: file.contains("[sshd-slow]"),
         ..Default::default()
     };
     let mut section = "";
@@ -572,11 +630,20 @@ pub fn parse_protection(file: &str) -> Option<SshProtection> {
             section = l;
             continue;
         }
+        let Some((k, v)) = l.split_once('=') else { continue };
+        let v = v.trim();
+        if section == "[sshd-slow]" {
+            match k.trim() {
+                "maxretry" => p.slow_max_retry = v.parse().unwrap_or(p.slow_max_retry),
+                "findtime" => p.slow_find_time_mins = minutes_of(v).map(|m| m.max(1) as u32).unwrap_or(p.slow_find_time_mins),
+                "bantime" => p.slow_ban_time_mins = minutes_of(v).unwrap_or(p.slow_ban_time_mins),
+                _ => {}
+            }
+            continue;
+        }
         if section != "[sshd]" {
             continue;
         }
-        let Some((k, v)) = l.split_once('=') else { continue };
-        let v = v.trim();
         match k.trim() {
             "maxretry" => p.max_retry = v.parse().unwrap_or(p.max_retry),
             "findtime" => p.find_time_mins = minutes_of(v).map(|m| m.max(1) as u32).unwrap_or(p.find_time_mins),
@@ -748,6 +815,64 @@ No IP address/network is ignored
         )
         .unwrap();
         assert!(forever.contains("bantime = -1") && !forever.contains("increment") && !forever.contains("203.0.113.9"));
+        // Slow attacks: a second jail on the same log, 40 within 12 hours by default, read back.
+        assert!(
+            f.contains("[sshd-slow]\nenabled = true\nfilter = sshd\nport = ssh\nlogpath = %(sshd_log)s\nmaxretry = 40\nfindtime = 720m\nbantime = 1440m\nignoreip = 127.0.0.1/8 ::1 203.0.113.9 198.51.100.0/24\n"),
+            "{f}"
+        );
+        assert!(back.slow && (back.slow_max_retry, back.slow_find_time_mins, back.slow_ban_time_mins) == (40, 720, 1440));
+        let custom = SshProtection {
+            slow_max_retry: 100,
+            slow_find_time_mins: 1440,
+            slow_ban_time_mins: -1,
+            ..Default::default()
+        };
+        let back = parse_protection(&render_protection(&custom, None).unwrap()).unwrap();
+        assert_eq!(
+            (back.slow_max_retry, back.slow_find_time_mins, back.slow_ban_time_mins),
+            (100, 1440, -1)
+        );
+        assert_eq!(
+            (back.max_retry, back.find_time_mins),
+            (5, 10),
+            "the quick limit isn't mixed up with the slow one"
+        );
+        let off = render_protection(
+            &SshProtection {
+                slow: false,
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+        assert!(!off.contains("sshd-slow") && !parse_protection(&off).unwrap().slow);
+        for bad in [
+            SshProtection {
+                slow_max_retry: 5,
+                ..Default::default()
+            },
+            SshProtection {
+                slow_max_retry: 5000,
+                ..Default::default()
+            },
+            SshProtection {
+                slow_find_time_mins: 10,
+                ..Default::default()
+            },
+            SshProtection {
+                slow_ban_time_mins: 0,
+                ..Default::default()
+            },
+        ] {
+            assert!(validate_protection(&bad).is_err(), "{bad:?}");
+        }
+        // Bad slow numbers don't matter while it's off.
+        assert!(validate_protection(&SshProtection {
+            slow: false,
+            slow_max_retry: 1,
+            ..Default::default()
+        })
+        .is_ok());
         for bad in [
             SshProtection {
                 max_retry: 1,

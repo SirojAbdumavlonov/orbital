@@ -66,9 +66,17 @@ export function ServicesView({ s }: { s: SessionState }) {
     failed: list.filter((x) => x.active === "failed").length,
     stopped: list.filter((x) => x.active === "inactive").length,
   }), [list]);
+  // A search looks at every service, whatever the filter: services that run
+  // now and then (certbot, backups) are rarely "running" when you look.
   const shown = list.filter((x) =>
-    (filter === "all" || (filter === "running" ? x.active === "active" : filter === "failed" ? x.active === "failed" : x.active === "inactive")) &&
-    (!q || x.unit.toLowerCase().includes(q.toLowerCase()) || x.description.toLowerCase().includes(q.toLowerCase())));
+    q
+      ? x.unit.toLowerCase().includes(q.toLowerCase()) || x.description.toLowerCase().includes(q.toLowerCase())
+      : filter === "all" || (filter === "running" ? x.active === "active" : filter === "failed" ? x.active === "failed" : x.active === "inactive"));
+  // Something failed and you haven't picked a filter on this server yet: show it first.
+  const [picked, setPicked] = useKept(`${s.info.id}:services:picked`, false);
+  useEffect(() => {
+    if (!picked && counts.failed > 0 && filter === "running") setFilter("failed");
+  }, [counts.failed]);
   const cur = list.find((x) => x.unit === sel);
 
   async function act(action: ServiceAction) {
@@ -116,7 +124,7 @@ export function ServicesView({ s }: { s: SessionState }) {
       <div className="toolbar">
         <div className="segmented" role="tablist">
           {(["running", "failed", "stopped", "all"] as Filter[]).map((f) => (
-            <button key={f} className={filter === f ? "on" : ""} onClick={() => setFilter(f)}>
+            <button key={f} className={filter === f && !q ? "on" : ""} onClick={() => { setFilter(f); setPicked(true); setQ(""); }}>
               {f[0].toUpperCase() + f.slice(1)} <span className="faint">{counts[f]}</span>
             </button>
           ))}
@@ -143,7 +151,7 @@ export function ServicesView({ s }: { s: SessionState }) {
             </Rows>
           </table>
           {loading && list.length === 0 && <Skeleton rows={8} />}
-          {!loading && shown.length === 0 && <div className="empty"><p>No {filter === "all" ? "" : filter} services{q ? " match your search" : ""}.</p></div>}
+          {!loading && shown.length === 0 && <div className="empty"><p>{q ? "No service matches your search." : `No ${filter === "all" ? "" : filter} services.`}</p></div>}
         </div>
         <aside className="drawer">
           {!cur ? (

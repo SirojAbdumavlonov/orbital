@@ -245,6 +245,9 @@ export function Fail2banView({ s }: { s: SessionState }) {
 
 const BAN_CHOICES: [number, string][] = [[10, "10 minutes"], [60, "1 hour"], [1440, "1 day"], [10080, "1 week"], [-1, "For good"]];
 
+/** 40 failed logins within 12 hours ban for a day: for attackers who stay under the quick limit. */
+const SLOW_DEFAULTS = { slow: true, slowMaxRetry: 40, slowFindTimeMins: 720, slowBanTimeMins: 1440 };
+
 /** Fail2ban → Protect SSH: how many failed logins, within how long, ban for how long. */
 function ProtectDialog({ sid, clientIp, onClose, onDone }: { sid: string; clientIp: string | null; onClose: () => void; onDone: (st: Fail2banStatus) => void }) {
   const [p, setP] = useState<SshProtection | null>(null);
@@ -255,12 +258,12 @@ function ProtectDialog({ sid, clientIp, onClose, onDone }: { sid: string; client
   useEffect(() => {
     api.fail2banProtection(sid).then((x) => {
       setSaved(!!x);
-      const base: SshProtection = x ?? { maxRetry: 5, findTimeMins: 10, banTimeMins: 60, increment: true, ignoreSelf: true, recidive: true, ignore: [] };
+      const base: SshProtection = x ?? { maxRetry: 5, findTimeMins: 10, banTimeMins: 60, increment: true, ignoreSelf: true, recidive: true, ignore: [], ...SLOW_DEFAULTS };
       // The saved list includes this computer's address when it was kept out; show it as the checkbox instead.
       const ignoreSelf = x ? !!clientIp && x.ignore.includes(clientIp) : true;
       setP({ ...base, ignoreSelf: x ? ignoreSelf : true, ignore: base.ignore.filter((i) => i !== clientIp) });
       setExtra(base.ignore.filter((i) => i !== clientIp).join(" "));
-    }, () => setP({ maxRetry: 5, findTimeMins: 10, banTimeMins: 60, increment: true, ignoreSelf: true, recidive: true, ignore: [] }));
+    }, () => setP({ maxRetry: 5, findTimeMins: 10, banTimeMins: 60, increment: true, ignoreSelf: true, recidive: true, ignore: [], ...SLOW_DEFAULTS }));
   }, [sid]);
   if (!p) return null;
   const set = (x: Partial<SshProtection>) => setP({ ...p, ...x });
@@ -298,6 +301,19 @@ function ProtectDialog({ sid, clientIp, onClose, onDone }: { sid: string; client
             {BAN_CHOICES.map(([m, label]) => <button key={m} className={p.banTimeMins === m ? "on" : ""} onClick={() => set({ banTimeMins: m })}>{label}</button>)}
           </div>
         </div>
+        <label className="check"><input type="checkbox" checked={p.slow} onChange={(e) => set({ slow: e.target.checked })} /> Also catch slow attacks</label>
+        {p.slow && (
+          <div className="protect-row" style={{ paddingLeft: 24 }}>
+            Ban after
+            <input className="input mono" style={{ width: 70 }} type="number" min={10} max={1000} value={p.slowMaxRetry} onChange={(e) => set({ slowMaxRetry: Number(e.target.value) || 0 })} aria-label="Failed attempts for slow attacks" />
+            failed logins within
+            <input className="input mono" style={{ width: 64 }} type="number" min={1} max={168} value={Math.round(p.slowFindTimeMins / 60)} onChange={(e) => set({ slowFindTimeMins: (Number(e.target.value) || 0) * 60 })} aria-label="Hours for slow attacks" />
+            hours, for
+            <select className="input" style={{ width: 110 }} value={p.slowBanTimeMins} onChange={(e) => set({ slowBanTimeMins: Number(e.target.value) })} aria-label="Ban slow attackers for">
+              {BAN_CHOICES.map(([m, label]) => <option key={m} value={m}>{label.toLowerCase()}</option>)}
+            </select>
+          </div>
+        )}
         <label className="check"><input type="checkbox" checked={p.increment} disabled={p.banTimeMins === -1} onChange={(e) => set({ increment: e.target.checked })} /> Ban repeat offenders longer each time (doubling, up to a week)</label>
         <label className="check"><input type="checkbox" checked={p.recidive} onChange={(e) => set({ recidive: e.target.checked })} /> Ban addresses banned 5 times in a day for a week (all services)</label>
         <label className="check"><input type="checkbox" checked={p.ignoreSelf} onChange={(e) => set({ ignoreSelf: e.target.checked })} /> Never ban this computer{clientIp ? <> (<span className="mono">{clientIp}</span>)</> : ""}</label>
@@ -306,7 +322,7 @@ function ProtectDialog({ sid, clientIp, onClose, onDone }: { sid: string; client
           <input className="input mono" value={extra} onChange={(e) => setExtra(e.target.value)} placeholder="198.51.100.0/24 203.0.113.5" />
           <span className="hint">Your office or VPN addresses, separated by spaces.</span>
         </label>
-        <p className="faint" style={{ margin: 0, fontSize: 12.5 }}>So: {p.maxRetry} wrong passwords or keys within {p.findTimeMins} min from one address and it's blocked {banLabel}.</p>
+        <p className="faint" style={{ margin: 0, fontSize: 12.5 }}>So: {p.maxRetry} wrong passwords or keys within {p.findTimeMins} min from one address and it's blocked {banLabel}.{p.slow ? ` A slower attacker is blocked after ${p.slowMaxRetry} within ${Math.round(p.slowFindTimeMins / 60)} h.` : ""}</p>
         {problem && <div className="alert" style={{ whiteSpace: "pre-wrap" }}>{problem}</div>}
       </div>
     </Modal>

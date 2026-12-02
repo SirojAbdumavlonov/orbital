@@ -134,9 +134,18 @@ export function useApplyTheme() {
   const accent = useSettings((s) => s.accent);
   const density = useSettings((s) => s.density);
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    document.documentElement.dataset.accent = accent;
-    document.documentElement.dataset.density = density ?? "comfortable";
+    const root = document.documentElement;
+    const apply = () => {
+      root.dataset.theme = theme;
+      root.dataset.accent = accent;
+      root.dataset.density = density ?? "comfortable";
+    };
+    // A theme or accent change cross-fades instead of snapping (where the
+    // browser can, and not on the first paint or with reduced motion).
+    const changed = root.dataset.theme && (root.dataset.theme !== theme || root.dataset.accent !== accent);
+    const start = (document as Document & { startViewTransition?: (f: () => void) => unknown }).startViewTransition;
+    if (changed && start && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) start.call(document, apply);
+    else apply();
   }, [theme, accent, density]);
 }
 

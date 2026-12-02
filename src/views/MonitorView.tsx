@@ -321,6 +321,15 @@ function useDiskGrowth(profileId: string): Record<string, DiskSeries> {
   return by;
 }
 
+/** "40 days", "5 h", "12 min". */
+function upFor(secs: number): string {
+  if (!secs) return "—";
+  const m = Math.floor(secs / 60);
+  if (m < 120) return `${Math.max(1, m)} min`;
+  if (m < 48 * 60) return `${Math.floor(m / 60)} h`;
+  return `${Math.floor(m / 1440)} days`;
+}
+
 export function MonitorView({ s }: { s: SessionState }) {
   const growth = useDiskGrowth(s.profile.id);
   const m = s.metrics[s.metrics.length - 1];
@@ -332,7 +341,7 @@ export function MonitorView({ s }: { s: SessionState }) {
 
   return (
     <div className="monitor">
-      <section className="panel span-4">
+      <section className="panel span-3">
         <h4>CPU <span className="faint">{m.cores} cores</span></h4>
         <div className="big"><LiveNumber value={m.cpuPercent} suffix="%" /></div>
         <Sparkline values={hist((x) => x.cpuPercent ?? 0)} width={300} height={46} fluid />
@@ -342,7 +351,7 @@ export function MonitorView({ s }: { s: SessionState }) {
         <p className="faint" style={{ margin: "10px 0 0", fontSize: 12 }}>{m.cpuModel || "Unknown CPU"}</p>
       </section>
 
-      <section className="panel span-4">
+      <section className="panel span-3">
         <h4>Memory <span className="faint">{bytes(m.memory?.installed ?? m.memTotal)}{m.memory?.installed ? " installed" : " total"}</span></h4>
         <div className="big">{bytes(m.memUsed)} <span className="faint" style={{ fontSize: 14 }}>of {bytes(m.memTotal)} used · {memPct.toFixed(0)}%</span></div>
         <Sparkline values={hist((x) => (x.memTotal ? (x.memUsed / x.memTotal) * 100 : 0))} width={300} height={46} fluid />
@@ -353,16 +362,27 @@ export function MonitorView({ s }: { s: SessionState }) {
         {m.swapTotal === 0 && isSsh(s) && <AddSwap s={s} memTotal={m.memTotal} />}
       </section>
 
-      <section className="panel span-4">
-        <h4>Load average</h4>
+      <section className="panel span-3">
+        <h4>Load average <span className="faint">{m.cores} cores</span></h4>
         <div className="big"><LiveNumber value={m.load[0]} decimals={2} /></div>
         <Sparkline values={hist((x) => x.load[0])} max={m.cores} width={300} height={46} fluid />
         <p className="faint" style={{ margin: "10px 0 0", fontSize: 12 }}>5 min {m.load[1].toFixed(2)} · 15 min {m.load[2].toFixed(2)} · {m.load[0] > m.cores ? "busier than its core count" : "within capacity"}</p>
-        <h4 style={{ marginTop: 14 }}>Network</h4>
-        <div style={{ display: "flex", gap: 24 }}>
-          <div><div className="faint" style={{ fontSize: 12 }}>In</div><b>{rate(m.netRxPerSec)}</b></div>
-          <div><div className="faint" style={{ fontSize: 12 }}>Out</div><b>{rate(m.netTxPerSec)}</b></div>
-        </div>
+        <p className="faint" style={{ margin: "6px 0 0", fontSize: 12 }}>Up for {upFor(m.uptimeSecs)}</p>
+      </section>
+
+      <section className="panel span-3">
+        <h4>Network traffic</h4>
+        <div className="big"><span title="Received">↓ {rate(m.netRxPerSec)}</span></div>
+        <Sparkline values={hist((x) => x.netRxPerSec ?? 0)} max={0} width={300} height={22} fluid />
+        <div className="net-out"><span className="faint">↑ Sent</span> <b>{rate(m.netTxPerSec)}</b></div>
+        <Sparkline values={hist((x) => x.netTxPerSec ?? 0)} max={0} width={300} height={22} fluid />
+        {(() => {
+          // Real interfaces only: loopback traffic never leaves the server.
+          const real = m.net.filter((n) => n.name !== "lo");
+          const rx = real.reduce((a, n) => a + n.rxBytes, 0);
+          const tx = real.reduce((a, n) => a + n.txBytes, 0);
+          return rx + tx > 0 ? <p className="faint" style={{ margin: "10px 0 0", fontSize: 12 }}>Since the server started: {bytes(rx)} in · {bytes(tx)} out</p> : null;
+        })()}
       </section>
 
       <section className="panel span-12">

@@ -429,7 +429,7 @@ const ufw = () => ({
   apps: ["Nginx Full", "Nginx HTTP", "Nginx HTTPS", "OpenSSH"],
 });
 const lockout = { kind: "PreflightFailed", message: "Pre-flight check failed", data: { check: "SSH access", output: "After this change the firewall would block SSH on port 22 from 203.0.113.9, which would cut off this connection and lock you out. Allow port 22 first." } };
-const banned: Record<string, string[]> = { sshd: ["45.155.205.233", "193.32.162.81", "218.92.0.112"], "nginx-http-auth": [] };
+const banned: Record<string, string[]> = { sshd: ["203.0.113.66", "203.0.113.77", "198.51.100.88"], "nginx-http-auth": [] };
 let demoBlocked: string[] = ["198.51.100.23"];
 const f2b = () => ({
   version: "1.0.2", running: true, error: null, clientIp: "203.0.113.9",
@@ -498,18 +498,19 @@ function agentCode() {
   return { code, expires: Math.floor(Date.now() / 1000) + 15 * 60, bot: "my_server_helper_bot" };
 }
 let upgraded = false;
+const upgradedSome = new Set<string>();
 const updatesReport = () => ({
   manager: "apt",
   refreshedAt: Math.floor(Date.now() / 1000) - 5 * 3600,
   rebootRequired: true,
-  packages: upgraded ? [] : [
+  packages: upgraded ? [] : ([
     { name: "libssl3t64", current: "3.0.13-0ubuntu3.1", available: "3.0.13-0ubuntu3.4", security: true },
     { name: "openssl", current: "3.0.13-0ubuntu3.1", available: "3.0.13-0ubuntu3.4", security: true },
     { name: "linux-image-generic", current: "6.8.0-45.45", available: "6.8.0-49.49", security: true },
     { name: "curl", current: "8.5.0-2ubuntu10.4", available: "8.5.0-2ubuntu10.5", security: false },
     { name: "nginx", current: "1.24.0-2ubuntu7.1", available: "1.24.0-2ubuntu7.2", security: false },
     { name: "docker-ce", current: "5:27.3.1-1~ubuntu.24.04~noble", available: "5:27.4.0-1~ubuntu.24.04~noble", security: false },
-  ],
+  ] as any[]).filter((p) => !upgradedSome.has(p.name)),
 });
 
 const certbotOut = (title: string) => ({ stdout: `Saving debug log to /var/log/letsencrypt/letsencrypt.log\n${title}\n`, stderr: "", exitCode: 0, durationMs: 8200 });
@@ -1535,10 +1536,13 @@ export function install() {
         await progress(args.progress, [[0, "step", "Asking the package mirrors for new versions …"], [400, "line", "Hit:1 http://archive.ubuntu.com/ubuntu noble InRelease"], [700, "line", "Get:2 http://security.ubuntu.com/ubuntu noble-security InRelease [126 kB]"], [900, "line", "Get:3 http://archive.ubuntu.com/ubuntu noble-updates InRelease [126 kB]"], [1200, "line", "Fetched 1,822 kB in 2s (912 kB/s)"], [500, "line", "Reading package lists..."], [400, "step", "Listing what can be upgraded …"]]);
         return updatesReport();
       case "install_updates": {
-        const lines = updatesReport().packages.flatMap((p: any) => [[500, "line", `Unpacking ${p.name} (${p.available}) over (${p.current}) ...`], [350, "line", `Setting up ${p.name} (${p.available}) ...`]] as [number, "line", string][]);
-        await progress(args.progress, [[0, "step", "Installing updates (this can take several minutes) …"], [600, "line", "Reading package lists..."], [500, "line", `${updatesReport().packages.length} upgraded, 0 newly installed, 0 to remove and 0 not upgraded.`], ...lines, [600, "line", "Processing triggers for libc-bin (2.39-0ubuntu8.3) ..."]]);
-        upgraded = true;
-        return { stdout: "Reading package lists...\nAll packages upgraded.\n", stderr: "", exitCode: 0, durationMs: 9000 };
+        const chosen = updatesReport().packages.filter((p: any) => !args.packages || args.packages.includes(p.name));
+        if (args.packages?.some((n: string) => !chosen.some((p: any) => p.name === n))) throw { kind: "InvalidInput", message: "Invalid input: that package has no update waiting (it may be up to date already): check for updates again" };
+        const lines = chosen.flatMap((p: any) => [[500, "line", `Unpacking ${p.name} (${p.available}) over (${p.current}) ...`], [350, "line", `Setting up ${p.name} (${p.available}) ...`]] as [number, "line", string][]);
+        await progress(args.progress, [[0, "step", "Installing updates (this can take several minutes) …"], [600, "line", "Reading package lists..."], [500, "line", `${chosen.length} upgraded, 0 newly installed, 0 to remove and 0 not upgraded.`], ...lines, [600, "line", "Processing triggers for libc-bin (2.39-0ubuntu8.3) ..."]]);
+        if (args.packages) args.packages.forEach((n: string) => upgradedSome.add(n));
+        else upgraded = true;
+        return { stdout: `Reading package lists...\n${chosen.length} packages upgraded.\n`, stderr: "", exitCode: 0, durationMs: 9000 };
       }
       case "reboot_server": return null;
       case "shell_history":
@@ -1707,6 +1711,7 @@ export function install() {
         const pr = args.protection;
         if (!pr.ignoreSelf && !args.force) throw { ...lockout, data: { check: "your access", output: `This computer connects from 203.0.113.9. Without it on the never-ban list, ${pr.maxRetry} mistyped passwords would lock you out of this server.` } };
         if (pr.maxRetry < 2 || pr.maxRetry > 20) throw { kind: "InvalidInput", message: "Invalid input: allow 2 to 20 failed attempts" };
+        if (pr.slow && (pr.slowMaxRetry < 10 || pr.slowMaxRetry > 1000 || pr.slowMaxRetry <= pr.maxRetry)) throw { kind: "InvalidInput", message: `Invalid input: for slow attacks, allow 10 to 1000 failed attempts, more than the ${pr.maxRetry} of the quick limit` };
         await progress(args.progress, [[0, "step", "Checking the settings with fail2ban-client -t …"], [700, "line", "OK: configuration test is successful"]]);
         demoProtection = { ...pr, ignore: [...(pr.ignoreSelf ? ["203.0.113.9"] : []), ...pr.ignore] };
         return f2b();
@@ -1835,7 +1840,7 @@ export function install() {
         uptimeRun(c, c.target.includes("blog.example.com") ? false : c.id === "u2" ? prev?.up ?? true : true, c.target.includes("blog.example.com") ? "couldn't connect: Connection refused (os error 61)" : undefined);
         return uptimeStatus(c);
       }
-      case "audit_query": return audit.filter((e) => !args.filter?.category || e.category === args.filter.category);
+      case "audit_query": return audit.filter((e) => (!args.filter?.category || e.category === args.filter.category) && (!args.filter?.since || e.ts >= args.filter.since) && (!args.filter?.until || e.ts < args.filter.until) && (!args.filter?.search || JSON.stringify(e).toLowerCase().includes(args.filter.search.toLowerCase())));
       case "audit_verify": return { ok: true, checked: 1284, firstBrokenSeq: null };
       case "snippets": return snippetList.map((s) => ({ ...s }));
       // The health dot: the first server has a failed service.

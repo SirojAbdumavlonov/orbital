@@ -992,7 +992,11 @@ export interface Jail {
 }
 
 /** Fail2ban → Protection: `maxRetry` failures within `findTimeMins` ban for `banTimeMins` (-1 = for good). */
-export interface SshProtection { maxRetry: number; findTimeMins: number; banTimeMins: number; increment: boolean; ignoreSelf: boolean; recidive: boolean; ignore: string[] }
+export interface SshProtection {
+  maxRetry: number; findTimeMins: number; banTimeMins: number; increment: boolean; ignoreSelf: boolean; recidive: boolean; ignore: string[];
+  /** Slow attacks: `slowMaxRetry` failures within `slowFindTimeMins` also ban (jail sshd-slow). */
+  slow: boolean; slowMaxRetry: number; slowFindTimeMins: number; slowBanTimeMins: number;
+}
 /** A jail's limits (Fail2ban → More jails): `maxRetry` failures within `findTimeMins` ban for `banTimeMins` (-1 = for good). */
 export interface JailSetting { name: string; enabled: boolean; maxRetry: number; findTimeMins: number; banTimeMins: number }
 export interface JailOption { name: string; label: string; hint: string; available: boolean; log: string; setting: JailSetting | null }
@@ -1396,7 +1400,8 @@ export const api = {
   stopProcess: (sessionId: string, pid: number, force: boolean) => invoke<void>("stop_process", { sessionId, pid, force }),
   updates: (sessionId: string) => invoke<UpdatesReport>("updates", { sessionId }),
   refreshUpdates: (sessionId: string, onProgress?: OnProgress) => invoke<UpdatesReport>("refresh_updates", { sessionId, progress: progressChannel(onProgress) }),
-  installUpdates: (sessionId: string, onProgress?: OnProgress) => invoke<ExecOutput>("install_updates", { sessionId, progress: progressChannel(onProgress) }),
+  /** Every update (`packages` null), or only these packages. */
+  installUpdates: (sessionId: string, packages: string[] | null, onProgress?: OnProgress) => invoke<ExecOutput>("install_updates", { sessionId, packages, progress: progressChannel(onProgress) }),
   /** Reboots the server; the connection drops a few seconds later. */
   rebootServer: (sessionId: string) => invoke<void>("reboot_server", { sessionId }),
   /** Stop a running job (see OnProgress.jobId). False when it already finished. */
@@ -1729,7 +1734,7 @@ export const api = {
   /** Do these names resolve to this server? */
   dnsPointsHere: (sessionId: string, names: string[]) => invoke<{ addresses: string[]; checks: DnsCheck[] }>("dns_points_here", { sessionId, names }),
 
-  auditQuery: (filter: { profileId?: string; category?: AuditCategory; search?: string; limit?: number; beforeSeq?: number }) =>
+  auditQuery: (filter: { profileId?: string; category?: AuditCategory; search?: string; limit?: number; beforeSeq?: number; since?: string; until?: string }) =>
     invoke<AuditEvent[]>("audit_query", { filter }),
   auditVerify: () => invoke<{ ok: boolean; checked: number; firstBrokenSeq: number | null }>("audit_verify"),
   statsState: () => invoke<StatsState>("stats_state"),

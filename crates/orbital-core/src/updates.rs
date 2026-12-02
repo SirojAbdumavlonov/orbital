@@ -48,6 +48,34 @@ impl PackageManager {
     }
 }
 
+/// A package name as apt, dnf and yum print them (`libssl3t64`, `openssl-libs.x86_64`, `libc6:amd64`).
+pub fn valid_package(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 200
+        && name.as_bytes()[0].is_ascii_alphanumeric()
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._+:~-".contains(&b))
+}
+
+/// Upgrade only these packages (each one must be upgradable; checked by the caller).
+pub fn selected_upgrade_command(pm: PackageManager, packages: &[String]) -> crate::error::Result<String> {
+    if packages.is_empty() || packages.len() > 1000 {
+        return Err(crate::error::Error::InvalidInput("choose 1 to 1000 packages to update".into()));
+    }
+    if let Some(bad) = packages.iter().find(|p| !valid_package(p)) {
+        return Err(crate::error::Error::InvalidInput(format!("{bad:?} isn't a package name")));
+    }
+    let names: Vec<String> = packages.iter().map(|p| crate::shell::quote(p)).collect();
+    let names = names.join(" ");
+    Ok(match pm {
+        // --only-upgrade: never installs something that isn't there yet.
+        PackageManager::Apt => format!(
+            "DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold install --only-upgrade -- {names}"
+        ),
+        PackageManager::Dnf => format!("dnf -y upgrade -- {names}"),
+        PackageManager::Yum => format!("yum -y update -- {names}"),
+    })
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Upgradable {
@@ -215,5 +243,30 @@ mod tests {
             "keeps changed config files"
         );
         assert!(REBOOT_COMMAND.starts_with("nohup ") && REBOOT_COMMAND.ends_with('&'));
+    }
+
+    #[test]
+    fn only_the_chosen_packages_are_upgraded() {
+        let pkgs = vec![
+            "openssl".to_string(),
+            "libc6:amd64".to_string(),
+            "linux-image-6.8.0-49-generic".to_string(),
+        ];
+        let apt = selected_upgrade_command(PackageManager::Apt, &pkgs).unwrap();
+        assert!(
+            apt.contains("install --only-upgrade -- openssl libc6:amd64 linux-image-6.8.0-49-generic"),
+            "{apt}"
+        );
+        assert!(apt.contains("--force-confold"));
+        assert!(selected_upgrade_command(PackageManager::Dnf, &["openssl-libs.x86_64".to_string()])
+            .unwrap()
+            .ends_with("dnf -y upgrade -- openssl-libs.x86_64"));
+        assert!(selected_upgrade_command(PackageManager::Yum, &["bash".to_string()])
+            .unwrap()
+            .ends_with("update -- bash"));
+        for bad in ["", "-y", "a b", "x;rm", "$(id)", "../x"] {
+            assert!(selected_upgrade_command(PackageManager::Apt, &[bad.to_string()]).is_err(), "{bad}");
+        }
+        assert!(selected_upgrade_command(PackageManager::Apt, &[]).is_err());
     }
 }

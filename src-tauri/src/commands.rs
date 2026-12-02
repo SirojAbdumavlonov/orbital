@@ -1472,8 +1472,18 @@ pub async fn refresh_updates(
 }
 
 #[tauri::command]
-pub async fn install_updates(engine: Eng<'_>, session_id: String, progress: Channel<ProgressEvent>) -> R<ExecOutput> {
-    progress::run_job(progress.id(), sink(progress), engine.install_updates(&session_id)).await
+pub async fn install_updates(
+    engine: Eng<'_>,
+    session_id: String,
+    packages: Option<Vec<String>>,
+    progress: Channel<ProgressEvent>,
+) -> R<ExecOutput> {
+    progress::run_job(
+        progress.id(),
+        sink(progress),
+        engine.install_some_updates(&session_id, packages.as_deref()),
+    )
+    .await
 }
 
 #[tauri::command]

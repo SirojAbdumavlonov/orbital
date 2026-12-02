@@ -8,6 +8,7 @@ import { create } from "zustand";
 import { api, asApiError, ApiError, ConnectOpts, DetectedTool, Metrics, Profile, SessionInfo, Validator , setNotConnectedHandler, setReconnector } from "./lib/api";
 import { usePanes } from "./lib/panes";
 import { forgetKept, restoreKept, takeKept } from "./lib/kept";
+import { forgetVisits, noteVisit, tabAfterClose, visitsOf } from "./lib/tabHistory";
 
 /** Built-in tabs, plus one `tool:<id>` tab per piece of detected software the user opened. */
 /** SFTP sessions are full SSH servers; FTP, WebDAV and S3 offer files only. */
@@ -483,7 +484,12 @@ export const useStore = create<State>((set, get) => ({
     get().patch(sessionId, (s) => {
       const toolTabs = s.toolTabs.filter((id) => id !== toolId);
       saveToolTabs(s.profile.id, toolTabs);
-      return { toolTabs, tab: s.tab === `tool:${toolId}` ? "files" : s.tab };
+      const closed = `tool:${toolId}`;
+      if (s.tab !== closed) return { toolTabs };
+      // Back to the tab you were on before, else the one to the left (not always Files).
+      const fixed: Tab[] = !isSsh(s) ? ["files", "activity"] : ["files", "monitor", "terminal", ...(s.info.hasSystemd ? (["services"] as Tab[]) : []), "activity"];
+      const open = [...fixed, ...s.toolTabs.map((t) => `tool:${t}`)];
+      return { toolTabs, tab: tabAfterClose(open, visitsOf(sessionId), closed) as Tab };
     });
   },
 
@@ -678,3 +684,11 @@ function handleConnectError(profileId: string, e: ApiError, opts?: ConnectOpts) 
 }
 
 export const useActiveSession = () => useStore((s) => (s.active ? s.sessions[s.active] : undefined));
+
+// Every tab shown, per connection, so closing one goes back to where you were.
+useStore.subscribe((st, prev) => {
+  for (const [id, sess] of Object.entries(st.sessions)) {
+    if (prev.sessions[id]?.tab !== sess.tab || !prev.sessions[id]) noteVisit(id, sess.tab);
+  }
+  for (const id of Object.keys(prev.sessions)) if (!st.sessions[id]) forgetVisits(id);
+});

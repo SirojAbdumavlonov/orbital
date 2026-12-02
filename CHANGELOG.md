@@ -5,6 +5,12 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 ## Unreleased
 
 ### Added
+- **Choose which updates to install** (Updates): tick the packages you want and click Update chosen, or Choose security updates to pick only those. Install all still updates everything. Only packages that have an update waiting can be chosen, so nothing new is installed.
+- **Activity by date and time**: show the last hour, today, the last 24 hours, the last 7 days, or any range from one date and time to another.
+- **Network traffic on Monitor**: a fourth panel with live download and upload graphs and the total since the server started. The panels now fill the row: four across, or two by two in a narrower window.
+- **Settings in sections**: a list of sections on the left (Appearance, Editor, Terminal, Monitoring and more) shows one at a time. Searching still looks through all of them.
+- **A light logo in light mode** on the main page.
+- **Catch slow SSH attacks** (Fail2ban → Protect SSH): an address with 40 failed logins within 12 hours is banned for a day, even if it stays under the quick limit (5 in 10 minutes). The numbers can be changed or the rule turned off. Servers protected before need Save once to get it. fail2ban counts failure lines in the log, and some servers log two for one wrong password, so it can take fewer real tries.
 - **Ignore one problem in Server alerts**: Ignore next to an open problem (for example a certificate for a site you no longer run) stops messages about it, without a "fixed" message; Watch again brings it back. It's kept when you save the settings again.
 - **Daily summary from Server alerts**: once a day at a time you choose (server time), "all fine" or what's open, with disks, memory, load and uptime. If it stops arriving, the server or its watcher is down.
 
@@ -12,6 +18,10 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 - **Lighter in the background**: while Orbital's window is hidden or minimised, servers are measured every 30 seconds instead of every few, and fresh numbers come in as soon as you return. Server alerts read HTTPS certificates once an hour instead of every minute.
 
 ### Fixed
+- **Scrolling the tabs no longer switches pages**: a sideways swipe on the trackpad means Back and Forward, and once the tab strip reached its end the rest of the swipe opened another page. Swipes over the tab strip (or anything else that scrolls sideways) now only scroll.
+- **Closing a tab goes back to where you were**: it used to jump to Files. Now it returns to the tab you were on before; if that one is closed too, to the tab on its left.
+- **Smoother theme changes**: switching between light and dark, or changing the accent colour, cross-fades instead of snapping. Monitor, Files and Settings fade in like the other pages.
+- **Finding a service that runs now and then** (Services): searching looked only inside the chosen filter, so a service like certbot, which runs for a few seconds twice a day, couldn't be found from Running. A search now looks at every service, and the tab opens on Failed when something has failed.
 - **Orbital's database after a crash during an update**: if the computer stopped at the wrong moment while Orbital upgraded its database, the next launch could fail with "table already exists". Each step and its record are now saved together.
 - **One failure no longer spreads**: an internal error while reading saved passwords, accepting a server's fingerprint or streaming a job's output could make every later attempt fail until Orbital restarted. Each attempt now starts clean.
 - **What's new**: a summary that followed "(where to find it):" could start with a small letter.

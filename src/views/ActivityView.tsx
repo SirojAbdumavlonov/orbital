@@ -3,6 +3,7 @@ import { Download, RefreshCw, Search, ShieldAlert, ShieldCheck, Video } from "lu
 import { Fragment, useEffect, useState } from "react";
 import { api, asApiError, AuditCategory, AuditEvent } from "../lib/api";
 import { useStore } from "../store";
+import { activityBounds, ActivityWhen, WHEN_LABEL } from "../lib/activityRange";
 
 const CATS: (AuditCategory | "all")[] = ["all", "config", "file", "service", "docker", "command", "terminal", "connection", "security", "dns", "uptime", "notify"];
 const CAT_LABEL: Record<string, string> = {
@@ -15,12 +16,15 @@ export function ActivityView({ profileId }: { profileId?: string }) {
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [cat, setCat] = useState<AuditCategory | "all">("all");
   const [q, setQ] = useState("");
+  const [when, setWhen] = useState<ActivityWhen>("any");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
   const [open, setOpen] = useState<number | null>(null);
   const [verify, setVerify] = useState<{ ok: boolean; checked: number; firstBrokenSeq: number | null } | null>(null);
 
   const load = () =>
-    api.auditQuery({ profileId, category: cat === "all" ? undefined : cat, search: q || undefined, limit: 500 }).then(setEvents).catch(() => {});
-  useEffect(() => { load(); }, [cat, q, profileId]);
+    api.auditQuery({ profileId, category: cat === "all" ? undefined : cat, search: q || undefined, limit: 500, ...activityBounds(when, from, to) }).then(setEvents).catch(() => {});
+  useEffect(() => { load(); }, [cat, q, profileId, when, from, to]);
   useEffect(() => { api.auditVerify().then(setVerify).catch(() => {}); }, []);
 
   async function exportLog(format: "csv" | "json") {
@@ -40,6 +44,16 @@ export function ActivityView({ profileId }: { profileId?: string }) {
         <select className="input" style={{ width: 140, height: 28 }} value={cat} onChange={(e) => setCat(e.target.value as any)} aria-label="Category">
           {CATS.map((c) => <option key={c} value={c}>{CAT_LABEL[c]}</option>)}
         </select>
+        <select className="input" style={{ width: 140, height: 28 }} value={when} onChange={(e) => setWhen(e.target.value as ActivityWhen)} aria-label="When">
+          {(Object.keys(WHEN_LABEL) as ActivityWhen[]).map((w) => <option key={w} value={w}>{WHEN_LABEL[w]}</option>)}
+        </select>
+        {when === "custom" && (
+          <>
+            <input className="input" type="datetime-local" style={{ height: 28, width: 190 }} value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} aria-label="From" title="From (this computer's time)" />
+            <span className="faint">to</span>
+            <input className="input" type="datetime-local" style={{ height: 28, width: 190 }} value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} aria-label="To" title="To (this computer's time); leave empty for now" />
+          </>
+        )}
         <div className="search"><Search size={14} /><input className="input" placeholder="Search actions, files, commands" value={q} onChange={(e) => setQ(e.target.value)} /></div>
         <span className="spacer" />
         {verify && (verify.ok

@@ -100,9 +100,23 @@ export function SettingsView() {
   const { q, set: setQ } = useSettingsSearch();
   const list = useRef<HTMLDivElement>(null);
   const [none, setNone] = useState(false);
+  // One section at a time (the list on the left); a search looks through all of them.
+  const [section, setSection] = useState(() => {
+    try { return localStorage.getItem("orbital.settingsSection") ?? "Appearance"; } catch { return "Appearance"; }
+  });
+  const [sections, setSections] = useState<string[]>([]);
+  const pick = (name: string) => {
+    setSection(name);
+    setQ("");
+    try { localStorage.setItem("orbital.settingsSection", name); } catch { /* this run only */ }
+    list.current?.closest(".scroll")?.scrollTo({ top: 0 });
+  };
   // Filters the rows that are really on the page, so every setting is covered,
   // then hides headings with nothing under them. Runs after every render: rows come and go.
   useLayoutEffect(() => {
+    const names = [...(list.current?.querySelectorAll<HTMLElement>(":scope > .settings-title") ?? [])].map((h) => h.textContent ?? "");
+    if (names.join("|") !== sections.join("|")) setSections(names);
+    const shown = names.includes(section) ? section : names[0];
     let heading: HTMLElement | null = null;
     let under = 0;
     let found = 0;
@@ -114,7 +128,8 @@ export function SettingsView() {
         heading = el;
         under = 0;
       } else if (el.classList.contains("setting")) {
-        const show = settingMatches(q, heading?.textContent ?? "", el.textContent ?? "");
+        const title = heading?.textContent ?? "";
+        const show = q ? settingMatches(q, title, el.textContent ?? "") : title === shown;
         el.hidden = !show;
         if (show) { under++; found++; }
       }
@@ -158,7 +173,13 @@ export function SettingsView() {
   const themes: [ThemePref, string, typeof Sun][] = [["system", isMac ? "Match macOS" : "Match system", Monitor], ["light", "Light", Sun], ["dark", "Dark", Moon]];
   return (
     <div className="view">
-      <div className="scroll">
+      <div className="scroll settings-page">
+        <nav className="settings-nav" aria-label="Settings sections">
+          {sections.map((name) => (
+            <button key={name} className={!q && (section === name || (!sections.includes(section) && name === sections[0])) ? "on" : ""} aria-current={!q && section === name ? "page" : undefined} onClick={() => pick(name)}>{name}</button>
+          ))}
+        </nav>
+        <div className="settings-main">
         <div className="settings-search">
           <div className="search">
             <Search size={14} />
@@ -309,6 +330,7 @@ export function SettingsView() {
           <Row title={`Orbital ${version}`} hint={`Servers, trusted host keys, the activity log and saved passwords (encrypted, readable only on this computer) are kept in ${isWindows ? "%LOCALAPPDATA%\\Orbital" : isMac ? "a hidden folder: ~/Library/Application Support/.orbital" : "~/.local/share/orbital"}`}>
             <span className="faint">{KEYS.commandMenu} command menu · {KEYS.back} back · {KEYS.forward} forward</span>
           </Row>
+        </div>
         </div>
       </div>
       {aiSetup && (

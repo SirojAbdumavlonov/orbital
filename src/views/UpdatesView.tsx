@@ -18,6 +18,12 @@ export function UpdatesView({ s }: { s: SessionState }) {
   const [q, setQ] = useKept(`${s.info.id}:updates:q`, "");
   const security = r?.packages.filter((p) => p.security).length ?? 0;
   const shown = useMemo(() => (r?.packages ?? []).filter((p) => !q || p.name.includes(q.toLowerCase())), [r, q]);
+  // Chosen packages; only those still waiting count (a refresh may have removed some).
+  const [picked, setPicked] = useKept<string[]>(`${s.info.id}:updates:picked`, []);
+  const chosen = picked.filter((n) => r?.packages.some((p) => p.name === n));
+  const toggle = (name: string) => setPicked(chosen.includes(name) ? chosen.filter((n) => n !== name) : [...chosen, name]);
+  const allShown = shown.length > 0 && shown.every((p) => chosen.includes(p.name));
+  const toggleShown = () => setPicked(allShown ? chosen.filter((n) => !shown.some((p) => p.name === n)) : [...new Set([...chosen, ...shown.map((p) => p.name)])]);
 
   async function refresh() {
     try {
@@ -28,17 +34,18 @@ export function UpdatesView({ s }: { s: SessionState }) {
     reload();
   }
 
-  async function install() {
-    const n = r?.packages.length ?? 0;
+  async function install(only: string[] | null) {
+    const n = only ? only.length : r?.packages.length ?? 0;
     const ok = await confirm({
-      title: `Install ${n} ${n === 1 ? "update" : "updates"}?`,
-      body: "Services whose packages are updated may restart briefly. Configuration files you changed are kept. You can keep working; Orbital tells you when it's done.",
+      title: only ? `Update ${n === 1 ? only[0] : `${n} chosen packages`}?` : `Install all ${n} ${n === 1 ? "update" : "updates"}?`,
+      body: `${only ? "Packages they need are updated with them when the new versions require it. " : ""}Services whose packages are updated may restart briefly. Configuration files you changed are kept. You can keep working; Orbital tells you when it's done.`,
       confirmLabel: "Install updates",
     });
     if (!ok) return;
     try {
-      const o = await runJob((p) => api.installUpdates(sid, p), { key: `updates:${sid}`, title: "Installing updates", sid, done: (x) => (x.exitCode === 0 ? "Updates installed" : { failed: "The package manager reported an error" }) });
+      const o = await runJob((p) => api.installUpdates(sid, only, p), { key: `updates:${sid}`, title: "Installing updates", sid, done: (x) => (x.exitCode === 0 ? "Updates installed" : { failed: "The package manager reported an error" }) });
       setOut({ title: o.exitCode === 0 ? "Updates installed" : "Updates failed", o });
+      if (o.exitCode === 0 && only) setPicked([]);
     } catch {
       // The job reports the error.
     }
@@ -71,7 +78,8 @@ export function UpdatesView({ s }: { s: SessionState }) {
         <span className="spacer" />
         {r?.rebootRequired && <button className="btn danger" disabled={!!job} onClick={reboot}><Power size={13} /> Reboot…</button>}
         <button className="btn" disabled={!!job || !r?.manager} onClick={refresh} title="Ask the package mirrors for new versions (apt-get update)"><RefreshCw size={13} /> Check for updates</button>
-        <button className="btn primary" disabled={!!job || !r?.packages.length} onClick={install}><Download size={13} /> Install {r?.packages.length ? r.packages.length : ""} updates</button>
+        {chosen.length > 0 && <button className="btn primary" disabled={!!job} onClick={() => install(chosen)}><Download size={13} /> Update {chosen.length} chosen</button>}
+        <button className={`btn ${chosen.length ? "" : "primary"}`} disabled={!!job || !r?.packages.length} onClick={() => install(null)}><Download size={13} /> Install all {r?.packages.length ? r.packages.length : ""}</button>
         <button className="icon-btn" aria-label="Refresh" onClick={reload}><RefreshCw size={14} className={loading ? "spin" : ""} /></button>
       </div>
       {job && <div className="job-bar"><JobProgress job={job} /></div>}
@@ -83,12 +91,13 @@ export function UpdatesView({ s }: { s: SessionState }) {
       )}
       {r && r.packages.length > 0 && (
         <div className="scroll">
-          {security > 0 && <div className="notice"><ShieldAlert size={13} style={{ verticalAlign: -2, marginRight: 6 }} />{security} of {r.packages.length} are security updates: they fix known holes, so install them soon.</div>}
+          {security > 0 && <div className="notice"><ShieldAlert size={13} style={{ verticalAlign: -2, marginRight: 6 }} />{security} of {r.packages.length} are security updates: they fix known holes, so install them soon. <button className="btn" style={{ marginLeft: 8 }} onClick={() => setPicked(r.packages.filter((p) => p.security).map((p) => p.name))}>Choose security updates</button></div>}
           <table className="table">
-            <thead><tr><th>Package</th><th>Installed</th><th>New version</th><th /></tr></thead>
+            <thead><tr><th style={{ width: 28 }}><input type="checkbox" aria-label="Choose all shown" checked={allShown} onChange={toggleShown} /></th><th>Package</th><th>Installed</th><th>New version</th><th /></tr></thead>
             <tbody>
               {shown.map((p) => (
-                <tr key={p.name}>
+                <tr key={p.name} className={chosen.includes(p.name) ? "on" : undefined}>
+                  <td><input type="checkbox" aria-label={`Update ${p.name}`} checked={chosen.includes(p.name)} onChange={() => toggle(p.name)} /></td>
                   <td className="mono">{p.name}</td>
                   <td className="mono faint">{p.current ?? "—"}</td>
                   <td className="mono">{p.available}</td>

@@ -14,6 +14,7 @@ import { Sparkline } from "./ui";
 import { duration, relativeTime } from "../lib/format";
 // Bundled with the code (not fetched from /logo.svg), so it shows however the page is served.
 import logo from "../assets/logo.svg";
+import logoLight from "../assets/logo-light.svg";
 import { WhatsNewCard } from "./WhatsNew";
 import { GettingStarted } from "./GettingStarted";
 
@@ -22,7 +23,8 @@ export function Welcome() {
   return (
     <div className="welcome drag" data-tauri-drag-region>
       <div className={`welcome-inner ${profiles.length ? "with-overview" : ""}`} style={{ WebkitAppRegion: "no-drag" } as any}>
-        <img className="welcome-logo" src={logo} width={56} height={56} alt="Orbital" />
+        <img className="welcome-logo logo-dark" src={logo} width={56} height={56} alt="Orbital" />
+        <img className="welcome-logo logo-light" src={logoLight} width={56} height={56} alt="Orbital" />
         <h1>{profiles.length ? "Pick a server to open" : "Add your first server"}</h1>
         <p>
           Browse and edit files, restart services, manage containers and open a shell — over one SSH connection,

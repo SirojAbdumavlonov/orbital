@@ -1422,7 +1422,7 @@ kbd { font-family: var(--mono); font-size: 11.5px; padding: 1px 6px; border: 1px
 
 /* ---- views arrive instead of popping in ---- */
 @keyframes view-in { from { opacity: 0; transform: translateY(4px); } }
-.main > .view, .main > .scroll, .main > .split, .main > .welcome, .main > .tool-tab, .main > .ai-agent { animation: view-in var(--dur) var(--ease-out); }
+.main > .view, .main > .scroll, .main > .split, .main > .welcome, .main > .tool-tab, .main > .ai-agent, .main > .monitor, .main > .files, .main > .settings { animation: view-in var(--dur) var(--ease-out); }
 .drawer > * { animation: fade var(--dur) var(--ease-out); }
 
 /* ---- dialogs and floating layers ---- */
@@ -1602,3 +1602,25 @@ button.group-name:hover .group-count, .group-name.folded .group-count { opacity:
 .watch-state.warn { border-color: var(--warn); }
 .watch-fix { margin-top: 6px; font-size: 13px; line-height: 1.45; }
 .watch-meta { margin-top: 6px; font-size: 12px; }
+.monitor .net-out { margin-top: 8px; font-size: 13px; display: flex; gap: 6px; align-items: baseline; }
+/* The logo follows the theme: a light tile in light mode. */
+.logo-light { display: none; }
+:root[data-theme="light"] .logo-light { display: block; }
+:root[data-theme="light"] .logo-dark { display: none; }
+/* Theme and accent changes cross-fade (useApplyTheme). */
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 260ms; animation-timing-function: var(--ease-out); }
+
+/* Settings: sections on the left, one shown at a time (a search shows matches from all). */
+.settings-page { display: grid; grid-template-columns: 190px minmax(0, 1fr); align-items: start; container-type: inline-size; }
+.settings-nav { position: sticky; top: 0; display: flex; flex-direction: column; gap: 2px; padding: 14px 8px 14px 16px; }
+.settings-nav button { text-align: left; border: 0; background: none; color: var(--ink-2); font: inherit; font-size: 13px; padding: 7px 10px; border-radius: var(--radius-s, 6px); cursor: pointer; transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+.settings-nav button:hover { background: var(--slate-2); color: var(--ink); }
+.settings-nav button.on { background: var(--slate-3); color: var(--ink); font-weight: 600; }
+.settings-nav button:focus-visible { outline: 2px solid var(--amber); outline-offset: -2px; }
+.settings-main { min-width: 0; }
+.settings-main .settings-title:first-of-type { margin-top: 10px; }
+@container (max-width: 640px) {
+  .settings-page { grid-template-columns: minmax(0, 1fr); }
+  .settings-nav { position: static; flex-direction: row; overflow-x: auto; padding: 10px 16px 0; }
+  .settings-nav button { white-space: nowrap; }
+}

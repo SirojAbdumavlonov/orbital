@@ -81,6 +81,19 @@ pub struct AuditFilter {
     pub search: Option<String>,
     pub limit: Option<i64>,
     pub before_seq: Option<i64>,
+    /// Only entries at or after this moment (RFC 3339, any offset).
+    #[serde(default)]
+    pub since: Option<String>,
+    /// Only entries before this moment.
+    #[serde(default)]
+    pub until: Option<String>,
+}
+
+/// A moment as the log stores it (UTC, milliseconds, `Z`), so text order is time order.
+fn stored_moment(t: &str) -> Result<String> {
+    chrono::DateTime::parse_from_rfc3339(t.trim())
+        .map(|d| d.with_timezone(&chrono::Utc).to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+        .map_err(|_| crate::error::Error::InvalidInput(format!("{t:?} isn't a date and time")))
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -227,6 +240,14 @@ pub fn query(db: &Database, f: &AuditFilter) -> Result<Vec<AuditEvent>> {
         sql.push_str(&format!(
             " AND (action LIKE ?{n} OR target LIKE ?{n} OR command LIKE ?{n} OR server LIKE ?{n})"
         ));
+    }
+    if let Some(t) = f.since.as_deref().filter(|t| !t.trim().is_empty()) {
+        args.push(Box::new(stored_moment(t)?));
+        sql.push_str(&format!(" AND ts >= ?{}", args.len()));
+    }
+    if let Some(t) = f.until.as_deref().filter(|t| !t.trim().is_empty()) {
+        args.push(Box::new(stored_moment(t)?));
+        sql.push_str(&format!(" AND ts < ?{}", args.len()));
     }
     if let Some(b) = f.before_seq {
         args.push(Box::new(b));
@@ -390,6 +411,42 @@ mod tests {
         )
         .unwrap();
         assert_eq!(s.len(), 1);
+        // A time range, in any offset; the bounds are compared as moments, not text.
+        let all = query(&db, &AuditFilter::default()).unwrap();
+        let first = chrono::DateTime::parse_from_rfc3339(&all.last().unwrap().ts).unwrap();
+        let in_kyiv = (first + chrono::Duration::milliseconds(-1))
+            .with_timezone(&chrono::FixedOffset::east_opt(2 * 3600).unwrap())
+            .to_rfc3339();
+        let since = |t: &str| {
+            query(
+                &db,
+                &AuditFilter {
+                    since: Some(t.into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .len()
+        };
+        assert_eq!(since(&in_kyiv), all.len());
+        assert_eq!(since("2999-01-01T00:00:00Z"), 0);
+        let until = query(
+            &db,
+            &AuditFilter {
+                until: Some(in_kyiv.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(until.is_empty());
+        assert!(query(
+            &db,
+            &AuditFilter {
+                since: Some("yesterday".into()),
+                ..Default::default()
+            }
+        )
+        .is_err());
         assert!(export_csv(&db).unwrap().lines().count() == 3);
         assert!(export_json(&db).unwrap().contains("service.restart"));
     }

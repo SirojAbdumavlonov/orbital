@@ -1132,8 +1132,13 @@ async fn fail2ban_ban_and_unban() {
     assert_eq!(sshd.maxretry.as_deref(), Some("7"));
     assert_eq!(sshd.findtime.as_deref(), Some("1200"));
     assert!(st.jails.iter().any(|j| j.name == "recidive"), "{st:?}");
+    // Slow attacks: 40 within 12 hours, a running jail of its own on the same log.
+    let slow = st.jails.iter().find(|j| j.name == "sshd-slow").expect("sshd-slow jail");
+    assert_eq!(slow.maxretry.as_deref(), Some("40"));
+    assert_eq!(slow.findtime.as_deref(), Some("43200"));
     let back = engine.fail2ban_protection(&s.id).await.unwrap().unwrap();
     assert_eq!((back.max_retry, back.find_time_mins, back.ban_time_mins), (7, 20, 120));
+    assert!(back.slow && back.slow_max_retry == 40 && back.slow_find_time_mins == 720);
     assert!(engine
         .fail2ban_protect(
             &s.id,
@@ -2241,6 +2246,28 @@ async fn updates_list_and_refresh() {
         log.iter().any(|ev| ev.action == "updates.refresh"),
         "the refresh is in the activity log"
     );
+    // Only chosen packages: bad names and packages with no update waiting are refused
+    // before anything runs; one chosen update is installed and leaves the list.
+    let bad = engine.install_some_updates(&s.id, Some(&["x; rm -rf /".to_string()])).await;
+    assert!(matches!(bad, Err(Error::InvalidInput(_))), "{bad:?}");
+    let none = engine
+        .install_some_updates(&s.id, Some(&["orbital-no-such-package".to_string()]))
+        .await;
+    assert!(matches!(none, Err(Error::InvalidInput(_))), "{none:?}");
+    // The smallest one, so the test stays quick.
+    let pick = after
+        .packages
+        .iter()
+        .map(|p| p.name.clone())
+        .find(|n| !n.starts_with("linux-") && !n.contains("systemd") && !n.starts_with("lib"));
+    if let Some(name) = pick {
+        let o = engine.install_some_updates(&s.id, Some(std::slice::from_ref(&name))).await.unwrap();
+        assert_eq!(o.exit_code, 0, "{}\n{}", o.stdout, o.stderr);
+        let left = engine.updates(&s.id).await.unwrap();
+        assert!(!left.packages.iter().any(|p| p.name == name), "{name} is still waiting");
+        // Packages it depends on may come along (bsdutils brings util-linux's
+        // libraries), so what else is left isn't asserted.
+    }
 }
 
 /// A tmux terminal keeps running after it is closed, and is listed to reattach.

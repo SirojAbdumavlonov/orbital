@@ -3556,17 +3556,36 @@ impl Engine {
     /// Install every available update. Returns the package manager's output
     /// whether it worked or not.
     pub async fn install_updates(&self, sid: &str) -> Result<ExecOutput> {
+        self.install_some_updates(sid, None).await
+    }
+
+    /// Install every update (`None`), or only the chosen packages; each one
+    /// must be in the list of upgradable packages now, so nothing new gets installed.
+    pub async fn install_some_updates(&self, sid: &str, packages: Option<&[String]>) -> Result<ExecOutput> {
         let s = self.session(sid).await?;
         let pm = s.package_manager().await?;
+        let (target, cmd) = match packages {
+            None => ("all packages".to_string(), pm.upgrade_command().to_string()),
+            Some(chosen) => {
+                let refuse = |e: Error| self.refused_as(&s, Category::Command, "updates.install", "chosen packages", e);
+                let cmd = crate::updates::selected_upgrade_command(pm, chosen).map_err(refuse)?;
+                let now = s.updates().await?;
+                if let Some(gone) = chosen.iter().find(|p| !now.packages.iter().any(|u| &u.name == *p)) {
+                    return Err(refuse(Error::InvalidInput(format!(
+                        "{gone} has no update waiting (it may be up to date already): check for updates again"
+                    ))));
+                }
+                let target = if chosen.len() <= 5 {
+                    chosen.join(", ")
+                } else {
+                    format!("{} packages", chosen.len())
+                };
+                (target, cmd)
+            }
+        };
         progress::step("Installing updates (this can take several minutes) …");
-        self.system_exec(
-            &s,
-            "updates.install",
-            "all packages",
-            pm.upgrade_command(),
-            std::time::Duration::from_secs(3600),
-        )
-        .await
+        self.system_exec(&s, "updates.install", &target, &cmd, std::time::Duration::from_secs(3600))
+            .await
     }
 
     /// The Docker version now (None if it isn't installed or doesn't answer):

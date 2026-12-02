@@ -5,12 +5,15 @@ import { useStore } from "../store";
 /** Places where horizontal scrolling or the keys belong to the content, not to navigation. */
 const OWN_INPUT = ".monaco-editor, .xterm, input, textarea, select";
 
-/** Can `el` or a parent still scroll sideways in the direction of `dx`? */
-function scrollsSideways(el: Element | null, dx: number): boolean {
+/** Tab strips and other rows that scroll sideways (even when they can't right now). */
+const SIDEWAYS = ".tab-scroll, .tabs, .server-strip, .segmented";
+
+/** Is `el` inside something that scrolls sideways at all? Then a swipe there is scrolling, never Back or Forward. */
+export function inSidewaysScroller(el: Element | null): boolean {
+  if (el?.closest?.(SIDEWAYS)) return true;
   for (let n = el; n && n !== document.body; n = n.parentElement) {
     const cs = getComputedStyle(n);
-    if (!/(auto|scroll)/.test(cs.overflowX) || n.scrollWidth <= n.clientWidth) continue;
-    if (dx < 0 ? n.scrollLeft > 0 : n.scrollLeft + n.clientWidth < n.scrollWidth - 1) return true;
+    if (/(auto|scroll)/.test(cs.overflowX) && n.scrollWidth > n.clientWidth) return true;
   }
   return false;
 }
@@ -25,15 +28,19 @@ export function useNavigationGestures() {
   useEffect(() => {
     let sum = 0;
     let fired = false;
+    // A swipe that touched a tab strip (or anything scrolling sideways) is
+    // scrolling to its end, never Back: reaching the edge used to switch pages.
+    let scrolling = false;
     let idle: number | undefined;
     const onWheel = (e: WheelEvent) => {
-      if (e.ctrlKey || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
+      if (e.ctrlKey) return;
       const t = e.target as Element;
-      if (t.closest?.(OWN_INPUT) || t.closest?.(".modal") || scrollsSideways(t, e.deltaX)) return;
+      const horizontal = Math.abs(e.deltaX) > Math.abs(e.deltaY);
       window.clearTimeout(idle);
       // One gesture triggers one step; it ends when the wheel events stop.
-      idle = window.setTimeout(() => { sum = 0; fired = false; }, 250);
-      if (fired) return;
+      idle = window.setTimeout(() => { sum = 0; fired = false; scrolling = false; }, 250);
+      if (t.closest?.(OWN_INPUT) || t.closest?.(".modal") || inSidewaysScroller(t)) scrolling = true;
+      if (!horizontal || scrolling || fired) return;
       sum += e.deltaX;
       if (sum < -140) { fired = true; useStore.getState().goBack(); }
       else if (sum > 140) { fired = true; useStore.getState().goForward(); }
