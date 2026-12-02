@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 1.17.0 (2026-12-02)
+
 ### Added
 - **Server alerts, even while Orbital is closed** (+ on a server → Server alerts): a small watcher on the server checks it every minute and messages your Telegram bot itself when a disk fills up, memory or CPU runs out, a service fails, a container keeps restarting, the server restarts or an HTTPS certificate is about to expire, and again when it's fixed. Each problem is told once, after it lasted, and at most 20 messages go out in an hour. It's one file using only Python, run by a systemd timer (or cron), in /opt/orbital-watch; the bot token stays on the server, readable only by the administrator.
 - **Server alerts stop when Telegram says no**: if you block the bot, delete the chat, remove the bot from the group or revoke its token, the server stops sending at once instead of retrying, and the tab says why and what to do. Send a test message once it's fixed and alerts start again. When Telegram or the network is down, messages wait up to a day and arrive marked as late; Telegram's "slow down" is respected, and a group that became a supergroup is followed to its new id.
