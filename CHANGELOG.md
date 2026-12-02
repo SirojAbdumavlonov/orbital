@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 1.18.0 (2026-12-02)
+
 ### Added
 - **Choose which updates to install** (Updates): tick the packages you want and click Update chosen, or Choose security updates to pick only those. Install all still updates everything. Only packages that have an update waiting can be chosen, so nothing new is installed.
 - **Activity by date and time**: show the last hour, today, the last 24 hours, the last 7 days, or any range from one date and time to another.
