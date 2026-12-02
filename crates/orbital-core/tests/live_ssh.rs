@@ -2311,6 +2311,125 @@ async fn cleanup_scan_and_stop_process() {
     assert!(matches!(engine.stop_process(&a.id, 1, true).await, Err(Error::InvalidInput(_))));
 }
 
+/// Server alerts: the watcher installs with a Telegram channel's bot (the
+/// token only in a root-only file), runs from its timer, finds a failed
+/// service, keeps the message when Telegram can't be reached, pauses,
+/// resumes and leaves nothing behind.
+#[tokio::test]
+async fn server_alerts_install_check_and_remove() {
+    use orbital_core::notify::{AlertKind, ChannelConfig, ChannelInput};
+    use orbital_core::watch as w;
+    let Some(e) = env() else { return };
+    if std::env::var("ORBITAL_IT_USERS").is_err() {
+        return; // needs root via sudo and systemd (CI, Docker)
+    }
+    let engine = engine();
+    // Nothing listens here: Telegram is "unreachable" from both sides.
+    engine.set_telegram_base("http://127.0.0.1:9");
+    let s = sudo_session(&engine, &e).await;
+    let root = |cmd: String| {
+        let engine = &engine;
+        let sid = s.id.clone();
+        async move {
+            let o = engine.run_command(&sid, &cmd, true).await.unwrap();
+            assert_eq!(o.exit_code, 0, "{cmd}\n{}\n{}", o.stdout, o.stderr);
+            o
+        }
+    };
+    let _ = root(w::REMOVE.to_string()).await;
+    assert!(!engine.watch_status(&s.id).await.unwrap().installed);
+
+    let token = "123456789:AAH-fakefakefakefakefakefakefakefake";
+    let ch = engine
+        .save_notify_channel(
+            None,
+            &ChannelInput {
+                name: "Phone".into(),
+                enabled: true,
+                events: vec![AlertKind::Health],
+                config: ChannelConfig::Telegram {
+                    chat_id: "100200300".into(),
+                    chat_name: "Alex".into(),
+                },
+                secret: token.into(),
+                quiet: None,
+            },
+        )
+        .unwrap();
+    let mut setup = w::WatchSetup {
+        channel_id: ch.id.clone(),
+        checks: Default::default(),
+        thresholds: Default::default(),
+    };
+    // Bad limits are refused before anything reaches the server.
+    setup.thresholds.disk_warn = 99.0;
+    assert!(matches!(engine.watch_install(&s.id, &setup).await, Err(Error::InvalidInput(_))));
+    setup.thresholds.disk_warn = 85.0;
+
+    let done = engine.watch_install(&s.id, &setup).await.unwrap();
+    let e2 = done.test_error.expect("Telegram is unreachable, so the test can't arrive");
+    assert!(e2.contains("api.telegram.org") || e2.contains("reach"), "{e2}");
+    let st = done.status;
+    assert!(st.installed && st.active, "{st:?}");
+    assert_eq!(st.scheduler.as_deref(), Some("systemd"));
+    assert_eq!(st.version.as_deref(), Some(w::VERSION));
+    assert_eq!(st.channel.as_deref(), Some("Phone"));
+    assert!(st.last_run.is_some(), "the first run happens at install");
+    assert!(st.config_error.is_none() && st.broken.is_none(), "{st:?}");
+    assert!(st.check_errors.is_empty(), "{:?}", st.check_errors);
+    let mode = root("stat -c %a /etc/orbital-watch/config.json".into()).await;
+    assert_eq!(mode.stdout.trim(), "600", "the token is readable by root only");
+    let unit = root("cat /etc/systemd/system/orbital-watch.service /etc/systemd/system/orbital-watch.timer".into()).await;
+    assert!(!unit.stdout.contains("fakefake"));
+    assert!(!format!("{st:?}").contains("fakefake"), "status never shows the token");
+
+    // A failed service is found on the next run; the message waits for Telegram.
+    root("systemd-run --unit orbital-it-fails --quiet sh -c 'exit 3'; sleep 1".into()).await;
+    root("python3 /opt/orbital-watch/watch.py run".into()).await;
+    let st = engine.watch_status(&s.id).await.unwrap();
+    assert!(
+        st.problems.iter().any(|p| p.text.contains("orbital-it-fails") && p.alerted),
+        "{:?}",
+        st.problems
+    );
+    assert_eq!(st.delivery.state, "retrying");
+    assert_eq!(st.delivery.reason.as_deref(), Some("network"));
+    assert!(st.outbox >= 1);
+    root("systemctl reset-failed orbital-it-fails 2>/dev/null || true".into()).await;
+    // The timer itself runs it (within a minute or so).
+    let first = st.last_run.unwrap();
+    let mut ran = false;
+    for _ in 0..30 {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        if engine.watch_status(&s.id).await.unwrap().last_run.unwrap_or(0.0) > first {
+            ran = true;
+            break;
+        }
+    }
+    assert!(ran, "the timer didn't run the watcher");
+
+    // Pause and resume.
+    let st = engine.watch_set_active(&s.id, false).await.unwrap();
+    assert!(st.installed && !st.active);
+    let st = engine.watch_set_active(&s.id, true).await.unwrap();
+    assert!(st.active);
+    // The test from the server explains why it can't arrive.
+    let e3 = engine.watch_test(&s.id).await.unwrap_err().to_string();
+    assert!(e3.contains("443") || e3.contains("reach"), "{e3}");
+    // Nothing recorded holds the token.
+    let events = engine.audit_query(&AuditFilter::default()).unwrap();
+    assert!(!format!("{events:?}").contains("fakefake"), "the audit log holds the token");
+    let log = root("cat /var/log/orbital-watch.log".into()).await;
+    assert!(!log.stdout.contains("fakefake"));
+
+    engine.watch_remove(&s.id).await.unwrap();
+    let gone =
+        root("ls /opt/orbital-watch /etc/orbital-watch /var/lib/orbital-watch /etc/systemd/system/orbital-watch.timer 2>&1 || true".into())
+            .await;
+    assert_eq!(gone.stdout.matches("No such file").count(), 4, "{}", gone.stdout);
+    assert!(!engine.watch_status(&s.id).await.unwrap().installed);
+}
+
 /// The AI agent's server side, with a fake bot token (Telegram isn't
 /// reachable with it, so the agent keeps retrying while running): Python and
 /// the AI libraries install, the config is root-only, the service runs,

@@ -1182,6 +1182,55 @@ export interface UpdatesReport {
   refreshedAt: number | null;
 }
 
+// ---------- Server alerts (a watcher on the server sends Telegram alerts itself) ----------
+
+export interface WatchChecks { disk: boolean; memory: boolean; load: boolean; services: boolean; containers: boolean; restart: boolean; certificates: boolean }
+export interface WatchThresholds { diskWarn: number; diskBad: number; memWarn: number; memBad: number; loadWarn: number; loadBad: number }
+/** The bot token comes from the Telegram channel (Settings → Notifications); it goes to the server only. */
+export interface WatchSetup { channelId: string; checks: WatchChecks; thresholds: WatchThresholds }
+export interface WatchDelivery {
+  /** "ok", "retrying" or "stopped". */
+  state: string;
+  /** stopped: blocked, deactivated, removed, not_started, forbidden, token, chat; retrying: rate, timeout, dns, tls, network, server. */
+  reason: string | null;
+  words: string | null;
+  /** Unix seconds, server clock. */
+  since: number | null;
+  nextTry: number | null;
+}
+export interface WatchProblem { key: string; level: string; text: string; alerted: boolean }
+export interface WatchStatus {
+  installed: boolean;
+  scheduler: string | null;
+  /** The timer or cron line is on (false = paused). */
+  active: boolean;
+  lastResult: string | null;
+  version: string | null;
+  latestVersion: string;
+  updateAvailable: boolean;
+  server: string | null;
+  channel: string | null;
+  /** The Telegram channel (Settings → Notifications) it was set up with. */
+  channelId: string | null;
+  checks: WatchChecks | null;
+  thresholds: WatchThresholds | null;
+  configError: string | null;
+  delivery: WatchDelivery;
+  outbox: number;
+  held: number;
+  dropped: number;
+  /** Unix seconds by the server's clock; `now` is the same clock. */
+  lastRun: number | null;
+  lastSent: number | null;
+  now: number | null;
+  checkErrors: [string, string][];
+  problems: WatchProblem[];
+  /** JSON lines from its log (no token). */
+  recent: string[];
+  broken: string | null;
+}
+export interface WatchInstalled { status: WatchStatus; testError: string | null }
+
 // ---------- AI agent (Telegram bot on the server) ----------
 
 export type AiProvider = "claude" | "openai";
@@ -1214,6 +1263,8 @@ export interface AgentStatus {
   dailyReport: string | null;
   /** The agent version this Orbital installs. */
   latestVersion: string;
+  /** Telegram refuses messages to the owner (bot blocked, account deleted): alerts wait until they write to the bot again. */
+  ownerBlocked: string | null;
 }
 
 export interface AiModel {
@@ -1308,6 +1359,13 @@ export const api = {
     invoke<MovePlan>("move_container", { sessionId, id, to, mode, force, options, progress: progressChannel(onProgress) }),
   downloadFolder: (sessionId: string, remotePath: string, localPath: string, onProgress?: OnProgress) =>
     invoke<number>("download_folder", { sessionId, remotePath, localPath, progress: progressChannel(onProgress) }),
+  watchStatus: (sessionId: string) => invoke<WatchStatus>("watch_status", { sessionId }),
+  watchInstall: (sessionId: string, setup: WatchSetup, onProgress?: OnProgress) => invoke<WatchInstalled>("watch_install", { sessionId, setup, progress: progressChannel(onProgress) }),
+  /** A test message from the server; true when sending had stopped and starts again. */
+  watchTest: (sessionId: string) => invoke<boolean>("watch_test", { sessionId }),
+  watchSetActive: (sessionId: string, on: boolean) => invoke<WatchStatus>("watch_set_active", { sessionId, on }),
+  watchUpdate: (sessionId: string, onProgress?: OnProgress) => invoke<WatchStatus>("watch_update", { sessionId, progress: progressChannel(onProgress) }),
+  watchRemove: (sessionId: string) => invoke<void>("watch_remove", { sessionId }),
   agentStatus: (sessionId: string) => invoke<AgentStatus>("agent_status", { sessionId }),
   /** Checks the bot token with Telegram and the AI key with its provider; returns the bot's @name. */
   agentCheck: (setup: AgentSetup) => invoke<AgentCheck>("agent_check", { setup }),
@@ -1644,7 +1702,8 @@ export const api = {
   /** The bot's name and the chats that wrote to it (so the user can pick one). */
   telegramLookup: (token: string) => invoke<TelegramBot>("telegram_lookup", { token }),
   /** Pass an alert on to Telegram, email or the agent (whichever channels take it). */
-  sendAlert: (alert: AlertOut) => invoke<SendResult[]>("send_alert", { alert }),
+  /** `skipChannels`: channels a server's own watcher already sends to (Server alerts). */
+  sendAlert: (alert: AlertOut, skipChannels?: string[]) => invoke<SendResult[]>("send_alert", { alert, skipChannels: skipChannels ?? null }),
   dnsAccounts: () => invoke<DnsAccount[]>("dns_accounts"),
   addDnsAccount: (name: string, kind: DnsProvider, token: string) => invoke<DnsAccount>("add_dns_account", { name, kind, token }),
   removeDnsAccount: (id: string) => invoke<void>("remove_dns_account", { id }),

@@ -4,7 +4,17 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+### Added
+- **Server alerts, even while Orbital is closed** (+ on a server → Server alerts): a small watcher on the server checks it every minute and messages your Telegram bot itself when a disk fills up, memory or CPU runs out, a service fails, a container keeps restarting, the server restarts or an HTTPS certificate is about to expire, and again when it's fixed. Each problem is told once, after it lasted, and at most 20 messages go out in an hour. It's one file using only Python, run by a systemd timer (or cron), in /opt/orbital-watch; the bot token stays on the server, readable only by the administrator.
+- **Server alerts stop when Telegram says no**: if you block the bot, delete the chat, remove the bot from the group or revoke its token, the server stops sending at once instead of retrying, and the tab says why and what to do. Send a test message once it's fixed and alerts start again. When Telegram or the network is down, messages wait up to a day and arrive marked as late; Telegram's "slow down" is respected, and a group that became a supergroup is followed to its new id.
+
+### Changed
+- **No double alerts**: health alerts from Orbital on this computer skip the Telegram chat a server's own watcher already messages.
+
 ### Fixed
+- **Alerts to a chat that blocked the bot**: Orbital tried again with every alert. It now stops after Telegram refuses and starts again when Test on that channel gets through.
+- **The AI agent's alerts after you blocked its bot**: it tried again every 5 minutes, and could send the same alert twice when Telegram failed halfway. It now waits until you write to the bot again, and records each alert as it's sent (agent 1.4.1; click Update agent).
+- **Update notes**: the "what's new" text in the update dialog was empty for 1.15.0 and 1.16.0, because the Windows and Linux builds overwrote it. They now keep it.
 - **Choosing a folder as the key file on Windows**: if its path ended in `\`, Orbital said the key file wasn't there. It now says to choose the key file itself, not a folder.
 
 ## 1.16.0 (2026-12-01)

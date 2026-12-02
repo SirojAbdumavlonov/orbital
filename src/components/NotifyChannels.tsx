@@ -85,7 +85,7 @@ export function NotifyChannels() {
         <button className="btn" onClick={() => setEditing({ channel: null, kind: "agent" })}><Bot size={13} /> AI agent's bot</button>
       </div>
       <p className="faint notify-note">
-        Sent from this computer while Orbital is open. For alerts while it's closed, the AI agent on a server checks it every 5 minutes on its own.
+        Sent from this computer while Orbital is open. For alerts while it's closed, open a server, click + and choose <b>Server alerts</b>: the server then checks itself every minute and messages this Telegram bot on its own.
       </p>
       {editing && <ChannelDialog channel={editing.channel} kind={editing.kind} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); void load(); }} />}
     </div>

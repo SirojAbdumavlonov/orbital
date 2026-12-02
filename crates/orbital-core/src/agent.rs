@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 /// The agent itself, uploaded to `/opt/orbital-agent/agent.py`.
 pub const AGENT_PY: &str = include_str!("agent/orbital_agent.py");
 /// Its version, as the agent reports it (kept equal to `VERSION` in the script).
-pub const VERSION: &str = "1.4.0";
+pub const VERSION: &str = "1.4.1";
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -69,6 +69,8 @@ pub struct AgentStatus {
     pub daily_report: Option<String>,
     /// The agent version this Orbital installs.
     pub latest_version: String,
+    /// Telegram refuses messages to the owner (bot blocked…): alerts wait until they write again.
+    pub owner_blocked: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -317,6 +319,7 @@ pub fn parse_status(out: &str) -> AgentStatus {
                 st.pair_code_active = v.get("pairCodeActive").and_then(|x| x.as_bool()).unwrap_or(false);
                 st.paired_at = v.get("pairedAt").and_then(|x| x.as_i64());
                 st.daily_report = s("dailyReport");
+                st.owner_blocked = s("ownerBlocked");
                 st.alerting = v
                     .get("alerting")
                     .and_then(|x| x.as_array())

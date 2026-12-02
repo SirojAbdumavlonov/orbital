@@ -39,6 +39,8 @@ function activity(line: string): { time: string; text: string } | null {
       telegram_back: `Telegram reachable again after ${r.minutes} min; nothing was lost`,
       test_message: "Test message sent",
       daily_summary: "Daily summary sent",
+      owner_blocked: `Stopped messaging you: ${r.error}`,
+      owner_back: "You can be messaged again; alerts resumed",
     };
     return { time: t, text: text[r.event] ?? r.event };
   } catch {
@@ -263,7 +265,7 @@ function Installed({ s, st, code, setCode, reload, onEdit }: { s: SessionState; 
           <ArrowUpCircle size={18} />
           <div>
             <b>An update for this agent is ready</b>
-            <div className="faint">This server runs agent {st.version ?? "an older version"}; Orbital has {st.latestVersion}. It makes the bot answer reliably, adds changing the model, test messages and the daily summary. Your bot, key, model and pairing stay as they are.</div>
+            <div className="faint">This server runs agent {st.version ?? "an older version"}; Orbital has {st.latestVersion}. It pauses alerts while you've blocked the bot instead of retrying, and never sends an alert twice when Telegram fails halfway. Your bot, key, model and pairing stay as they are.</div>
           </div>
           <button className="btn primary" disabled={!!job} onClick={() => updateAgent(sid).then(reload, () => {})}>Update agent</button>
         </div>
@@ -319,6 +321,11 @@ function Installed({ s, st, code, setCode, reload, onEdit }: { s: SessionState; 
         <span className="faint">Health, disks, memory, failed services and updates, once a day (server time). No AI, so it costs nothing.</span>
       </div>
 
+      {st.ownerBlocked && (
+        <div className="notice bad-text">
+          The bot can't message you ({st.ownerBlocked}), so alerts and summaries are paused instead of retried. {/Unauthorized/i.test(st.ownerBlocked) ? "The bot token was revoked: use Change bot or AI key with a new one." : "Unblock the bot in Telegram (open its chat, tap Restart): alerts resume as soon as you write to it or send a test message."}
+        </div>
+      )}
       {st.alerting.length > 0 && <div className="notice">Told you about, not fixed yet: {st.alerting.map((a) => a.replace(":", " ")).join(", ")}</div>}
 
       <div className="section-title">Recent activity</div>

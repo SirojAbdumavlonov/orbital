@@ -1,0 +1,277 @@
+import { AlertTriangle, ArrowUpCircle, BellRing, CheckCircle2, Pause, Play, RefreshCw, Send, Settings2, ShieldCheck, Trash2, XCircle } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { JobProgress } from "../components/JobProgress";
+import { confirm } from "../components/ui";
+import { api, asApiError, NotifyChannel, WatchChecks, WatchSetup, WatchStatus, WatchThresholds } from "../lib/api";
+import { runJob, useRunningJob } from "../lib/jobs";
+import { useRemote } from "../lib/remote";
+import { deliveryView, useWatched, watchActivity, watchedChannel } from "../lib/serverWatch";
+import { openSetting } from "../lib/settingsSearch";
+import { DEFAULT_THRESHOLDS, useSettings } from "../lib/settings";
+import { SessionState, useStore } from "../store";
+
+const CHECKS: { id: keyof WatchChecks; label: string; hint: string }[] = [
+  { id: "disk", label: "Disks filling up", hint: "every local disk, and running out of file entries" },
+  { id: "memory", label: "Memory running out", hint: "for 3 minutes in a row" },
+  { id: "load", label: "CPU overloaded", hint: "for 5 minutes in a row" },
+  { id: "services", label: "Failed services", hint: "at once" },
+  { id: "containers", label: "Containers in trouble", hint: "restarting, unhealthy or dead" },
+  { id: "restart", label: "The server restarted", hint: "noticed on its first check after starting" },
+  { id: "certificates", label: "HTTPS certificates about to expire", hint: "Let's Encrypt, less than 14 days left" },
+];
+
+const ALL_ON: WatchChecks = { disk: true, memory: true, load: true, services: true, containers: true, restart: true, certificates: true };
+
+const clean = (e: unknown) => asApiError(e).message.replace(/^Invalid input: /, "");
+
+/**
+ * Server alerts: a small watcher on the server checks it every minute and
+ * sends Telegram messages itself, so alerts arrive while Orbital is closed.
+ */
+export function ServerAlertsView({ s }: { s: SessionState }) {
+  const sid = s.info.id;
+  const { data: st, error, loading, reload } = useRemote(() => api.watchStatus(sid), [sid]);
+  const job = useRunningJob(`watch:${sid}`);
+  const [editing, setEditing] = useState(false);
+  const note = useWatched((w) => w.note);
+  useEffect(() => {
+    if (st) note(s.profile.id, watchedChannel(st));
+  }, [st, s.profile.id]);
+
+  if (error) return <div className="empty"><div><h3>Couldn't read the server alerts' state</h3><p>{error.message}</p><button className="btn" onClick={reload}>Try again</button></div></div>;
+  if (!st) return <div className="empty"><div><RefreshCw size={22} className="spin faint" /></div></div>;
+
+  return (
+    <div className="view">
+      <div className="toolbar">
+        <BellRing size={15} className="faint" />
+        <b>Server alerts</b>
+        {st.installed && <span className="faint">{st.active ? "on" : "paused"}{st.version ? ` · v${st.version}` : ""}{st.scheduler === "cron" ? " · cron" : ""}</span>}
+        <span className="spacer" />
+        <button className="icon-btn" aria-label="Refresh" onClick={reload}><RefreshCw size={14} className={loading ? "spin" : ""} /></button>
+      </div>
+      {job && <div className="job-bar"><JobProgress job={job} /></div>}
+      <div className="scroll agent">
+        {!st.installed || editing ? (
+          <Setup s={s} st={st} onDone={() => { setEditing(false); reload(); }} onCancel={st.installed ? () => setEditing(false) : undefined} />
+        ) : (
+          <Installed s={s} st={st} reload={reload} onEdit={() => setEditing(true)} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Setup({ s, st, onDone, onCancel }: { s: SessionState; st: WatchStatus; onDone: () => void; onCancel?: () => void }) {
+  const sid = s.info.id;
+  const appLimits = useSettings((x) => x.thresholds) ?? DEFAULT_THRESHOLDS;
+  const { data: all, reload: reloadChannels } = useRemote(() => api.notifyChannels(), []);
+  const channels = useMemo(() => (all ?? []).filter((c: NotifyChannel) => c.config.kind === "telegram"), [all]);
+  const [channelId, setChannelId] = useState(st.channelId ?? "");
+  const [checks, setChecks] = useState<WatchChecks>(st.checks ?? ALL_ON);
+  const [limits, setLimits] = useState<WatchThresholds>(st.thresholds ?? appLimits);
+  const [err, setErr] = useState<string | null>(null);
+  const job = useRunningJob(`watch:${sid}`);
+  useEffect(() => {
+    if (!channelId && channels.length) setChannelId(channels.find((c) => c.enabled)?.id ?? channels[0].id);
+  }, [channels]);
+  // Coming back from Settings with a new bot: look again.
+  useEffect(() => {
+    const again = () => document.visibilityState === "visible" && reloadChannels();
+    window.addEventListener("focus", again);
+    return () => window.removeEventListener("focus", again);
+  }, []);
+
+  const num = (k: keyof WatchThresholds, v: string) => setLimits({ ...limits, [k]: Number(v) });
+  const setup: WatchSetup = { channelId, checks, thresholds: limits };
+
+  async function install() {
+    setErr(null);
+    try {
+      const r = await runJob((p) => api.watchInstall(sid, setup, p), {
+        key: `watch:${sid}`,
+        title: st.installed ? "Saving the server alerts' settings" : "Setting up server alerts",
+        sid,
+        done: (x) => (x.testError ? "Server alerts are set up, but the test message didn't arrive" : "Server alerts are on: a test message was sent"),
+      });
+      if (r.testError) useStore.getState().toast({ kind: "error", title: "The server couldn't message Telegram", body: r.testError });
+      onDone();
+    } catch (e) {
+      setErr(clean(e));
+    }
+  }
+
+  return (
+    <div className="agent-setup">
+      {!st.installed && (
+        <div className="agent-intro">
+          <p>Get a Telegram message when <b>{s.profile.name}</b> needs attention, and when it's fine again, even while Orbital is closed and this computer is off. A small watcher runs on the server and checks it every minute.</p>
+          <ul className="agent-safety">
+            <li><ShieldCheck size={13} /> One file using only Python, run by a timer once a minute: no packages, nothing running in between.</li>
+            <li><ShieldCheck size={13} /> Each problem is told once, after it lasted, and once when it's fixed; at most 20 messages an hour.</li>
+            <li><ShieldCheck size={13} /> If you block the bot or it loses access, it stops sending at once and tells you here why.</li>
+            <li><ShieldCheck size={13} /> The bot token is kept on the server where only the administrator can read it.</li>
+          </ul>
+        </div>
+      )}
+      {err && <div className="alert">{err}</div>}
+      <div className="form">
+        <label className="field">
+          <span>Send to</span>
+          {all && channels.length === 0 ? (
+            <div className="notice">
+              First add a Telegram bot and pick its chat in Settings → Notifications.{" "}
+              <button className="btn" onClick={() => openSetting({ section: "Monitoring", title: "Also send alerts to", words: "" })}>Open Settings</button>
+            </div>
+          ) : (
+            <select className="input" value={channelId} onChange={(e) => setChannelId(e.target.value)} disabled={!all}>
+              {channels.map((c) => (
+                <option key={c.id} value={c.id}>{c.name}{c.config.kind === "telegram" ? ` (${c.config.chatName || c.config.chatId})` : ""}{c.enabled ? "" : " · off in Settings"}</option>
+              ))}
+            </select>
+          )}
+          <small className="hint">A Telegram channel from Settings → Notifications. Its alerts about this server then come from the server only, not twice.</small>
+        </label>
+
+        <div className="section-title" style={{ padding: 0 }}>What to watch</div>
+        <div className="watch-checks">
+          {CHECKS.map((c) => (
+            <label key={c.id} className="check">
+              <input type="checkbox" checked={checks[c.id]} onChange={(e) => setChecks({ ...checks, [c.id]: e.target.checked })} />
+              <span>{c.label} <span className="faint">· {c.hint}</span></span>
+            </label>
+          ))}
+        </div>
+
+        <div className="watch-limits">
+          <label className="field"><span>Disk: warn at %</span><input className="input" type="number" min={50} max={100} value={limits.diskWarn} onChange={(e) => num("diskWarn", e.target.value)} /></label>
+          <label className="field"><span>Disk: urgent at %</span><input className="input" type="number" min={50} max={100} value={limits.diskBad} onChange={(e) => num("diskBad", e.target.value)} /></label>
+          <label className="field"><span>Memory used %</span><input className="input" type="number" min={50} max={100} value={limits.memBad} onChange={(e) => setLimits({ ...limits, memBad: Number(e.target.value), memWarn: Math.min(limits.memWarn, Number(e.target.value)) })} /></label>
+          <label className="field"><span>Load per core</span><input className="input" type="number" min={0.5} max={50} step={0.1} value={limits.loadBad} onChange={(e) => setLimits({ ...limits, loadBad: Number(e.target.value), loadWarn: Math.min(limits.loadWarn, Number(e.target.value)) })} /></label>
+        </div>
+
+        <div className="agent-actions">
+          <span className="spacer" />
+          {onCancel && <button className="btn" onClick={onCancel}>Cancel</button>}
+          <button className="btn primary" disabled={!channelId || !!job} onClick={install}><Send size={13} /> {st.installed ? "Save settings" : `Set up on ${s.profile.name}`}</button>
+        </div>
+        <p className="footnote">Installs <span className="mono">/opt/orbital-watch</span> (and Python 3 if it's missing), with a systemd timer, or cron where there's no systemd. If the whole server goes down it can't message you: an Uptime check in Orbital, or another monitor outside the server, covers that.</p>
+      </div>
+    </div>
+  );
+}
+
+function Installed({ s, st, reload, onEdit }: { s: SessionState; st: WatchStatus; reload: () => void; onEdit: () => void }) {
+  const sid = s.info.id;
+  const { toast } = useStore.getState();
+  const job = useRunningJob(`watch:${sid}`);
+  const [testing, setTesting] = useState(false);
+  const view = deliveryView(st);
+  const { data: agent } = useRemote(() => api.agentStatus(sid).catch(() => null), [sid]);
+  const note = useWatched((w) => w.note);
+
+  async function test() {
+    setTesting(true);
+    try {
+      const resumed = await api.watchTest(sid);
+      toast({ kind: "success", title: resumed ? "Sending again: the test message arrived" : "Test message sent from the server", body: "Check Telegram: if it arrived, alerts will too." });
+    } catch (e) {
+      toast({ kind: "error", title: "The test message didn't arrive", body: clean(e) });
+    } finally {
+      setTesting(false);
+      reload();
+    }
+  }
+  async function setActive(on: boolean) {
+    try {
+      await api.watchSetActive(sid, on);
+      toast({ kind: "success", title: on ? "Server alerts are on again" : "Server alerts are paused" });
+    } catch (e) {
+      toast({ kind: "error", title: "That didn't work", body: clean(e) });
+    }
+    reload();
+  }
+  async function update() {
+    try {
+      await runJob((p) => api.watchUpdate(sid, p), { key: `watch:${sid}`, title: "Updating server alerts", sid, done: () => "Server alerts are up to date" });
+    } catch {
+      /* the job reports it */
+    }
+    reload();
+  }
+  async function remove() {
+    if (!(await confirm({ title: `Remove server alerts from ${s.profile.name}?`, body: "The watcher, its settings (with the bot token), its state and its log are deleted from the server. Alerts about this server then come only from Orbital, while it's open.", confirmLabel: "Remove", danger: true }))) return;
+    try {
+      await api.watchRemove(sid);
+      note(s.profile.id, null);
+      toast({ kind: "success", title: "Server alerts were removed" });
+    } catch (e) {
+      toast({ kind: "error", title: "Couldn't remove them", body: clean(e) });
+    }
+    reload();
+  }
+
+  const now = st.now ?? Date.now() / 1000;
+  const ago = (t: number | null) => (t ? (now - t < 60 ? "just now" : now - t < 3600 ? `${Math.floor((now - t) / 60)} min ago` : now - t < 86400 ? `${Math.floor((now - t) / 3600)} h ago` : `${Math.floor((now - t) / 86400)} d ago`) : "never");
+  const log = st.recent.map(watchActivity).filter(Boolean).reverse().slice(0, 25) as { time: string; text: string; tone?: string }[];
+  const Icon = view.tone === "ok" ? CheckCircle2 : view.tone === "warn" ? AlertTriangle : XCircle;
+
+  return (
+    <>
+      {st.updateAvailable && (
+        <div className="agent-update">
+          <ArrowUpCircle size={18} />
+          <div>
+            <b>An update for the watcher is ready</b>
+            <div className="faint">This server runs {st.version ? `version ${st.version}` : "an older version"}; Orbital has {st.latestVersion}. Your settings stay.</div>
+          </div>
+          <button className="btn primary" disabled={!!job} onClick={update}>Update</button>
+        </div>
+      )}
+      <section className={`panel agent-card watch-state ${view.tone}`}>
+        <div className="agent-paired">
+          <Icon size={18} className={view.tone === "ok" ? "ok-text" : view.tone === "warn" ? "warn-text" : "bad-text"} />
+          <div>
+            <b>{view.title}</b>
+            {view.body && <div className="faint">{view.body}</div>}
+            {view.fix && <div className="watch-fix">{view.fix}</div>}
+            <div className="faint watch-meta">To {st.channel ?? "Telegram"} · last check {ago(st.lastRun)} · last message {ago(st.lastSent)}{st.dropped ? ` · ${st.dropped} never sent` : ""}</div>
+          </div>
+        </div>
+      </section>
+
+      <div className="agent-actions">
+        <button className={`btn ${view.testResumes ? "primary" : ""}`} disabled={!!job || testing} onClick={test}><Send size={13} /> {testing ? "Sending…" : view.testResumes ? "Send a test and start again" : "Send a test message"}</button>
+        {st.active
+          ? <button className="btn" disabled={!!job} onClick={() => setActive(false)}><Pause size={13} /> Pause</button>
+          : <button className="btn" disabled={!!job} onClick={() => setActive(true)}><Play size={13} /> Resume</button>}
+        <button className="btn" disabled={!!job} onClick={onEdit}><Settings2 size={13} /> Change settings…</button>
+        {!st.updateAvailable && (view.tone === "bad" && !view.testResumes) && <button className="btn" disabled={!!job} onClick={update}><RefreshCw size={13} /> Update</button>}
+        <span className="spacer" />
+        <button className="btn danger" disabled={!!job} onClick={remove}><Trash2 size={13} /> Remove</button>
+      </div>
+
+      {agent?.installed && agent.alerts && (
+        <div className="notice">The AI agent on this server sends its own alerts too, so some problems may arrive twice. Turn its alerts off in the AI agent tab if you only want these.</div>
+      )}
+
+      {st.checkErrors.length > 0 && (
+        <div className="notice">Couldn't check: {st.checkErrors.map(([k, e]) => `${k} (${e})`).join("; ")}. The rest is still watched.</div>
+      )}
+
+      <div className="section-title">Open problems</div>
+      {st.problems.length === 0 ? <p className="faint" style={{ padding: "0 16px" }}>Nothing right now.</p> : (
+        <table className="table">
+          <tbody>{st.problems.map((p) => <tr key={p.key}><td style={{ width: 24 }}>{p.level === "bad" ? <XCircle size={14} className="bad-text" /> : <AlertTriangle size={14} className="warn-text" />}</td><td>{p.text}</td><td className="faint" style={{ whiteSpace: "nowrap" }}>{p.alerted ? "told you" : "watching whether it lasts"}</td></tr>)}</tbody>
+        </table>
+      )}
+
+      <div className="section-title">Recent activity</div>
+      {log.length === 0 ? <p className="faint" style={{ padding: "0 16px" }}>Nothing yet.</p> : (
+        <table className="table">
+          <tbody>{log.map((l, i) => <tr key={i}><td className="faint mono" style={{ width: 110, whiteSpace: "nowrap" }}>{l.time}</td><td className={l.tone === "bad" ? "bad-text" : undefined}>{l.text}</td></tr>)}</tbody>
+        </table>
+      )}
+    </>
+  );
+}

@@ -78,6 +78,7 @@ pub mod uptime;
 pub mod usage;
 pub mod users;
 pub mod vault;
+pub mod watch;
 pub mod webservers;
 pub mod website;
 

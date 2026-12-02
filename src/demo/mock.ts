@@ -449,6 +449,23 @@ const certs = () => ({
 });
 /** Play a job's progress (steps, output lines, transfers) on its channel, then return. */
 const stopped = new Set<number>();
+// Server alerts: the demo's second server has a watcher whose bot was blocked in Telegram.
+const demoWatch: Record<string, any> = {};
+const nowS = () => Date.now() / 1000;
+const watchLine = (event: string, extra: any = {}, agoS = 0) => JSON.stringify({ time: new Date(Date.now() - agoS * 1000).toISOString().slice(0, 19), event, ...extra });
+function demoWatchState(sid: string) {
+  const empty = { installed: false, scheduler: null, active: false, lastResult: null, version: null, latestVersion: "1.0.0", updateAvailable: false, server: null, channel: null, channelId: null, checks: null, thresholds: null, configError: null, delivery: { state: "ok", reason: null, words: null, since: null, nextTry: null }, outbox: 0, held: 0, dropped: 0, lastRun: null, lastSent: null, now: null, checkErrors: [], problems: [], recent: [], broken: null };
+  if (!demoWatch[sid]) {
+    demoWatch[sid] = sid === "s-p2"
+      ? { ...empty, installed: true, scheduler: "systemd", active: true, version: "1.0.0", server: "db-primary", channel: "My Telegram", channelId: notifyChannels.find((c) => c.config.kind === "telegram")?.id ?? null, checks: { disk: true, memory: true, load: true, services: true, containers: true, restart: true, certificates: true }, thresholds: { diskWarn: 85, diskBad: 95, memWarn: 90, memBad: 95, loadWarn: 1.2, loadBad: 2 }, delivery: { state: "stopped", reason: "blocked", words: "the bot was blocked in Telegram", since: nowS() - 7200, nextTry: null }, dropped: 3, lastSent: nowS() - 86400 * 2, problems: [{ key: "disk:/var", level: "warn", text: "Disk /var is 88% full (5.8 GB free)", alerted: true }],
+          recent: [watchLine("alert", { lines: 1 }, 86400 * 2), watchLine("sent", { chars: 80 }, 86400 * 2), watchLine("alert", { lines: 1 }, 7300), watchLine("stopped", { reason: "blocked", words: "the bot was blocked in Telegram", dropped: 3 }, 7200)] }
+      : empty;
+  }
+  const w = demoWatch[sid];
+  if (w.installed && w.active) w.lastRun = nowS() - 20;
+  return { ...w, now: nowS() };
+}
+
 async function progress(ch: any, events: ([number, any] | [number, "step" | "line", string])[]) {
   for (const [ms, a, b] of events as any[]) {
     await new Promise((r) => setTimeout(r, ms));
@@ -467,7 +484,7 @@ const cleanupItems = () => [
   { id: "docker", title: "Docker leftovers", detail: "Stopped containers, unused networks, dangling images and build cache. Running containers and volumes (data) are kept.", bytes: cleaned.has("docker") ? 0 : 1900 * MB },
   { id: "dockerimages", title: "Docker images no container uses", detail: "Pulled again when a container needs one. Can take a while to download later.", bytes: cleaned.has("dockerimages") ? 0 : 3100 * MB },
 ];
-const agent: any = { installed: false, running: false, version: null, provider: null, model: null, bot: null, alerts: true, pairCodeActive: false, owner: null, pairedAt: null, alerting: [], recent: [], updateAvailable: false, dailyReport: null, latestVersion: "1.4.0" };
+const agent: any = { installed: false, running: false, version: null, provider: null, model: null, bot: null, alerts: true, pairCodeActive: false, owner: null, pairedAt: null, alerting: [], recent: [], updateAvailable: false, dailyReport: null, latestVersion: "1.4.1", ownerBlocked: null };
 const agentLog: any[] = [];
 /** A pairing code; in the demo, "you" send it from Telegram 8 seconds later. */
 function agentCode() {
@@ -1446,6 +1463,31 @@ export function install() {
         await progress(args.progress, [[0, "step", `Packing ${args.remotePath} on the server and downloading it …`], ...transferEvents(1, 38_400_000, [args.remotePath.split("/").pop()], 3600)]);
         return 38_400_000;
       case "cancel_job": stopped.add(args.id); return true;
+      case "watch_status": return demoWatchState(args.sessionId);
+      case "watch_install": {
+        const ch = notifyChannels.find((c) => c.id === args.setup.channelId);
+        if (!ch || ch.config.kind !== "telegram") throw { kind: "InvalidInput", message: "Invalid input: server alerts go to Telegram: pick a Telegram channel" };
+        await progress(args.progress, [[0, "step", "Checking the bot with Telegram …"], [600, "step", "Preparing the server (Python, folders) …"], [1200, "step", "Installing the watcher …"], [400, "step", "Saving its settings …"], [400, "step", "Starting the checks (every minute) …"], [700, "step", "Sending a test message from the server …"]]);
+        const w = demoWatchState(args.sessionId);
+        demoWatch[args.sessionId] = { ...w, installed: true, active: true, scheduler: "systemd", version: "1.0.0", updateAvailable: false, channel: ch.name, channelId: ch.id, checks: args.setup.checks, thresholds: args.setup.thresholds, delivery: { state: "ok", reason: null, words: null, since: null, nextTry: null }, lastSent: nowS(), recent: [...w.recent, watchLine("test_sent")] };
+        return { status: demoWatchState(args.sessionId), testError: null };
+      }
+      case "watch_test": {
+        await new Promise((r) => setTimeout(r, 900));
+        const w = demoWatch[args.sessionId];
+        if (w?.delivery.reason === "blocked" && !w.unblockTried) {
+          w.unblockTried = true;
+          w.recent.push(watchLine("test_failed", { reason: "blocked", words: "the bot was blocked in Telegram" }));
+          throw { kind: "Other", message: "the server couldn't send it: the bot was blocked in Telegram: unblock the bot in Telegram (open its chat, then Restart or Unblock), then send a test again" };
+        }
+        const resumed = w?.delivery.state === "stopped";
+        Object.assign(w, { delivery: { state: "ok", reason: null, words: null, since: null, nextTry: null }, lastSent: nowS() });
+        w.recent.push(watchLine(resumed ? "resumed" : "test_sent", { after: "blocked" }));
+        return resumed;
+      }
+      case "watch_set_active": demoWatch[args.sessionId].active = args.on; return demoWatchState(args.sessionId);
+      case "watch_update": await progress(args.progress, [[0, "step", "Updating the watcher …"], [1200, "step", "Starting the checks (every minute) …"]]); return demoWatchState(args.sessionId);
+      case "watch_remove": delete demoWatch[args.sessionId]; demoWatch[args.sessionId] = { ...demoWatchState("none"), installed: false }; return null;
       case "agent_status": return { ...agent, recent: agentLog.map((l) => JSON.stringify(l)) };
       case "agent_check":
         await new Promise((r) => setTimeout(r, 700));
@@ -1458,11 +1500,11 @@ export function install() {
       case "agent_install": {
         await progress(args.progress, [[0, "step", "Checking the bot token and the API key …"], [700, "step", "Setting up the agent on the server (the first time takes a minute or two) …"], [2600, "step", "Installing the agent …"], [500, "step", "Saving your settings …"], [500, "step", "Starting the agent …"], [600, "step", "Making a pairing code …"]]);
         Object.assign(agent, { installed: true, running: true, version: "1.3.0", updateAvailable: true, provider: args.setup.provider, model: args.setup.model || (args.setup.provider === "openai" ? "gpt-5" : "claude-opus-5-5"), bot: "my_server_helper_bot", alerts: args.setup.alerts, owner: null, pairedAt: null, pairCodeActive: true });
-        agentLog.push({ time: new Date().toISOString().slice(0, 19), event: "start", version: "1.4.0" });
+        agentLog.push({ time: new Date().toISOString().slice(0, 19), event: "start", version: "1.4.1" });
         return agentCode();
       }
       case "agent_pair_code": Object.assign(agent, { owner: null, pairedAt: null, pairCodeActive: true }); return agentCode();
-      case "agent_update": await progress(args.progress, [[0, "step", "Updating the agent …"], [1700, "step", "Restarting it …"]]); agent.version = "1.4.0"; agent.updateAvailable = false; return null;
+      case "agent_update": await progress(args.progress, [[0, "step", "Updating the agent …"], [1700, "step", "Restarting it …"]]); agent.version = "1.4.1"; agent.updateAvailable = false; return null;
       case "agent_set_running": agent.running = args.on; return null;
       case "agent_set_alerts": agent.alerts = args.on; return null;
       case "agent_models":

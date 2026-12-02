@@ -436,15 +436,24 @@ pub struct TelegramBot {
     pub chats: Vec<TelegramChat>,
 }
 
+const TOKEN_REFUSED: &str = "Telegram doesn't know that bot token: copy it again from BotFather";
+const CHAT_REFUSED: &str = "the bot can't message that chat (blocked, or never started)";
+const CHAT_UNKNOWN: &str = "Telegram doesn't know that chat: send your bot a message first, then Find chats";
+
+/// Telegram refuses this channel whatever is retried (bot blocked, chat gone,
+/// token revoked): sending to it stops until a test message gets through.
+pub fn refused_for_good(e: &Error) -> bool {
+    let s = e.to_string();
+    [TOKEN_REFUSED, CHAT_REFUSED, CHAT_UNKNOWN].iter().any(|m| s.contains(m))
+}
+
 /// Telegram's own error text, or a short one; never the URL (it holds the token).
 fn telegram_error(status: u16, body: &serde_json::Value) -> Error {
     let d = body.get("description").and_then(|d| d.as_str()).unwrap_or("no answer");
     match status {
-        401 | 404 => Error::InvalidInput("Telegram doesn't know that bot token: copy it again from BotFather".into()),
-        403 => Error::Other(format!("the bot can't message that chat (blocked, or never started): {d}")),
-        400 if d.contains("chat not found") => {
-            Error::Other("Telegram doesn't know that chat: send your bot a message first, then Find chats".into())
-        }
+        401 | 404 => Error::InvalidInput(TOKEN_REFUSED.into()),
+        403 => Error::Other(format!("{CHAT_REFUSED}: {d}")),
+        400 if d.contains("chat not found") => Error::Other(CHAT_UNKNOWN.into()),
         _ => Error::Other(format!("Telegram said: {d}")),
     }
 }

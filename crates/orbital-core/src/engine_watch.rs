@@ -1,0 +1,155 @@
+//! Engine calls for Server alerts (watch.rs): install the watcher with a
+//! Telegram channel's bot, test it, pause it, update and remove it. A child
+//! module of `engine`, so it uses the same audit plumbing. The bot token goes
+//! to the server on stdin only and is never recorded.
+
+use super::*;
+use crate::notify::{self as nt, ChannelConfig};
+use crate::watch::{self as w, WatchSetup, WatchStatus};
+
+/// After installing or changing the settings: the watcher's state, and
+/// whether the server itself could message Telegram.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchInstalled {
+    pub status: WatchStatus,
+    /// Why the test message from the server didn't arrive (installed anyway).
+    pub test_error: Option<String>,
+}
+
+impl Engine {
+    /// The watcher's state on a server (read-only).
+    pub async fn watch_status(&self, sid: &str) -> Result<WatchStatus> {
+        self.session(sid).await?.watch_status().await
+    }
+
+    /// The Telegram channel's chat, name and token (from the vault).
+    fn watch_channel(&self, id: &str) -> Result<(String, String, crate::secrets::Secret)> {
+        let c = nt::get(&self.db, id)?;
+        let ChannelConfig::Telegram { chat_id, .. } = &c.config else {
+            return Err(Error::InvalidInput(
+                "server alerts go to Telegram: pick a Telegram channel (email and the AI agent can't be used here)".into(),
+            ));
+        };
+        let token = self.secrets.get(&nt::secret_key(&c.id))?.ok_or_else(|| {
+            Error::InvalidInput(format!(
+                "the bot token of {} is missing: edit it in Settings → Notifications and paste it again",
+                c.name
+            ))
+        })?;
+        Ok((chat_id.clone(), c.name.clone(), token))
+    }
+
+    /// Install the watcher (or change its settings): Python if missing, the
+    /// script, its root-only config with the bot token (stdin), the timer,
+    /// then a test message from the server itself.
+    pub async fn watch_install(&self, sid: &str, setup: &WatchSetup) -> Result<WatchInstalled> {
+        let s = self.session(sid).await?;
+        let refuse = |e: Error| self.refused_as(&s, Category::Command, "watch.install", "server alerts", e);
+        w::validate(setup).map_err(refuse)?;
+        let (chat_id, channel, token) = self.watch_channel(&setup.channel_id).map_err(refuse)?;
+        let target = format!("Telegram: {channel}");
+        progress::step("Checking the bot with Telegram …");
+        let base = self.telegram_base();
+        // A revoked token is caught here, in words, before anything changes on the server.
+        if let Err(e) = nt::telegram_bot(&base, token.as_str()).await {
+            if matches!(e, Error::InvalidInput(_)) {
+                return Err(refuse(e));
+            }
+        }
+        let config = w::config_json(setup, token.as_str(), &chat_id, &channel, &s.profile.name, &base).map_err(refuse)?;
+        let short = std::time::Duration::from_secs(60);
+        progress::step("Preparing the server (Python, folders) …");
+        self.system_exec_quiet(&s, "watch.prepare", &target, w::PREPARE_SCRIPT, std::time::Duration::from_secs(600))
+            .await?
+            .check()?;
+        progress::step("Installing the watcher …");
+        self.system_exec_with(&s, "watch.upload", &target, w::WRITE_SCRIPT, Some(w::WATCH_PY.as_bytes()), short)
+            .await?
+            .check()?;
+        progress::step("Saving its settings …");
+        self.system_exec_with(&s, "watch.configure", &target, w::WRITE_CONFIG, Some(config.as_bytes()), short)
+            .await?
+            .check()?;
+        progress::step("Starting the checks (every minute) …");
+        self.system_exec(&s, "watch.schedule", &target, w::SCHEDULE_SCRIPT, short)
+            .await?
+            .check()?;
+        progress::step("Sending a test message from the server …");
+        let test_error = self.watch_test_inner(&s).await.err().map(|e| e.to_string());
+        Ok(WatchInstalled {
+            status: s.watch_status().await?,
+            test_error,
+        })
+    }
+
+    async fn watch_test_inner(&self, s: &SshSession) -> Result<bool> {
+        let o = self
+            .system_exec(s, "watch.test", "Telegram", w::TEST_COMMAND, std::time::Duration::from_secs(60))
+            .await?;
+        w::parse_test(&o.stdout, &o.stderr)
+    }
+
+    /// A test message from the server. When it arrives, sending that had
+    /// stopped (bot blocked, chat gone) starts again. Returns whether it did.
+    pub async fn watch_test(&self, sid: &str) -> Result<bool> {
+        let s = self.session(sid).await?;
+        self.watch_test_inner(&s).await
+    }
+
+    /// Pause (no checks, no messages) or resume.
+    pub async fn watch_set_active(&self, sid: &str, on: bool) -> Result<WatchStatus> {
+        let s = self.session(sid).await?;
+        let (action, cmd) = if on {
+            ("watch.resume", w::RESUME)
+        } else {
+            ("watch.pause", w::PAUSE)
+        };
+        self.system_exec(&s, action, "server alerts", cmd, std::time::Duration::from_secs(60))
+            .await?
+            .check()?;
+        s.watch_status().await
+    }
+
+    /// Install this Orbital's version of the watcher, keeping its settings.
+    pub async fn watch_update(&self, sid: &str) -> Result<WatchStatus> {
+        let s = self.session(sid).await?;
+        let short = std::time::Duration::from_secs(60);
+        progress::step("Updating the watcher …");
+        self.system_exec_quiet(
+            &s,
+            "watch.prepare",
+            "server alerts",
+            w::PREPARE_SCRIPT,
+            std::time::Duration::from_secs(600),
+        )
+        .await?
+        .check()?;
+        self.system_exec_with(
+            &s,
+            "watch.upload",
+            "server alerts",
+            w::WRITE_SCRIPT,
+            Some(w::WATCH_PY.as_bytes()),
+            short,
+        )
+        .await?
+        .check()?;
+        let st = s.watch_status().await?;
+        if st.active || st.scheduler.as_deref() == Some("none") {
+            self.system_exec(&s, "watch.schedule", "server alerts", w::SCHEDULE_SCRIPT, short)
+                .await?
+                .check()?;
+        }
+        s.watch_status().await
+    }
+
+    /// Remove the watcher, its settings (with the token), state and log.
+    pub async fn watch_remove(&self, sid: &str) -> Result<()> {
+        let s = self.session(sid).await?;
+        self.system_exec(&s, "watch.remove", "server alerts", w::REMOVE, std::time::Duration::from_secs(60))
+            .await?
+            .check()?;
+        Ok(())
+    }
+}

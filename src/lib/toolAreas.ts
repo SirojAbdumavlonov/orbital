@@ -11,7 +11,7 @@ export const AREAS: { id: Area; label: string }[] = [
 ];
 
 export const TOOL_AREA: Record<string, Area> = {
-  checkup: "monitor", logs: "monitor", logsearch: "monitor", logins: "security", processes: "monitor", disks: "monitor", network: "monitor",
+  checkup: "monitor", alerts: "monitor", logs: "monitor", logsearch: "monitor", logins: "security", processes: "monitor", disks: "monitor", network: "monitor",
   stacks: "web", deploy: "web", tunnels: "web", ports: "security",
   backups: "data",
   secaudit: "security", sshkeys: "security", users: "security",

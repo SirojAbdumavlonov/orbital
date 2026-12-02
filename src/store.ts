@@ -16,7 +16,7 @@ export const isSsh = (s: { info: { protocol?: string } }) => (s.info.protocol ??
 export type Tab = "files" | "services" | "monitor" | "terminal" | "activity" | `tool:${string}`;
 
 /** Tabs offered on every server, whatever software it runs. */
-export const ALWAYS_TOOLS = ["checkup", "notes", "logins", "logsearch", "stacks", "agent", "updates", "cleanup", "backups", "deploy", "logs", "tunnels", "ports", "network", "users", "sshkeys", "secaudit", "kernel", "processes", "disks", "packages", "system"];
+export const ALWAYS_TOOLS = ["checkup", "alerts", "notes", "logins", "logsearch", "stacks", "agent", "updates", "cleanup", "backups", "deploy", "logs", "tunnels", "ports", "network", "users", "sshkeys", "secaudit", "kernel", "processes", "disks", "packages", "system"];
 
 export interface OpenFile {
   path: string;

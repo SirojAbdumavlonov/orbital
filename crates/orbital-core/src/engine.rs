@@ -58,7 +58,10 @@ mod ai_calls;
 mod more;
 #[path = "engine_notify.rs"]
 mod notify_calls;
+#[path = "engine_watch.rs"]
+mod watch_calls;
 pub use more::{ConnectionTest, ImageResult};
+pub use watch_calls::WatchInstalled;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -110,6 +113,8 @@ pub struct Engine {
     /// Telegram's Bot API; tests point it at a local stand-in.
     telegram_base: std::sync::RwLock<String>,
     notify_brake: crate::notify::Brake,
+    /// Channels Telegram refuses for good (bot blocked, chat gone, token revoked): skipped until a test gets through.
+    notify_refused: std::sync::Mutex<HashMap<String, String>>,
     /// Where the AI providers are; tests point them at a local stand-in.
     ai_bases: std::sync::RwLock<crate::explain::Bases>,
 }
@@ -183,6 +188,7 @@ impl Engine {
             ai_bases: Default::default(),
             telegram_base: std::sync::RwLock::new("https://api.telegram.org".into()),
             notify_brake: Default::default(),
+            notify_refused: Default::default(),
         }
     }
 

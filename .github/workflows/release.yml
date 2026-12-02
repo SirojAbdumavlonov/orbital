@@ -51,6 +51,10 @@ jobs:
     runs-on: macos-latest
     outputs:
       release_id: ${{ steps.build.outputs.releaseId }}
+      # tauri-action rewrites latest.json's notes in every job that adds to
+      # it, so the later jobs must pass the same notes or the app's update
+      # dialog shows none (1.15.0 and 1.16.0 had empty notes).
+      notes: ${{ steps.prep.outputs.notes }}
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
@@ -202,6 +206,7 @@ jobs:
           ORBITAL_STATS_URL: ${{ vars.ORBITAL_STATS_URL || secrets.ORBITAL_STATS_URL }}
         with:
           releaseId: ${{ needs.macos.outputs.release_id }}
+          releaseBody: ${{ needs.macos.outputs.notes }}
           owner: ${{ steps.prep.outputs.owner }}
           repo: ${{ steps.prep.outputs.repo }}
           includeUpdaterJson: true
@@ -251,6 +256,7 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: 1
         with:
           releaseId: ${{ needs.macos.outputs.release_id }}
+          releaseBody: ${{ needs.macos.outputs.notes }}
           owner: ${{ steps.prep.outputs.owner }}
           repo: ${{ steps.prep.outputs.repo }}
           includeUpdaterJson: true

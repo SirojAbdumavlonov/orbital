@@ -232,6 +232,10 @@ async fn alerts_reach_telegram_and_email_and_secrets_stay_in_the_vault() {
     assert!(r[0].ok, "{r:?}");
     assert_eq!(sent.lock().unwrap().len(), 2);
     assert!(mails.lock().unwrap().is_empty());
+    // A channel the server's own watcher sends to is left out (no double alerts).
+    let skip = vec![r[0].channel_id.clone()];
+    assert!(engine.send_alert_skipping(&health, &skip).await.is_empty());
+    assert_eq!(sent.lock().unwrap().len(), 2);
 
     // An uptime alert goes to both; the email has the subject and the text.
     let down = Alert {
@@ -362,4 +366,59 @@ async fn a_flood_is_held_back() {
     let held = engine.send_alert(&a).await;
     assert!(!held[0].ok && held[0].error.as_deref().unwrap().contains("held back"));
     assert_eq!(sent.lock().unwrap().len(), orbital_core::notify::MAX_PER_HOUR);
+}
+
+/// A chat that blocked the bot: one try, then nothing until a test arrives.
+#[tokio::test]
+async fn a_blocked_chat_is_not_tried_again_until_a_test_arrives() {
+    let blocked = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let tries = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (b, t) = (blocked.clone(), tries.clone());
+    let base = serve(Arc::new(move |_m, path, _h, _body| {
+        if path.ends_with("/sendMessage") {
+            t.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if b.load(std::sync::atomic::Ordering::SeqCst) {
+                return (
+                    403,
+                    json!({ "ok": false, "error_code": 403, "description": "Forbidden: bot was blocked by the user" }),
+                );
+            }
+        }
+        (200, json!({ "ok": true, "result": { "message_id": 1 } }))
+    }))
+    .await;
+    let engine = Engine::new(Arc::new(Database::in_memory().unwrap()), Arc::new(MemoryStore::default()));
+    engine.set_telegram_base(&base);
+    let ch = engine
+        .save_notify_channel(
+            None,
+            &input(
+                "Phone",
+                vec![AlertKind::Health],
+                ChannelConfig::Telegram {
+                    chat_id: "100200300".into(),
+                    chat_name: "Alex".into(),
+                },
+                TOKEN,
+            ),
+        )
+        .unwrap();
+    let a = Alert {
+        kind: AlertKind::Health,
+        level: Level::Bad,
+        title: "web-1 needs attention".into(),
+        body: String::new(),
+    };
+    let r = engine.send_alert(&a).await;
+    assert!(!r[0].ok && r[0].error.as_deref().unwrap().contains("blocked"), "{r:?}");
+    let r = engine.send_alert(&a).await;
+    assert!(!r[0].ok && r[0].error.as_deref().unwrap().contains("click Test"), "{r:?}");
+    assert_eq!(tries.load(std::sync::atomic::Ordering::SeqCst), 1, "a blocked chat was tried again");
+    // Still blocked: the test says so, and sending stays off.
+    assert!(engine.test_notify_channel(&ch.id).await.is_err());
+    assert!(!engine.send_alert(&a).await[0].ok);
+    // Unblocked: the test arrives and alerts flow again.
+    blocked.store(false, std::sync::atomic::Ordering::SeqCst);
+    engine.test_notify_channel(&ch.id).await.unwrap();
+    assert!(engine.send_alert(&a).await[0].ok);
 }

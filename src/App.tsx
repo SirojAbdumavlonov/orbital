@@ -46,6 +46,7 @@ import { useGuideTracking } from "./lib/guide";
 // one static import anywhere puts it back into what every launch loads.
 const ActivityView = lazyView(() => import("./views/ActivityView").then((m) => m.ActivityView));
 const AgentView = lazyView(() => import("./views/AgentView").then((m) => m.AgentView));
+const ServerAlertsView = lazyView(() => import("./views/ServerAlertsView").then((m) => m.ServerAlertsView));
 const ApacheView = lazyView(() => import("./views/WebServerViews").then((m) => m.ApacheView));
 const BackupsView = lazyView(() => import("./views/BackupsView").then((m) => m.BackupsView));
 const CertbotView = lazyView(() => import("./views/CertbotView").then((m) => m.CertbotView));
@@ -114,6 +115,7 @@ const TOOL_VIEWS: Record<string, (p: { s: SessionState }) => JSX.Element> = {
   updates: UpdatesView,
   cleanup: CleanupView,
   agent: AgentView,
+  alerts: ServerAlertsView,
   docker: DockerView,
   nginx: NginxView,
   ufw: FirewallView,

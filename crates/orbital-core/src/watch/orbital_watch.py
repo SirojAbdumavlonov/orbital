@@ -1,0 +1,1027 @@
+#!/usr/bin/env python3
+"""Orbital server alerts: checks this server every minute and messages you
+on Telegram when something needs attention, and again when it's fine.
+
+It runs on the server itself, so alerts arrive while Orbital is closed and
+your computer is off. It is one file using only Python's standard library
+(3.6 or newer): no packages, no daemon. A systemd timer (or cron) starts
+`watch.py run` once a minute; each run takes well under a second.
+
+Installed by Orbital:
+  /opt/orbital-watch/watch.py         this file
+  /etc/orbital-watch/config.json      bot token, chat, checks (root only)
+  /var/lib/orbital-watch/state.json   what was already reported, unsent messages
+  /var/log/orbital-watch.log          what it did, one JSON line each (never the token)
+
+Sending is careful:
+  * A problem is reported once, after it lasted (a load spike is not an
+    alert), and once more when it's fixed. Everything found in one run goes
+    out as one message, and at most 20 messages leave in an hour.
+  * Messages that can't be sent wait (up to a day) and are retried with
+    growing pauses; Telegram's "too many requests" wait is respected.
+  * If you blocked the bot, deleted the chat, removed the bot from the group
+    or revoked its token, it stops sending at once (no retries against a
+    door that is closed) and says why in Orbital. "Send a test message" in
+    Orbital starts it again once that's fixed.
+"""
+
+import fcntl
+import json
+import os
+import re
+import socket
+import ssl
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+VERSION = "1.0.0"
+
+# Tests point everything at a scratch folder; the installed service never sets this.
+_BASE = os.environ.get("ORBITAL_WATCH_DIR")
+CONFIG = (_BASE or "/etc/orbital-watch") + "/config.json"
+STATE_DIR = _BASE or "/var/lib/orbital-watch"
+STATE = STATE_DIR + "/state.json"
+# A copy in memory (tmpfs) for when the disk is too full to save the state:
+# without it, every run would report the same problems again.
+RUN_DIR = (_BASE + "/run") if _BASE else "/run/orbital-watch"
+LOG = (_BASE + "/watch.log") if _BASE else "/var/log/orbital-watch.log"
+
+HTTP_TIMEOUT = 15
+RUN_BUDGET = 40  # seconds a run may spend sending (the timer allows 55)
+MAX_PER_HOUR = 20
+OUTBOX_MAX = 20
+OUTBOX_TTL = 24 * 3600
+LATE_AFTER = 120  # a message sent later than this says when it was noticed
+RECOVER_CHECKS = 3
+FLAP_WINDOW = 30 * 60
+FLAP_EXTRA = 3
+LOG_MAX = 512 * 1024
+CERT_WARN_DAYS = 14
+CERT_BAD_DAYS = 3
+
+# Checks in a row before a problem is reported.
+NEED = {"disk": 2, "inode": 2, "memory": 3, "load": 5, "service": 1, "container": 2, "cert": 1}
+
+DEFAULT_CHECKS = {"disk": True, "memory": True, "load": True, "services": True, "containers": True, "restart": True, "certificates": True}
+DEFAULT_THRESHOLDS = {"diskWarn": 85, "diskBad": 95, "memWarn": 90, "memBad": 95, "loadWarn": 1.2, "loadBad": 2.0}
+
+IGNORED_FS = re.compile(r"^(tmpfs|devtmpfs|overlay|squashfs|iso9660|udf|efivarfs|ramfs|nsfs|autofs|proc|sysfs|cgroup2?|fuse\..*)$")
+
+# Telegram refusals that won't change by trying again: sending stops until
+# the owner fixes it and sends a test message from Orbital.
+STOP_KINDS = ("blocked", "deactivated", "removed", "not_started", "forbidden", "token", "chat")
+
+# ---------------------------------------------------------------- small helpers
+
+
+def now():
+    return time.time()
+
+
+_TOKEN = [None]
+
+
+def scrub(text):
+    """Never let the bot token reach a log, the status or Orbital."""
+    text = str(text)
+    if _TOKEN[0]:
+        text = text.replace(_TOKEN[0], "<token>")
+    return re.sub(r"bot[0-9]{5,15}:[A-Za-z0-9_-]{20,}", "bot<token>", text)
+
+
+def log(event, **fields):
+    rec = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "event": event}
+    rec.update(fields)
+    line = scrub(json.dumps(rec, ensure_ascii=False))
+    try:
+        if os.path.exists(LOG) and os.path.getsize(LOG) > LOG_MAX:
+            with open(LOG, "rb") as f:
+                f.seek(-LOG_MAX // 2, 2)
+                tail = f.read().split(b"\n", 1)[-1]
+            with open(LOG, "wb") as f:
+                f.write(tail)
+        with open(LOG, "a") as f:
+            f.write(line + "\n")
+    except OSError:
+        # A full disk: the journal still gets it.
+        sys.stderr.write(line + "\n")
+
+
+def write_json(path, data, mode=0o600):
+    """Atomic: a crash or a full disk leaves the old file, never half of one."""
+    d = os.path.dirname(path)
+    if not os.path.isdir(d):
+        os.makedirs(d, 0o700)
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+        with os.fdopen(fd, "w") as f:
+            json.dump(data, f, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.rename(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def read_json(path):
+    with open(path) as f:
+        return json.load(f)
+
+
+def run(args, timeout=15):
+    """(exit code, stdout) of a command; (None, error) if it's missing or hangs."""
+    try:
+        p = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout)
+        return p.returncode, p.stdout if p.returncode == 0 else (p.stderr or p.stdout)
+    except FileNotFoundError:
+        return None, "missing"
+    except subprocess.TimeoutExpired:
+        return None, "timed out after %ds" % timeout
+    except OSError as e:
+        return None, str(e)
+
+
+def human(n):
+    n = float(n)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if n < 1024 or unit == "TB":
+            return ("%.0f %s" if n >= 10 or unit == "B" else "%.1f %s") % (n, unit)
+        n /= 1024
+
+
+def ago(seconds):
+    m = int(seconds // 60)
+    if m < 60:
+        return "%d min" % max(1, m)
+    if m < 48 * 60:
+        return "%d h" % (m // 60)
+    return "%d days" % (m // 1440)
+
+
+# ---------------------------------------------------------------- config and state
+
+
+class ConfigError(Exception):
+    pass
+
+
+def load_config():
+    try:
+        cfg = read_json(CONFIG)
+    except FileNotFoundError:
+        raise ConfigError("the settings file %s is missing: set the alerts up again in Orbital" % CONFIG)
+    except (OSError, ValueError) as e:
+        raise ConfigError("the settings file %s can't be read (%s): set the alerts up again in Orbital" % (CONFIG, e))
+    if not isinstance(cfg, dict) or not cfg.get("token") or not str(cfg.get("chat_id", "")).strip():
+        raise ConfigError("the settings file has no bot token or chat: set the alerts up again in Orbital")
+    _TOKEN[0] = cfg["token"]
+    checks = dict(DEFAULT_CHECKS)
+    checks.update(cfg.get("checks") or {})
+    th = dict(DEFAULT_THRESHOLDS)
+    th.update(cfg.get("thresholds") or {})
+    cfg["checks"], cfg["thresholds"] = checks, th
+    cfg.setdefault("server", socket.gethostname())
+    cfg.setdefault("api_base", "https://api.telegram.org")
+    return cfg
+
+
+def save_config(cfg):
+    write_json(CONFIG, cfg)
+
+
+def fresh_state():
+    return {
+        "keys": {},  # problem key -> {seen, gone, level, alerted, text, label}
+        "recovered": {},  # key -> when it last recovered (flapping brake)
+        "outbox": [],  # [{text, at}]
+        "sent": [],  # send times in the last hour
+        "held": 0,  # messages not sent because of the hourly brake
+        "dropped": 0,  # messages given up on (too old, or the outbox was full)
+        "delivery": {"state": "ok"},
+        "boot_id": None,
+        "last_run": None,
+        "last_sent": None,
+        "check_errors": {},
+        "ipv4_until": 0,
+    }
+
+
+def load_state():
+    """The newest readable state, from the disk or the memory copy. A damaged
+    file is set aside, never fatal."""
+    best = None
+    for path in (STATE, RUN_DIR + "/state.json"):
+        try:
+            s = read_json(path)
+            if isinstance(s, dict) and (best is None or s.get("saved_at", 0) > best.get("saved_at", 0)):
+                best = s
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError) as e:
+            log("state_damaged", file=path, error=str(e))
+            try:
+                os.rename(path, path + ".bad")
+            except OSError:
+                pass
+    state = fresh_state()
+    if best:
+        state.update(best)
+    return state
+
+
+def save_state(state):
+    state["saved_at"] = now()
+    try:
+        write_json(STATE, state)
+        try:
+            os.unlink(RUN_DIR + "/state.json")
+        except OSError:
+            pass
+        return True
+    except OSError as e:
+        try:
+            write_json(RUN_DIR + "/state.json", state)
+            log("state_in_memory", error=str(e))
+            return True
+        except OSError as e2:
+            log("state_not_saved", error=str(e2))
+            return False
+
+
+# ---------------------------------------------------------------- what is wrong
+
+
+def disk_problems(th):
+    """(problems, error). Local file systems only: a hung network mount must not hang the check."""
+    code, out = run(["df", "-P", "-T", "-l", "-k"])
+    if code != 0:
+        # BusyBox and other small df's: no types, so only /dev/… file systems count.
+        code, plain = run(["df", "-P", "-k"])
+        if code != 0:
+            return {}, "df: %s" % (out or plain).strip()[:200]
+        out = "\n".join(
+            [plain.splitlines()[0]]
+            + [" ".join([l.split()[0], "disk"] + l.split()[1:]) for l in plain.splitlines()[1:] if l.startswith("/dev/")]
+        )
+    found = {}
+    for line in out.splitlines()[1:]:
+        f = line.split()
+        if len(f) < 7 or not f[2].isdigit():
+            continue
+        fstype, total, used, avail = f[1], int(f[2]) * 1024, int(f[3]) * 1024, int(f[4]) * 1024
+        mount = " ".join(f[6:])
+        if IGNORED_FS.match(fstype) or mount.startswith("/snap/") or total < 64 * 1024 * 1024 or used + avail == 0:
+            continue
+        pct = round(100.0 * used / (used + avail))
+        level = "bad" if pct >= th["diskBad"] else "warn" if pct >= th["diskWarn"] else None
+        if level:
+            found["disk:" + mount] = (level, "Disk %s is %d%% full (%s free)" % (mount, pct, human(avail)), "Disk " + mount)
+    code, out = run(["df", "-P", "-T", "-l", "-i"])
+    if code == 0:
+        for line in out.splitlines()[1:]:
+            f = line.split()
+            if len(f) < 7 or not f[2].isdigit() or int(f[2]) == 0 or IGNORED_FS.match(f[1]):
+                continue
+            mount = " ".join(f[6:])
+            if mount.startswith("/snap/"):
+                continue
+            pct = round(100.0 * int(f[3]) / int(f[2]))
+            if pct >= 95:
+                found["inode:" + mount] = ("bad", "Disk %s has almost no room for new files (%d%% of its file entries used)" % (mount, pct), "Files on " + mount)
+    return found, None
+
+
+def memory_problem(th):
+    info = {}
+    with open("/proc/meminfo") as f:
+        for line in f:
+            k, _, v = line.partition(":")
+            info[k] = int(v.split()[0]) * 1024
+    total = info.get("MemTotal", 0)
+    avail = info.get("MemAvailable", info.get("MemFree", 0) + info.get("Buffers", 0) + info.get("Cached", 0))
+    if total <= 0:
+        return {}
+    used = 100.0 - 100.0 * avail / total
+    if used >= th["memBad"]:
+        return {"memory": ("bad", "Memory is %d%% used (%s available)" % (round(used), human(avail)), "Memory")}
+    return {}
+
+
+def load_problem(th):
+    with open("/proc/loadavg") as f:
+        load = float(f.read().split()[0])
+    cores = os.cpu_count() or 1
+    if load / cores >= th["loadBad"]:
+        return {"load": ("bad", "Load %.1f on %d cores for 5 minutes" % (load, cores), "Load")}
+    return {}
+
+
+def failed_services():
+    if not os.path.isdir("/run/systemd/system"):
+        return {}, None
+    code, out = run(["systemctl", "list-units", "--state=failed", "--no-legend", "--plain", "--no-pager"])
+    if code is None:
+        return {}, "systemctl: " + out
+    found = {}
+    for line in out.splitlines():
+        parts = line.replace("●", " ").replace("*", " ").split()
+        if parts and "." in parts[0]:
+            unit = parts[0]
+            name = unit[:-8] if unit.endswith(".service") else unit
+            found["service:" + unit] = ("bad", "%s failed" % name, name)
+    return found, None
+
+
+def container_problems():
+    if not any(os.path.exists(p + "/docker") for p in ("/usr/bin", "/usr/local/bin", "/bin", "/snap/bin")):
+        return {}, None
+    code, out = run(["docker", "ps", "-a", "--format", "{{.Names}}\t{{.State}}\t{{.Status}}"], timeout=20)
+    if code != 0:
+        return {}, "docker: %s" % (out or "").strip()[:200]
+    found = {}
+    for line in out.splitlines():
+        f = line.split("\t")
+        if len(f) < 3:
+            continue
+        name, st, status = f[0], f[1], f[2]
+        if st == "restarting":
+            found["container:" + name] = ("bad", "Container %s keeps restarting" % name, "Container " + name)
+        elif "(unhealthy)" in status:
+            found["container:" + name] = ("bad", "Container %s is unhealthy" % name, "Container " + name)
+        elif st == "dead":
+            found["container:" + name] = ("bad", "Container %s is dead" % name, "Container " + name)
+    return found, None
+
+
+def cert_problems(at):
+    """Let's Encrypt certificates close to expiry: certbot renews 30 days
+    ahead, so two weeks left means renewing keeps failing."""
+    live = "/etc/letsencrypt/live"
+    if not os.path.isdir(live):
+        return {}, None
+    found = {}
+    for name in sorted(os.listdir(live)):
+        path = os.path.join(live, name, "cert.pem")
+        if not os.path.isfile(path):
+            continue
+        try:
+            end = ssl.cert_time_to_seconds(ssl._ssl._test_decode_cert(path)["notAfter"])
+        except Exception:  # an unreadable certificate isn't worth an alert
+            continue
+        days = int((end - at) // 86400)
+        if days < CERT_WARN_DAYS:
+            level = "bad" if days < CERT_BAD_DAYS else "warn"
+            when = "has expired" if days < 0 else "expires today" if days == 0 else "expires in %d day%s" % (days, "" if days == 1 else "s")
+            found["cert:" + name] = (
+                level,
+                "Certificate %s %s: renewing it seems to fail (sudo certbot renew --cert-name %s shows why; if it's no longer used, remove it with certbot delete)" % (name, when, name),
+                "Certificate " + name,
+            )
+    return found, None
+
+
+def collect(cfg, at):
+    """(problems {key: (level, text, label)}, kinds that couldn't be checked {kind: error})."""
+    checks, th = cfg["checks"], cfg["thresholds"]
+    problems, errors = {}, {}
+
+    def guard(kind, fn):
+        try:
+            res = fn()
+        except Exception as e:  # one broken check must not stop the others
+            errors[kind] = "%s: %s" % (type(e).__name__, e)
+            return
+        found, err = res if isinstance(res, tuple) else (res, None)
+        if err:
+            errors[kind] = err
+        problems.update(found)
+
+    if checks.get("disk"):
+        guard("disk", lambda: disk_problems(th))
+    if checks.get("memory"):
+        guard("memory", lambda: memory_problem(th))
+    if checks.get("load"):
+        guard("load", lambda: load_problem(th))
+    if checks.get("services"):
+        guard("service", failed_services)
+    if checks.get("containers"):
+        guard("container", container_problems)
+    if checks.get("certificates"):
+        guard("cert", lambda: cert_problems(at))
+    if "disk" in errors:
+        errors["inode"] = errors["disk"]
+    return problems, errors
+
+
+def boot_facts():
+    with open("/proc/sys/kernel/random/boot_id") as f:
+        boot = f.read().strip()
+    with open("/proc/uptime") as f:
+        up = float(f.read().split()[0])
+    return boot, up
+
+
+# ---------------------------------------------------------------- deciding what to say
+
+
+def kind_of(key):
+    return key.split(":", 1)[0]
+
+
+def step(state, problems, errors, at, server, restarted=None):
+    """Updates the per-problem state; returns the message to send now, or None. Pure."""
+    keys = state["keys"]
+    recovered = {k: t for k, t in state["recovered"].items() if at - t < FLAP_WINDOW}
+    new, worse, fixed = [], [], []
+    for key, (level, text, label) in sorted(problems.items()):
+        st = keys.get(key) or {"seen": 0, "gone": 0, "alerted": None}
+        st["seen"] += 1
+        st["gone"] = 0
+        st.update(level=level, text=text, label=label)
+        need = NEED.get(kind_of(key), 2) + (FLAP_EXTRA if key in recovered else 0)
+        if st["seen"] >= need:
+            if st["alerted"] is None:
+                new.append((level, text))
+                st["alerted"] = level
+            elif st["alerted"] == "warn" and level == "bad":
+                worse.append(text)
+                st["alerted"] = level
+        keys[key] = st
+    for key in list(keys):
+        if key in problems or kind_of(key) in errors:
+            continue  # still there, or couldn't be checked this time
+        st = keys[key]
+        if not st.get("alerted"):
+            del keys[key]
+            continue
+        st["gone"] = st.get("gone", 0) + 1
+        if st["gone"] >= RECOVER_CHECKS:
+            fixed.append(st.get("label") or key.split(":", 1)[-1])
+            recovered[key] = at
+            del keys[key]
+    state["recovered"] = recovered
+
+    parts = []
+    if restarted:
+        parts.append(restarted)
+    if new or worse:
+        icon = "\U0001F534" if worse or any(l == "bad" for l, _ in new) else "\U0001F7E0"
+        lines = ["%s %s needs attention" % (icon, server)]
+        lines += ["• " + t for _, t in new]
+        lines += ["• Worse: " + t for t in worse]
+        parts.append("\n".join(lines))
+    if fixed:
+        still = [st["text"] for st in keys.values() if st.get("alerted")]
+        lines = ["✅ %s: fixed" % server] + ["• %s is fine again" % f for f in fixed]
+        if still:
+            lines.append("Still open: " + "; ".join(still[:3]) + (" and %d more" % (len(still) - 3) if len(still) > 3 else ""))
+        parts.append("\n".join(lines))
+    if not parts:
+        return None
+    return "\n\n".join(parts) + "\n— Orbital server alerts"
+
+
+def restart_text(server, uptime):
+    return "\U0001F501 %s restarted (up again for %s). If you didn't restart it, check its logs." % (server, ago(uptime))
+
+
+def queue(state, text, at):
+    """Adds a message to the outbox, unless the hourly brake is on."""
+    state["sent"] = [t for t in state["sent"] if at - t < 3600]
+    if len(state["sent"]) + len(state["outbox"]) >= MAX_PER_HOUR:
+        state["held"] = state.get("held", 0) + 1
+        log("held_back", reason="more than %d messages in an hour" % MAX_PER_HOUR)
+        return
+    held = state.get("held", 0)
+    if held:
+        text += "\n(%d more alert%s held back in the last hour to avoid flooding you.)" % (held, "" if held == 1 else "s")
+        state["held"] = 0
+    state["outbox"].append({"text": text, "at": at})
+    while len(state["outbox"]) > OUTBOX_MAX:
+        state["outbox"].pop(0)
+        state["dropped"] = state.get("dropped", 0) + 1
+
+
+# ---------------------------------------------------------------- Telegram
+
+
+def classify_reply(status, body):
+    """(kind, detail) for Telegram's answer. Pure; the selftest feeds it real replies."""
+    body = body if isinstance(body, dict) else {}
+    if status == 200 and body.get("ok"):
+        return "ok", ""
+    desc = str(body.get("description") or "")
+    low = desc.lower()
+    params = body.get("parameters") or {}
+    if params.get("migrate_to_chat_id"):
+        return "migrated", str(params["migrate_to_chat_id"])
+    if status == 429 or params.get("retry_after"):
+        try:
+            wait = int(params.get("retry_after") or 30)
+        except (TypeError, ValueError):
+            wait = 30
+        return "rate", max(1, min(wait, 3600))
+    if status in (401, 404):
+        return "token", "Telegram no longer accepts the bot token (it was revoked or regenerated in @BotFather)"
+    if status == 403:
+        if "blocked by the user" in low:
+            return "blocked", "the bot was blocked in Telegram"
+        if "deactivated" in low:
+            return "deactivated", "the Telegram account the alerts went to was deleted"
+        if "kicked" in low or "not a member" in low or "removed" in low:
+            return "removed", "the bot was removed from the group or channel"
+        if "initiate" in low:
+            return "not_started", "the chat with the bot was never started (open the bot in Telegram and tap Start)"
+        return "forbidden", "Telegram refused to deliver: " + desc
+    if status == 400:
+        if "chat not found" in low:
+            return "chat", "Telegram doesn't know the chat any more (it was deleted, or the bot isn't in it)"
+        if "not enough rights" in low or "have no rights" in low or "need administrator rights" in low:
+            return "removed", "the bot isn't allowed to post in that group or channel"
+        return "bad_message", desc or "bad request"
+    if status >= 500:
+        return "server", "Telegram had a problem on its side (%d)" % status
+    return "server", "Telegram answered %d: %s" % (status, desc or "no details")
+
+
+def classify_error(error):
+    """(kind, words) for a send that got no answer from Telegram."""
+    text = scrub(error)
+    reason = getattr(error, "reason", None)
+    if isinstance(error, (socket.timeout, TimeoutError)) or isinstance(reason, (socket.timeout, TimeoutError)) or "timed out" in text:
+        return "timeout", "Telegram didn't answer in time"
+    if isinstance(reason, socket.gaierror) or "Name or service not known" in text or "name resolution" in text or "nodename nor servname" in text:
+        return "dns", "this server can't look up api.telegram.org (its DNS isn't answering)"
+    if "CERTIFICATE" in text or "SSL" in text:
+        hint = " This server's clock looks wrong." if time.gmtime().tm_year < 2025 else " Its CA certificates may be missing (install the ca-certificates package)."
+        return "tls", "the secure connection to Telegram couldn't be verified." + hint
+    if "refused" in text.lower():
+        return "network", "the connection to Telegram was refused (a firewall or proxy on the way?)"
+    return "network", "this server couldn't reach Telegram (%s)" % text[:200]
+
+
+_getaddrinfo = socket.getaddrinfo
+_IPV4 = [False]
+
+
+def _getaddrinfo_v4(host, *args, **kwargs):
+    res = _getaddrinfo(host, *args, **kwargs)
+    if _IPV4[0]:
+        return [r for r in res if r[0] == socket.AF_INET] or res
+    return res
+
+
+socket.getaddrinfo = _getaddrinfo_v4
+
+
+def telegram_send(cfg, text):
+    """One sendMessage. (kind, detail): see classify_reply / classify_error."""
+    url = "%s/bot%s/sendMessage" % (cfg["api_base"].rstrip("/"), cfg["token"])
+    data = json.dumps({"chat_id": cfg["chat_id"], "text": text[:4000], "disable_web_page_preview": True}).encode()
+    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", "User-Agent": "orbital-watch/" + VERSION})
+    try:
+        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as r:
+            status, raw = r.status, r.read()
+    except urllib.error.HTTPError as e:
+        status = e.code
+        try:
+            raw = e.read()
+        except Exception:
+            raw = b""
+    except Exception as e:  # no answer at all
+        return classify_error(e)
+    try:
+        body = json.loads(raw.decode("utf-8", "replace") or "{}")
+    except ValueError:
+        body = {}
+    return classify_reply(status, body)
+
+
+def backoff(fails):
+    return min(1800, 60 * 2 ** max(0, fails - 1))
+
+
+def deliver(state, cfg, at, send=telegram_send, deadline=None):
+    """Sends what's waiting, oldest first, stopping at the first failure."""
+    d = state["delivery"]
+    deadline = deadline or at + RUN_BUDGET
+    if d.get("state") == "stopped":
+        return
+    if at < d.get("next_try", 0):
+        return
+    keep = [m for m in state["outbox"] if at - m["at"] < OUTBOX_TTL]
+    if len(keep) < len(state["outbox"]):
+        state["dropped"] = state.get("dropped", 0) + len(state["outbox"]) - len(keep)
+        log("dropped", count=len(state["outbox"]) - len(keep), reason="older than a day")
+    state["outbox"] = keep
+    _IPV4[0] = state.get("ipv4_until", 0) > at
+    migrations = 0
+    while state["outbox"] and time.time() < deadline:
+        msg = state["outbox"][0]
+        text = msg["text"]
+        late = at - msg["at"]
+        if late > LATE_AFTER:
+            text = "⏱ Noticed %s ago, sent late:\n%s" % (ago(late), text)
+        kind, detail = send(cfg, text)
+        if kind == "ok":
+            state["outbox"].pop(0)
+            state["sent"].append(at)
+            state["last_sent"] = at
+            if d.get("state") != "ok":
+                log("delivery_back", after=d.get("reason"))
+            state["delivery"] = d = {"state": "ok"}
+            log("sent", chars=len(text))
+            continue
+        if kind == "migrated" and migrations < 2:
+            migrations += 1
+            log("chat_moved", detail="the group became a supergroup; using its new id")
+            cfg["chat_id"] = detail
+            try:
+                save_config(cfg)
+            except OSError as e:
+                log("config_not_saved", error=str(e))
+            continue
+        if kind in STOP_KINDS or kind == "migrated":
+            dropped = len(state["outbox"])
+            state["outbox"] = []
+            state["dropped"] = state.get("dropped", 0) + dropped
+            state["delivery"] = {"state": "stopped", "reason": kind, "words": scrub(detail), "since": at}
+            log("stopped", reason=kind, words=scrub(detail), dropped=dropped)
+            return
+        if kind == "rate":
+            d.update(state="retrying", reason="rate", words="Telegram asked to wait %ds (too many messages)" % detail, next_try=at + detail)
+            d.setdefault("since", at)
+            log("rate_limited", wait=detail)
+            return
+        if kind == "bad_message":
+            state["outbox"].pop(0)
+            state["dropped"] = state.get("dropped", 0) + 1
+            log("message_refused", words=scrub(detail))
+            continue
+        # timeout, dns, tls, network, server: try again later, waiting longer each time
+        fails = d.get("fails", 0) + 1
+        if kind == "timeout" and fails >= 2:
+            state["ipv4_until"] = at + 86400  # a stalled IPv6 route: IPv4 for a day
+        d.update(state="retrying", reason=kind, words=scrub(detail), fails=fails, next_try=at + backoff(fails) - 5)
+        d.setdefault("since", at)
+        log("send_failed", reason=kind, words=scrub(detail), retry_in=backoff(fails))
+        return
+
+
+# ---------------------------------------------------------------- commands
+
+
+class Lock:
+    """One run at a time (a slow run and the next minute's must not both send)."""
+
+    def __init__(self, wait):
+        self.wait, self.fd = wait, None
+
+    def __enter__(self):
+        if not os.path.isdir(RUN_DIR):
+            os.makedirs(RUN_DIR, 0o700)
+        self.fd = os.open(RUN_DIR + "/lock", os.O_RDWR | os.O_CREAT, 0o600)
+        end = time.time() + self.wait
+        while True:
+            try:
+                fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return True
+            except OSError:
+                if time.time() >= end:
+                    return False
+                time.sleep(0.5)
+
+    def __exit__(self, *a):
+        os.close(self.fd)
+
+
+def cmd_run():
+    with Lock(0) as got:
+        if not got:
+            return 0  # the previous run is still going
+        try:
+            cfg = load_config()
+        except ConfigError as e:
+            log("config_error", error=str(e))
+            print(str(e), file=sys.stderr)
+            return 2
+        state = load_state()
+        at = now()
+        restarted = None
+        try:
+            boot, up = boot_facts()
+            if state.get("boot_id") and state["boot_id"] != boot:
+                log("restarted", uptime=int(up))
+                if cfg["checks"].get("restart"):
+                    restarted = restart_text(cfg["server"], up)
+            state["boot_id"] = boot
+        except (OSError, ValueError, IndexError):
+            pass
+        problems, errors = collect(cfg, at)
+        for kind, err in errors.items():
+            if state["check_errors"].get(kind) != err:
+                log("check_failed", check=kind, error=scrub(err))
+        state["check_errors"] = errors
+        text = step(state, problems, errors, at, cfg["server"], restarted)
+        if text:
+            log("alert", lines=text.count("•"))
+            queue(state, text, at)
+        state["last_run"] = at
+        save_state(state)  # before sending: a crash mid-send must not report twice
+        deliver(state, cfg, at)
+        save_state(state)
+    return 0
+
+
+def cmd_test():
+    """Sends a test message now. When it arrives, stopped sending starts again
+    (the owner fixed what was wrong), with a fresh line about what is open."""
+    with Lock(30) as got:
+        if not got:
+            print(json.dumps({"error": "a check is running right now; try again in a minute"}))
+            return 1
+        try:
+            cfg = load_config()
+        except ConfigError as e:
+            print(json.dumps({"error": str(e), "kind": "config"}))
+            return 1
+        state = load_state()
+        open_now = [st["text"] for st in state["keys"].values() if st.get("alerted")]
+        text = "✅ Test from Orbital: alerts about %s will arrive here, even while Orbital is closed." % cfg["server"]
+        if open_now:
+            text += "\nOpen right now:\n" + "\n".join("• " + t for t in open_now[:8])
+        kind, detail = telegram_send(cfg, text)
+        if kind == "migrated":
+            cfg["chat_id"] = detail
+            save_config(cfg)
+            kind, detail = telegram_send(cfg, text)
+        if kind == "ok":
+            was = state["delivery"].get("state")
+            if was == "stopped":
+                log("resumed", after=state["delivery"].get("reason"))
+            # Whatever waited is in the summary above; stale copies aren't sent.
+            state["outbox"] = []
+            state["delivery"] = {"state": "ok"}
+            state["last_sent"] = now()
+            state["sent"].append(now())
+            log("test_sent")
+            save_state(state)
+            print(json.dumps({"ok": True, "resumed": was == "stopped"}))
+            return 0
+        words = detail if isinstance(detail, str) else "Telegram asked to wait %ss" % detail
+        log("test_failed", reason=kind, words=scrub(words))
+        if kind in STOP_KINDS and state["delivery"].get("state") != "stopped":
+            state["delivery"] = {"state": "stopped", "reason": kind, "words": scrub(words), "since": now()}
+            save_state(state)
+        print(json.dumps({"error": scrub(words), "kind": kind}))
+        return 1
+
+
+def cmd_status():
+    out = {"version": VERSION}
+    try:
+        cfg = load_config()
+        out.update(server=cfg["server"], channel=cfg.get("channel"), channelId=cfg.get("channel_id"), checks=cfg["checks"], thresholds=cfg["thresholds"])
+    except ConfigError as e:
+        out["configError"] = str(e)
+    st = load_state()
+    out.update(
+        delivery=st["delivery"],
+        outbox=len(st["outbox"]),
+        held=st.get("held", 0),
+        dropped=st.get("dropped", 0),
+        lastRun=st.get("last_run"),
+        lastSent=st.get("last_sent"),
+        checkErrors=st.get("check_errors", {}),
+        problems=[{"key": k, "level": v.get("level"), "text": v.get("text"), "alerted": bool(v.get("alerted"))} for k, v in sorted(st["keys"].items())],
+        now=now(),
+    )
+    print(scrub(json.dumps(out, ensure_ascii=False)))
+    return 0
+
+
+# ---------------------------------------------------------------- selftest
+
+
+def selftest():
+    import tempfile
+
+    global CONFIG, STATE_DIR, STATE, RUN_DIR, LOG
+    tmp = tempfile.mkdtemp()
+    CONFIG, STATE_DIR, STATE, RUN_DIR, LOG = tmp + "/config.json", tmp, tmp + "/state.json", tmp + "/run", tmp + "/watch.log"
+    T0 = 1_800_000_000.0
+
+    # Telegram's real answers are told apart.
+    assert classify_reply(200, {"ok": True, "result": {}}) == ("ok", "")
+    assert classify_reply(403, {"ok": False, "error_code": 403, "description": "Forbidden: bot was blocked by the user"})[0] == "blocked"
+    assert classify_reply(403, {"ok": False, "description": "Forbidden: user is deactivated"})[0] == "deactivated"
+    assert classify_reply(403, {"ok": False, "description": "Forbidden: bot was kicked from the supergroup chat"})[0] == "removed"
+    assert classify_reply(403, {"ok": False, "description": "Forbidden: bot is not a member of the channel chat"})[0] == "removed"
+    assert classify_reply(403, {"ok": False, "description": "Forbidden: bot can't initiate conversation with a user"})[0] == "not_started"
+    assert classify_reply(401, {"ok": False, "description": "Unauthorized"})[0] == "token"
+    assert classify_reply(404, {"ok": False, "description": "Not Found"})[0] == "token"
+    assert classify_reply(400, {"ok": False, "description": "Bad Request: chat not found"})[0] == "chat"
+    assert classify_reply(400, {"ok": False, "description": "Bad Request: not enough rights to send text messages to the chat"})[0] == "removed"
+    assert classify_reply(400, {"ok": False, "description": "Bad Request: group chat was upgraded to a supergroup chat", "parameters": {"migrate_to_chat_id": -1001234}}) == ("migrated", "-1001234")
+    assert classify_reply(429, {"ok": False, "description": "Too Many Requests: retry after 17", "parameters": {"retry_after": 17}}) == ("rate", 17)
+    assert classify_reply(400, {"ok": False, "description": "Bad Request: message is too long"})[0] == "bad_message"
+    assert classify_reply(502, {})[0] == "server"
+    assert classify_error(socket.timeout("timed out"))[0] == "timeout"
+    assert classify_error(urllib.error.URLError(socket.gaierror(-2, "Name or service not known")))[0] == "dns"
+    assert classify_error(urllib.error.URLError(ConnectionRefusedError(111, "Connection refused")))[0] == "network"
+    assert classify_error(urllib.error.URLError(ssl.SSLError(1, "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed")))[0] == "tls"
+
+    # The token never shows.
+    _TOKEN[0] = "123456789:AAH0abcdefghijklmnopqrstuvwxyz012345"
+    assert "AAH0" not in scrub("https://api.telegram.org/bot123456789:AAH0abcdefghijklmnopqrstuvwxyz012345/sendMessage failed")
+    assert "AAH0" not in scrub("bot987654321:ZZZ0abcdefghijklmnopqrstuvwxyz")
+    cfg = {"token": _TOKEN[0], "chat_id": "42", "server": "web-1", "api_base": "https://api.telegram.org", "checks": dict(DEFAULT_CHECKS), "thresholds": dict(DEFAULT_THRESHOLDS)}
+    save_config(cfg)
+
+    # A disk problem is reported after two checks, once, then fixed after three calm ones.
+    s = fresh_state()
+    disk = {"disk:/": ("bad", "Disk / is 97% full (1.0 GB free)", "Disk /")}
+    assert step(s, disk, {}, T0, "web-1") is None
+    msg = step(s, disk, {}, T0 + 60, "web-1")
+    assert msg and "web-1 needs attention" in msg and "Disk / is 97% full" in msg, msg
+    assert step(s, disk, {}, T0 + 120, "web-1") is None
+    assert step(s, {}, {}, T0 + 180, "web-1") is None
+    assert step(s, {}, {"disk": "df: timed out"}, T0 + 200, "web-1") is None  # unknown isn't calm
+    assert step(s, {}, {}, T0 + 240, "web-1") is None
+    msg = step(s, {}, {}, T0 + 300, "web-1")
+    assert msg and "fixed" in msg and "Disk / is fine again" in msg, msg
+    # Back soon after: it must last longer before a second alert (flapping).
+    for i in range(4):
+        assert step(s, disk, {}, T0 + 360 + i * 60, "web-1") is None
+    assert step(s, disk, {}, T0 + 600, "web-1")
+    # A problem that went away before it was reported says nothing.
+    s = fresh_state()
+    assert step(s, {"load": ("bad", "Load 9", "Load")}, {}, T0, "web-1") is None
+    assert step(s, {}, {}, T0 + 60, "web-1") is None and not s["keys"]
+    # A failed service is reported at once; warn → bad says "Worse".
+    s = fresh_state()
+    msg = step(s, {"service:nginx.service": ("bad", "nginx failed", "nginx")}, {}, T0, "web-1")
+    assert "nginx failed" in msg and "\U0001F534" in msg
+    d1 = {"disk:/data": ("warn", "Disk /data is 88% full", "Disk /data")}
+    step(s, d1, {}, T0, "web-1")
+    assert "\U0001F7E0" in step(s, d1, {}, T0 + 60, "web-1")
+    assert "Worse: Disk /data is 96% full" in step(s, {"disk:/data": ("bad", "Disk /data is 96% full", "Disk /data")}, {}, T0 + 120, "web-1")
+    # A restart is said at once.
+    assert "restarted" in step(fresh_state(), {}, {}, T0, "web-1", restart_text("web-1", 180))
+
+    # Sending: in order; a late one says so.
+    sent = []
+
+    def ok(cfg, text):
+        sent.append(text)
+        return "ok", ""
+
+    s = fresh_state()
+    queue(s, "first", T0)
+    queue(s, "second", T0 + 10)
+    deliver(s, cfg, T0 + 400, send=ok)
+    assert sent[0].startswith("⏱ Noticed") and sent[0].endswith("first") and sent[1].endswith("second") and not s["outbox"]
+    assert s["delivery"]["state"] == "ok" and s["last_sent"] == T0 + 400
+
+    # Blocked: stops at once, drops what waited, and stays stopped (no more tries).
+    calls = []
+
+    def blocked(cfg, text):
+        calls.append(text)
+        return classify_reply(403, {"ok": False, "description": "Forbidden: bot was blocked by the user"})
+
+    s = fresh_state()
+    queue(s, "a", T0)
+    queue(s, "b", T0)
+    deliver(s, cfg, T0, send=blocked)
+    assert s["delivery"]["state"] == "stopped" and s["delivery"]["reason"] == "blocked" and not s["outbox"] and len(calls) == 1
+    queue(s, "c", T0 + 60)
+    deliver(s, cfg, T0 + 60, send=blocked)
+    assert len(calls) == 1, "a blocked bot must not be tried again"
+
+    # Network trouble: kept, retried later with longer pauses, never twice in the same minute.
+    calls = []
+
+    def down(cfg, text):
+        calls.append(text)
+        return classify_error(urllib.error.URLError(ConnectionRefusedError(111, "Connection refused")))
+
+    s = fresh_state()
+    queue(s, "x", T0)
+    deliver(s, cfg, T0, send=down)
+    assert s["delivery"]["state"] == "retrying" and len(s["outbox"]) == 1
+    deliver(s, cfg, T0 + 30, send=down)
+    assert len(calls) == 1
+    deliver(s, cfg, T0 + 60, send=down)
+    assert len(calls) == 2 and s["delivery"]["next_try"] > T0 + 150
+    deliver(s, cfg, T0 + 200, send=ok)
+    assert not s["outbox"] and s["delivery"] == {"state": "ok"}
+    # Waiting messages expire after a day.
+    s = fresh_state()
+    queue(s, "old", T0)
+    deliver(s, cfg, T0 + OUTBOX_TTL + 1, send=ok)
+    assert s["dropped"] == 1 and not s["outbox"]
+    # Timeouts twice: IPv4 for a day.
+    s = fresh_state()
+    queue(s, "t", T0)
+    for i in range(2):
+        s["delivery"]["next_try"] = 0
+        deliver(s, cfg, T0 + i, send=lambda c, t: classify_error(socket.timeout("timed out")))
+    assert s["ipv4_until"] > T0
+
+    # Too many requests: waits as long as Telegram says.
+    s = fresh_state()
+    queue(s, "r", T0)
+    deliver(s, cfg, T0, send=lambda c, t: classify_reply(429, {"parameters": {"retry_after": 300}}))
+    assert s["delivery"]["next_try"] == T0 + 300 and s["outbox"]
+
+    # A group that became a supergroup: the new id is saved and used.
+    tries = []
+
+    def moved(c, text):
+        tries.append(c["chat_id"])
+        if c["chat_id"] == "42":
+            return classify_reply(400, {"parameters": {"migrate_to_chat_id": -100777}})
+        return "ok", ""
+
+    s = fresh_state()
+    queue(s, "m", T0)
+    deliver(s, dict(cfg), T0, send=moved)
+    assert tries == ["42", "-100777"] and not s["outbox"] and read_json(CONFIG)["chat_id"] == "-100777"
+    save_config(cfg)
+
+    # A message Telegram refuses is dropped; the rest still go.
+    s = fresh_state()
+    queue(s, "bad", T0)
+    queue(s, "good", T0)
+    replies = iter([classify_reply(400, {"description": "Bad Request: message is too long"}), ("ok", "")])
+    deliver(s, cfg, T0, send=lambda c, t: next(replies))
+    assert not s["outbox"] and s["dropped"] == 1
+
+    # The hourly brake, and the note about what it held back.
+    s = fresh_state()
+    for i in range(MAX_PER_HOUR + 3):
+        queue(s, "n%d" % i, T0)
+    assert len(s["outbox"]) == MAX_PER_HOUR and s["held"] == 3
+    s["outbox"], s["sent"] = [], []
+    queue(s, "later", T0 + 3700)
+    assert "3 more alerts held back" in s["outbox"][0]["text"]
+
+    # State: saved atomically, a damaged file is set aside, the memory copy wins when newer.
+    s = fresh_state()
+    s["boot_id"] = "disk"
+    save_state(s)
+    assert load_state()["boot_id"] == "disk"
+    s["boot_id"] = "memory"
+    s["saved_at"] = now() + 10
+    write_json(RUN_DIR + "/state.json", s)
+    assert load_state()["boot_id"] == "memory"
+    with open(STATE, "w") as f:
+        f.write("{half")
+    os.unlink(RUN_DIR + "/state.json")
+    assert load_state()["keys"] == {} and os.path.exists(STATE + ".bad")
+    assert oct(os.stat(CONFIG).st_mode & 0o777) == "0o600"
+
+    # A config without a token is refused in words.
+    write_json(CONFIG, {"chat_id": "1"})
+    try:
+        load_config()
+        raise AssertionError("no token accepted")
+    except ConfigError as e:
+        assert "set the alerts up again" in str(e)
+
+    # The log never holds the token, and stays small.
+    log("x", detail="bot123456789:AAH0abcdefghijklmnopqrstuvwxyz012345")
+    assert "AAH0" not in open(LOG).read()
+
+    print("ok")
+    return 0
+
+
+def main(argv):
+    cmd = argv[1] if len(argv) > 1 else "run"
+    if cmd == "run":
+        return cmd_run()
+    if cmd == "test":
+        return cmd_test()
+    if cmd == "status":
+        return cmd_status()
+    if cmd == "selftest":
+        return selftest()
+    if cmd == "version":
+        print(VERSION)
+        return 0
+    print("usage: watch.py run|test|status|version", file=sys.stderr)
+    return 64
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

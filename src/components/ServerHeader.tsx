@@ -1,4 +1,4 @@
-import { AppWindow, Archive, X as CloseIcon, Unplug, Bot, FileSearch, Layers, LogIn, NotebookPen, HardDrive, PackageCheck, Stethoscope, ArrowLeftRight, Rocket, ScrollText, Users as UsersIcon, KeyRound, Radar, Download, ListTree, PackageSearch, Settings2 } from "lucide-react";
+import { AppWindow, Archive, BellRing, X as CloseIcon, Unplug, Bot, FileSearch, Layers, LogIn, NotebookPen, HardDrive, PackageCheck, Stethoscope, ArrowLeftRight, Rocket, ScrollText, Users as UsersIcon, KeyRound, Radar, Download, ListTree, PackageSearch, Settings2 } from "lucide-react";
 import { AREAS, Area, areaOfCategory, suggestTools, TOOL_AREA } from "../lib/toolAreas";
 import { useFailed } from "../lib/health";
 import { Activity, Boxes, Cable, Clock, Cpu, Database, FolderTree, Gauge, Globe, ListChecks, LockKeyhole, Network, PanelRightClose, PanelRightOpen, Plus, RefreshCw, ShieldCheck, SquareTerminal, X } from "lucide-react";
@@ -35,6 +35,7 @@ export const toolIcon = (t?: DetectedTool) => (t && CATEGORY_ICON[t.category]) |
 /** Tabs that exist on every server, with no detected software behind them. */
 const BUILTIN: Record<string, { name: string; hint: string; icon: typeof Gauge }> = {
   checkup: { name: "Checkup", hint: "What needs attention on this server, and how to fix it", icon: Stethoscope },
+  alerts: { name: "Server alerts", hint: "Telegram alerts sent by the server itself, even while Orbital is closed", icon: BellRing },
   agent: { name: "AI agent", hint: "Ask about this server from Telegram (Claude or ChatGPT), with alerts", icon: Bot },
   cleanup: { name: "Disk cleanup", hint: "Free space: old journal, package cache, Docker leftovers", icon: HardDrive },
   updates: { name: "Updates", hint: "Install package and security updates; reboot", icon: PackageCheck },

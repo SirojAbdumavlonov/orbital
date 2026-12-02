@@ -1158,8 +1158,12 @@ pub async fn telegram_lookup(engine: Eng<'_>, token: String) -> R<orbital_core::
 
 /// A health alert found by the UI, sent on to the channels that take it.
 #[tauri::command]
-pub async fn send_alert(engine: Eng<'_>, alert: orbital_core::notify::Alert) -> R<Vec<orbital_core::notify::SendResult>> {
-    Ok(engine.send_alert(&alert).await)
+pub async fn send_alert(
+    engine: Eng<'_>,
+    alert: orbital_core::notify::Alert,
+    skip_channels: Option<Vec<String>>,
+) -> R<Vec<orbital_core::notify::SendResult>> {
+    Ok(engine.send_alert_skipping(&alert, &skip_channels.unwrap_or_default()).await)
 }
 
 #[tauri::command]
@@ -1565,6 +1569,43 @@ pub async fn agent_test(engine: Eng<'_>, session_id: String) -> R<Option<String>
 #[tauri::command]
 pub async fn agent_set_daily(engine: Eng<'_>, session_id: String, time: Option<String>) -> R<()> {
     engine.agent_set_daily(&session_id, time.as_deref()).await
+}
+
+// ---------- Server alerts (the watcher on the server) ----------
+
+#[tauri::command]
+pub async fn watch_status(engine: Eng<'_>, session_id: String) -> R<orbital_core::watch::WatchStatus> {
+    engine.watch_status(&session_id).await
+}
+
+#[tauri::command]
+pub async fn watch_install(
+    engine: Eng<'_>,
+    session_id: String,
+    setup: orbital_core::watch::WatchSetup,
+    progress: Channel<ProgressEvent>,
+) -> R<orbital_core::engine::WatchInstalled> {
+    progress::run_job(progress.id(), sink(progress), engine.watch_install(&session_id, &setup)).await
+}
+
+#[tauri::command]
+pub async fn watch_test(engine: Eng<'_>, session_id: String) -> R<bool> {
+    engine.watch_test(&session_id).await
+}
+
+#[tauri::command]
+pub async fn watch_set_active(engine: Eng<'_>, session_id: String, on: bool) -> R<orbital_core::watch::WatchStatus> {
+    engine.watch_set_active(&session_id, on).await
+}
+
+#[tauri::command]
+pub async fn watch_update(engine: Eng<'_>, session_id: String, progress: Channel<ProgressEvent>) -> R<orbital_core::watch::WatchStatus> {
+    progress::run_job(progress.id(), sink(progress), engine.watch_update(&session_id)).await
+}
+
+#[tauri::command]
+pub async fn watch_remove(engine: Eng<'_>, session_id: String) -> R<()> {
+    engine.watch_remove(&session_id).await
 }
 
 #[tauri::command]

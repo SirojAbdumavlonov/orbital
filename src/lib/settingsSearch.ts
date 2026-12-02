@@ -48,7 +48,7 @@ export const SETTINGS: SettingEntry[] = [
   { section: "Starting Orbital", title: "Files opens in", words: "start folder home directory" },
   { section: "Monitoring", title: "When to warn", words: "threshold limit disk memory load alert" },
   { section: "Monitoring", title: "Health alerts", words: "notification notify" },
-  { section: "Monitoring", title: "Also send alerts to", words: "telegram email smtp notification channel" },
+  { section: "Monitoring", title: "Also send alerts to", words: "telegram email smtp notification channel server alerts closed offline" },
   { section: "Monitoring", title: "Refresh every", words: "interval seconds metrics" },
   { section: "AI explanations", title: "AI provider", words: "claude openai chatgpt api key explain model" },
   { section: "AI explanations", title: "Model", words: "claude gpt opus haiku" },

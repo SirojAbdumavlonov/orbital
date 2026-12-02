@@ -10,7 +10,7 @@ impl Engine {
         *self.telegram_base.write().unwrap_or_else(|p| p.into_inner()) = base.to_string();
     }
 
-    fn telegram_base(&self) -> String {
+    pub(super) fn telegram_base(&self) -> String {
         self.telegram_base.read().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
@@ -128,6 +128,12 @@ impl Engine {
     /// Send to every enabled channel that takes this kind of alert. Failures
     /// are recorded, never raised: an alert must not break what found it.
     pub async fn send_alert(&self, a: &Alert) -> Vec<SendResult> {
+        self.send_alert_skipping(a, &[]).await
+    }
+
+    /// [`send_alert`], leaving out some channels: those a server's own
+    /// watcher already sends to (Server alerts), so a phone doesn't get both.
+    pub async fn send_alert_skipping(&self, a: &Alert, skip: &[String]) -> Vec<SendResult> {
         let channels = match nt::list(&self.db) {
             Ok(c) => c,
             Err(e) => {
@@ -141,7 +147,22 @@ impl Engine {
             let t = chrono::Local::now();
             t.hour() * 60 + t.minute()
         };
-        for c in channels.into_iter().filter(|c| c.enabled && c.events.contains(&a.kind)) {
+        for c in channels
+            .into_iter()
+            .filter(|c| c.enabled && c.events.contains(&a.kind) && !skip.contains(&c.id))
+        {
+            let refused = self.notify_refused.lock().unwrap_or_else(|p| p.into_inner()).get(&c.id).cloned();
+            if let Some(why) = refused {
+                out.push(SendResult {
+                    channel_id: c.id.clone(),
+                    channel: c.name.clone(),
+                    ok: false,
+                    error: Some(format!(
+                        "not sent: {why}. Fix it in Telegram, then click Test on this channel to start again"
+                    )),
+                });
+                continue;
+            }
             if !nt::goes_now(&c, a, now) {
                 self.record_notify(
                     "notify.send",
@@ -173,6 +194,14 @@ impl Engine {
                 continue;
             }
             let r = self.deliver(&c, a).await;
+            if let Err(e) = &r {
+                if nt::refused_for_good(e) {
+                    self.notify_refused
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .insert(c.id.clone(), e.to_string());
+                }
+            }
             let error = r.as_ref().err().map(|e| e.to_string());
             self.record_notify(
                 "notify.send",
@@ -200,6 +229,10 @@ impl Engine {
             body: format!("Alerts from Orbital will arrive here ({}).", c.name),
         };
         let r = self.deliver(&c, &a).await;
+        // A test that arrives means the chat takes messages again.
+        if r.is_ok() {
+            self.notify_refused.lock().unwrap_or_else(|p| p.into_inner()).remove(&c.id);
+        }
         self.record_notify(
             "notify.test",
             &c.name,

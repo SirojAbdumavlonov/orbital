@@ -249,7 +249,7 @@ export function SettingsView() {
           <div className="setting setting-block">
             <div className="setting-text">
               <b>Also send alerts to</b>
-              <small>Telegram, email or the AI agent's bot, so you hear about a problem away from this window. Health and uptime alerts go out the moment they happen.</small>
+              <small>Telegram, email or the AI agent's bot, so you hear about a problem away from this window, while Orbital is open. Server alerts (+ on a server) send to Telegram from the server itself, also while it's closed.</small>
             </div>
             <NotifyChannels />
           </div>

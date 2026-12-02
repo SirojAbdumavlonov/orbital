@@ -1594,3 +1594,11 @@ button.group-name:hover .group-count, .group-name.folded .group-count { opacity:
 /* ---- rows used from the keyboard (lib/rowKeys.ts) ---- */
 .table tr.click:focus-visible, .server:focus-visible { outline: 2px solid var(--amber); outline-offset: -2px; }
 .server:focus-within .row-actions { opacity: 1; }
+
+/* ---- Server alerts tab (views/ServerAlertsView.tsx) ---- */
+.watch-checks { display: flex; flex-direction: column; gap: 6px; }
+.watch-limits { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+.watch-state.bad { border-color: var(--bad); }
+.watch-state.warn { border-color: var(--warn); }
+.watch-fix { margin-top: 6px; font-size: 13px; line-height: 1.45; }
+.watch-meta { margin-top: 6px; font-size: 12px; }

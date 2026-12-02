@@ -34,11 +34,15 @@ import urllib.parse
 import urllib.request
 import uuid
 
-VERSION = "1.4.0"
+VERSION = "1.4.1"
 CONFIG = "/etc/orbital-agent/config.json"
 STATE_DIR = "/var/lib/orbital-agent"
 STATE = STATE_DIR + "/state.json"
 LOG = "/var/log/orbital-agent.log"
+# Present while the owner can't be messaged (bot blocked, account deleted):
+# alerts and summaries wait instead of knocking on a closed door every few
+# minutes. A message from the owner, or a test from Orbital, clears it.
+BLOCKED = STATE_DIR + "/blocked.json"
 
 CLAUDE_MODEL = "claude-opus-5-5"
 MAX_HISTORY_MESSAGES = 60  # a conversation starts over after this many messages
@@ -490,6 +494,34 @@ def classify(error):
     return "network", f"this server couldn't connect to Telegram ({text})"
 
 
+REFUSALS = ("blocked by the user", "user is deactivated", "chat not found", "bot can't initiate", "Unauthorized")
+
+
+def refused(error):
+    """Telegram won't deliver to the owner whatever we retry."""
+    return any(r in str(error) for r in REFUSALS)
+
+
+def owner_blocked():
+    return load_json(BLOCKED, None)
+
+
+def mark_blocked(error):
+    if not owner_blocked():
+        why = str(error).split(": ", 1)[-1]
+        save_json(BLOCKED, {"since": int(time.time()), "why": why})
+        log("owner_blocked", error=why)
+
+
+def clear_blocked():
+    if os.path.exists(BLOCKED):
+        try:
+            os.unlink(BLOCKED)
+        except OSError:
+            pass
+        log("owner_back")
+
+
 class Outage:
     """Telegram's long poll fails now and then: a stalled connection times out
     and the next poll works. Network trouble is reported only when it lasts
@@ -664,11 +696,13 @@ class Agent:
                 return  # already paired with someone else: stay silent
             code = text[len("/start") :].strip()
             if self.owner() == user and not code:
+                clear_blocked()  # Restart after unblocking sends /start
                 self.tg.send(chat["id"], f"You're paired with {self.server}. Ask me anything.")
                 return
             return self.pair(msg, code)
         if user != self.owner():
             return  # strangers get no answer at all
+        clear_blocked()  # the owner wrote: they can be messaged again
         if text == "/new":
             self.conv = Conversation()
             self.tg.send(chat["id"], "Started a fresh conversation.")
@@ -796,7 +830,7 @@ class Agent:
 
     def check_alerts(self):
         """Message the owner once per new problem, and once when it's fixed."""
-        if not self.owner() or not self.cfg.get("alerts", True):
+        if not self.owner() or not self.cfg.get("alerts", True) or owner_blocked():
             return
         now = set()
         texts = {}
@@ -820,22 +854,31 @@ class Agent:
                 key = f"container:{name}"
                 now.add(key)
                 texts[key] = f"🔴 Container {name} on {self.server} keeps restarting. Ask me why."
-        for key in sorted(now - self.alerted):
-            self.tg.send(self.owner(), texts[key])
-            log("alert", key=key)
-        for key in sorted(self.alerted - now):
-            self.tg.send(self.owner(), f"🟢 Fixed on {self.server}: {key.split(':', 1)[1]} is back to normal.")
-            log("alert_cleared", key=key)
-        if now != self.alerted:
-            self.alerted = now
-            self.save_state()
+        before = set(self.alerted)
+        try:
+            # Each one is recorded as it goes, so a failure halfway doesn't send the first ones twice.
+            for key in sorted(now - before):
+                self.tg.send(self.owner(), texts[key])
+                self.alerted.add(key)
+                log("alert", key=key)
+            for key in sorted(before - now):
+                self.tg.send(self.owner(), f"🟢 Fixed on {self.server}: {key.split(':', 1)[1]} is back to normal.")
+                self.alerted.discard(key)
+                log("alert_cleared", key=key)
+        except Exception as e:
+            if not refused(e):
+                raise
+            mark_blocked(e)
+        finally:
+            if self.alerted != before:
+                self.save_state()
 
     # -- daily summary
 
     def daily_summary(self):
         """A morning report at the time set in Orbital, from the server's own data (no AI, no cost)."""
         at = self.cfg.get("daily_report")
-        if not at or not self.owner():
+        if not at or not self.owner() or owner_blocked():
             return
         now = time.localtime()
         today = time.strftime("%Y-%m-%d", now)
@@ -845,7 +888,13 @@ class Agent:
         self.save_state()
         problems = [k.replace(":", " ") for k in sorted(self.alerted)]
         head = f"☀️ Daily summary for {self.server}\n" + (("Needs attention: " + ", ".join(problems)) if problems else "Nothing needs attention.")
-        self.tg.send(self.owner(), head + "\n\n" + summary_text())
+        try:
+            self.tg.send(self.owner(), head + "\n\n" + summary_text())
+        except Exception as e:
+            if not refused(e):
+                raise
+            mark_blocked(e)
+            return
         log("daily_summary")
 
     # -- main loop
@@ -924,8 +973,11 @@ def send_test():
     try:
         Telegram(cfg["telegram_token"]).send(st["owner_id"], f"✅ Test from Orbital: the agent on {server} can reach you. Ask me anything about the server.")
     except Exception as e:
+        if refused(e):
+            mark_blocked(e)
         print(json.dumps({"error": str(e)}))
         sys.exit(1)
+    clear_blocked()
     log("test_message")
     print(json.dumps({"ok": True, "to": st.get("owner_name")}))
 
@@ -941,9 +993,14 @@ def say():
     if not st.get("owner_id"):
         print(json.dumps({"error": "the agent isn't paired with a Telegram account yet"}))
         sys.exit(1)
+    if owner_blocked():
+        print(json.dumps({"error": "the owner blocked the bot in Telegram, so nothing is sent until they unblock it"}))
+        sys.exit(1)
     try:
         Telegram(cfg["telegram_token"]).send(st["owner_id"], text)
     except Exception as e:
+        if refused(e):
+            mark_blocked(e)
         print(json.dumps({"error": str(e)}))
         sys.exit(1)
     log("orbital_alert")
@@ -966,6 +1023,7 @@ def status():
         "pairedAt": st.get("paired_at"),
         "alerting": st.get("alerted", []),
         "dailyReport": cfg.get("daily_report"),
+        "ownerBlocked": (owner_blocked() or {}).get("why"),
     }))
 
 
@@ -1062,6 +1120,9 @@ def selftest():
     assert len(names) == len(set(names)) and "run_command" in names
     assert all(t["schema"]["additionalProperties"] is False for t in tool_schemas())
     assert clip("x" * 20000).count("…(cut)…") == 1
+    assert refused(RuntimeError("telegram sendMessage: Forbidden: bot was blocked by the user"))
+    assert refused(RuntimeError("telegram sendMessage: Bad Request: chat not found"))
+    assert not refused(RuntimeError("telegram sendMessage: Too Many Requests: retry after 5"))
 
     assert MODEL_RE.match("claude-sonnet-5-5") and MODEL_RE.match("gpt-5") and not MODEL_RE.match("x; rm -rf /")
     assert chat_model("openai", "gpt-5") and chat_model("openai", "o3") and not chat_model("openai", "text-embedding-3-large")

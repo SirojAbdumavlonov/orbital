@@ -4,6 +4,7 @@ import { api, Metrics } from "./api";
 import { goTo, isSsh, useStore } from "../store";
 import { DEFAULT_THRESHOLDS, Thresholds, useSettings } from "./settings";
 import { isMainWindow } from "./windows";
+import { skipFor } from "./serverWatch";
 
 // How a connected server is doing, at a glance (the sidebar's dot and the
 // overview on Home): from its latest metrics (already polled) and the failed
@@ -273,8 +274,9 @@ export function checkAlerts() {
     if (muted.includes(s.profile.id)) continue;
     const profileId = s.profile.id;
     for (const m of messages) {
-      // Also to Telegram, email or the AI agent, when set up (Settings → Notifications).
-      void api.sendAlert({ kind: "health", level: m.kind, title: m.title, body: m.body }).catch(() => {});
+      // Also to Telegram, email or the AI agent, when set up (Settings → Notifications),
+      // but not to the chat this server's own watcher already messages (Server alerts).
+      void api.sendAlert({ kind: "health", level: m.kind, title: m.title, body: m.body }, skipFor(profileId)).catch(() => {});
       st.toast({ kind: m.kind === "bad" ? "error" : m.kind === "warn" ? "info" : "success", title: m.title, body: m.body, action: { label: "Show", run: () => showServer(profileId) } });
       if (document.visibilityState !== "visible" || !document.hasFocus()) void api.notify(m.title, m.body).catch(() => {});
     }
