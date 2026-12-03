@@ -194,6 +194,12 @@ const MIGRATIONS: &[&str] = &[
     -- Quiet hours per alert channel (JSON {"from":"22:00","to":"07:00"} or NULL).
     ALTER TABLE notify_channels ADD COLUMN quiet TEXT;
     "#,
+    // v10: the activity log by date (Activity's range filter) and a server's changes in a
+    // chart's range, without reading the whole log.
+    r#"
+    CREATE INDEX IF NOT EXISTS audit_ts_idx ON audit_log(ts);
+    CREATE INDEX IF NOT EXISTS audit_profile_ts_idx ON audit_log(profile_id, ts);
+    "#,
 ];
 
 impl Database {
@@ -217,6 +223,9 @@ impl Database {
     fn init(conn: Connection) -> Result<Self> {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
+        // With WAL this can't corrupt the file; at worst the very last write before a power
+        // cut is lost. It saves a disk flush on every write (a metrics point a minute per server).
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
         // Another Orbital (a second window's process, a backup tool) may hold the file for a moment.
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;

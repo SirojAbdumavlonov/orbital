@@ -152,7 +152,7 @@ pub fn record_moment(db: &Database, profile_id: &str, m: &Moment) -> Result<()> 
         "INSERT OR REPLACE INTO metric_detail (profile_id, t, procs, disks) VALUES (?1, ?2, ?3, ?4)",
         params![profile_id, m.t, procs, disks],
     )?;
-    if m.t % 3600 == 0 {
+    if prune_due(&LAST_PRUNE_DETAIL, m.t) {
         conn.execute("DELETE FROM metric_detail WHERE t < ?1", [m.t - KEEP_SECS])?;
     }
     Ok(())
@@ -323,6 +323,21 @@ pub fn events(db: &Database, profile_id: &str, from: i64, to: i64) -> Result<Vec
     Ok(out)
 }
 
+static LAST_PRUNE_HISTORY: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(i64::MIN);
+static LAST_PRUNE_DETAIL: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(i64::MIN);
+
+/// Whether old points should be dropped now: at the first save after launch, then once an
+/// hour. (Pruning only on the hour's own minute skipped it whenever no server was connected
+/// at that minute, so a short session never pruned.)
+fn prune_due(last: &std::sync::atomic::AtomicI64, t: i64) -> bool {
+    use std::sync::atomic::Ordering;
+    let prev = last.load(Ordering::Relaxed);
+    if prev != i64::MIN && t - prev < 3600 && t >= prev {
+        return false;
+    }
+    last.compare_exchange(prev, t, Ordering::Relaxed, Ordering::Relaxed).is_ok()
+}
+
 /// Saves a point (replacing that minute's), and once an hour drops what's older than 30 days.
 pub fn record(db: &Database, profile_id: &str, p: &Point) -> Result<()> {
     let conn = db.conn();
@@ -330,7 +345,7 @@ pub fn record(db: &Database, profile_id: &str, p: &Point) -> Result<()> {
         "INSERT OR REPLACE INTO metric_history (profile_id, t, cpu, mem, disk, load, rx, tx, uptime) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![profile_id, p.t, p.cpu, p.mem, p.disk, p.load, p.rx, p.tx, p.uptime],
     )?;
-    if p.t % 3600 == 0 {
+    if prune_due(&LAST_PRUNE_HISTORY, p.t) {
         conn.execute("DELETE FROM metric_history WHERE t < ?1", [p.t - KEEP_SECS])?;
     }
     Ok(())
@@ -568,5 +583,15 @@ mod tests {
         assert!(mo.procs.iter().any(|p| p.name == "mysqld"), "and the biggest by memory");
         let json = serde_json::to_string(&mo).unwrap();
         assert!(!json.contains("hunter2"), "never arguments: {json}");
+    }
+
+    #[test]
+    fn old_points_are_pruned_at_the_first_save_and_then_hourly() {
+        let last = std::sync::atomic::AtomicI64::new(i64::MIN);
+        assert!(prune_due(&last, 1_000_020)); // first save after launch, not on the hour
+        assert!(!prune_due(&last, 1_000_080));
+        assert!(!prune_due(&last, 1_000_020 + 3540));
+        assert!(prune_due(&last, 1_000_020 + 3600));
+        assert!(prune_due(&last, 10)); // the clock went back: prune again rather than never
     }
 }

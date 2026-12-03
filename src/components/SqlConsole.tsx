@@ -2,7 +2,7 @@ import { Editor, OnMount } from "./CodeEditor";
 import { Copy, History, Lock, Play, Unlock } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { api, asApiError, DbKind, SqlResult } from "../lib/api";
-import { useResolvedTheme, useSettings } from "../lib/settings";
+import { codeFont, useResolvedTheme, useSettings } from "../lib/settings";
 import { SessionState, useStore } from "../store";
 import { confirm, Modal } from "./ui";
 
@@ -86,7 +86,7 @@ export function SqlConsole({ s, kind, container, db, onClose }: { s: SessionStat
       <div className="sql-console">
         <div className="sql-editor">
           <Editor theme={theme} language="sql" value={query} onChange={(v) => setQuery(v ?? "")} onMount={onMount}
-            options={{ fontFamily: "JetBrains Mono", fontSize, minimap: { enabled: false }, scrollBeyondLastLine: false, automaticLayout: true, wordWrap: "on", lineNumbers: "off", padding: { top: 8 } }} />
+            options={{ fontFamily: codeFont(), fontSize, minimap: { enabled: false }, scrollBeyondLastLine: false, automaticLayout: true, wordWrap: "on", lineNumbers: "off", padding: { top: 8 } }} />
           {history.length > 0 && (
             <div className="sql-history">
               <button className="icon-btn" title="Recent queries" aria-label="Recent queries" onClick={() => setShowHistory(!showHistory)}><History size={14} /></button>

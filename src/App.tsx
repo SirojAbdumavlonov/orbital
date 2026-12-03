@@ -38,6 +38,7 @@ import { isDemoSite } from "./lib/platform";
 import { useGlide } from "./lib/glide";
 import { useRowKeys } from "./lib/rowKeys";
 import { useExitFade } from "./lib/exitFade";
+import { useCloseGuard } from "./lib/closeGuard";
 import { useExplain } from "./lib/explain";
 import { lazyView } from "./lib/lazyView";
 import { CrashGuard } from "./components/CrashGuard";
@@ -259,6 +260,7 @@ export default function App() {
   useGlide();
   useRowKeys();
   useExitFade();
+  useCloseGuard();
   useFailedPolling();
   useRememberFolders((f) => useStore.subscribe(f));
   useFleetUpdates();

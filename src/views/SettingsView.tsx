@@ -6,7 +6,7 @@ import { AiSettings, api, asApiError } from "../lib/api";
 import { settingMatches, useSettingsSearch } from "../lib/settingsSearch";
 import { confirm, Modal } from "../components/ui";
 import { NotifyChannels } from "../components/NotifyChannels";
-import { ACCENTS, DEFAULT_THRESHOLDS, exportSettings, parseSettingsFile, ThemePref, useResolvedTheme, useSettings } from "../lib/settings";
+import { ACCENTS, codeFont, DEFAULT_THRESHOLDS, exportSettings, parseSettingsFile, ThemePref, useResolvedTheme, useSettings } from "../lib/settings";
 import { bytes } from "../lib/format";
 import { useUpdates } from "../lib/updates";
 import { useStore } from "../store";
@@ -240,6 +240,25 @@ export function SettingsView() {
           <Row title="Addresses in the sidebar" hint="Each server's user@host under its name. Off fits more servers in the list; the address still shows when you point at one.">
             <input type="checkbox" className="switch" checked={st.sidebarAddresses} onChange={(e) => st.set({ sidebarAddresses: e.target.checked })} />
           </Row>
+          <Row title="Clock" hint="How times are written across Orbital: activity, charts, jobs and logs Orbital formats itself. Server output (journal, ps) keeps the server's own format.">
+            <div className="segmented">
+              {([["system", "Match system"], ["12", "12-hour"], ["24", "24-hour"]] as const).map(([id, label]) => (
+                <button key={id} className={st.clock === id ? "on" : ""} onClick={() => st.set({ clock: id })}>{label}</button>
+              ))}
+            </div>
+          </Row>
+          <Row title="Interface font" hint={`IBM Plex Sans comes with Orbital; System uses ${isMac ? "San Francisco, like other Mac apps" : isWindows ? "Segoe UI, like other Windows apps" : "your desktop's font"}.`}>
+            <div className="segmented">
+              <button className={st.uiFont !== "system" ? "on" : ""} style={{ fontFamily: '"IBM Plex Sans"' }} onClick={() => st.set({ uiFont: "plex" })}>IBM Plex Sans</button>
+              <button className={st.uiFont === "system" ? "on" : ""} style={{ fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" }} onClick={() => st.set({ uiFont: "system" })}>System</button>
+            </div>
+          </Row>
+          <Row title="Code font" hint="For terminals, the editor, paths and commands. JetBrains Mono comes with Orbital; System uses your computer's monospace font.">
+            <div className="segmented">
+              <button className={st.codeFont !== "system" ? "on" : ""} style={{ fontFamily: codeFont("jetbrains") }} onClick={() => st.set({ codeFont: "jetbrains" })}>JetBrains Mono</button>
+              <button className={st.codeFont === "system" ? "on" : ""} style={{ fontFamily: codeFont("system") }} onClick={() => st.set({ codeFont: "system" })}>System</button>
+            </div>
+          </Row>
           <Row title="Accent colour" hint="The one highlight colour: primary buttons, the selected row, live charts and running jobs.">
             <div className="accent-swatches" role="radiogroup" aria-label="Accent colour">
               {ACCENTS.map((a) => (
@@ -291,6 +310,12 @@ export function SettingsView() {
             <div className="segmented">
               {[1000, 5000, 10000, 50000].map((n) => <button key={n} className={st.terminalScrollback === n ? "on" : ""} onClick={() => st.set({ terminalScrollback: n })}>{n.toLocaleString()}</button>)}
             </div>
+          </Row>
+          <Row title="Copy on select" hint="Selecting text in a terminal copies it at once, as in many Linux terminals. Paste with ⌘V / Ctrl+Shift+V as usual.">
+            <input type="checkbox" className="switch" checked={st.terminalCopyOnSelect} onChange={(e) => st.set({ terminalCopyOnSelect: e.target.checked })} />
+          </Row>
+          <Row title="Ask before closing with open terminals" hint="Closing Orbital's window ends its terminals and whatever runs in them. Orbital asks first; terminals in tmux keep running and aren't counted.">
+            <input type="checkbox" className="switch" checked={st.confirmClose} onChange={(e) => st.set({ confirmClose: e.target.checked })} />
           </Row>
           <Row title="Open terminals in tmux" hint="New terminals run inside tmux (sessions orbital-1, orbital-2, …), so a long command keeps going when the connection drops, and opening a terminal again picks the session up. Needs tmux on the server; without it you get a normal shell.">
             <input type="checkbox" className="switch" checked={st.terminalTmux} onChange={(e) => st.set({ terminalTmux: e.target.checked })} />

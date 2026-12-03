@@ -6,7 +6,7 @@ import { Columns2, CornerDownLeft, Layers, Plus, Radio, Rows2, ShieldAlert, Spar
 import { useEffect, useRef, useState } from "react";
 import { api, asApiError, TmuxSession } from "../lib/api";
 import { relativeTime } from "../lib/format";
-import { useAccentColor, useResolvedTheme, useSettings } from "../lib/settings";
+import { codeFont, useAccentColor, useResolvedTheme, useSettings } from "../lib/settings";
 import { SessionState, TermTab, useStore } from "../store";
 import { LineTracker, suggest } from "../lib/suggest";
 import { keySender, Typeahead } from "../lib/typeahead";
@@ -260,6 +260,7 @@ function TerminalPane({ sid, tab, visible, label, area }: { sid: string; tab: Te
   const cursorStyle = useSettings((x) => x.terminalCursor);
   const cursorBlink = useSettings((x) => x.terminalCursorBlink);
   const scrollback = useSettings((x) => x.terminalScrollback);
+  const fontChoice = useSettings((x) => x.codeFont);
   const accent = useAccentColor();
   // The cursor and selection follow the accent colour.
   const termTheme = () => ({ ...TERM_THEMES[theme], cursor: accent, selectionBackground: `${accent}40` });
@@ -315,13 +316,14 @@ function TerminalPane({ sid, tab, visible, label, area }: { sid: string; tab: Te
     term.options.cursorStyle = cursorStyle;
     term.options.cursorBlink = cursorBlink;
     term.options.scrollback = scrollback;
+    term.options.fontFamily = codeFont(fontChoice);
     try { fitRef.current?.fit(); } catch { /* hidden */ }
-  }, [theme, fontSize, accent, cursorStyle, cursorBlink, scrollback]);
+  }, [theme, fontSize, accent, cursorStyle, cursorBlink, scrollback, fontChoice]);
 
   useEffect(() => {
     let disposed = false;
     const term = new Terminal({
-      fontFamily: "JetBrains Mono, ui-monospace, Menlo, monospace",
+      fontFamily: codeFont(),
       fontSize,
       lineHeight: 1.2,
       cursorBlink,
@@ -334,6 +336,11 @@ function TerminalPane({ sid, tab, visible, label, area }: { sid: string; tab: Te
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.loadAddon(new WebLinksAddon());
+    // Settings → Terminal → Copy on select: a finished selection goes to the clipboard.
+    const copySel = term.onSelectionChange(() => {
+      const text = term.getSelection();
+      if (text && useSettings.getState().terminalCopyOnSelect) void navigator.clipboard?.writeText(text).catch(() => {});
+    });
     term.open(host.current!);
     termRef.current = term;
     fitRef.current = fit;
@@ -431,6 +438,7 @@ function TerminalPane({ sid, tab, visible, label, area }: { sid: string; tab: Te
       unregisterTerminal(paneId);
       if (tidRef.current) api.terminalClose(tidRef.current);
       gpu.dispose();
+      copySel.dispose();
       term.dispose();
     };
   }, []);

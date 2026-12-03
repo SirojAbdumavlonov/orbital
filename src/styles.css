@@ -1638,3 +1638,7 @@ button.group-name:hover .group-count, .group-name.folded .group-count { opacity:
 .scrim[data-exit] { animation: fade-out 160ms var(--ease-out) forwards; }
 .scrim[data-exit] .modal, .modal[data-exit] { animation: dialog-out 160ms var(--ease-out) forwards; }
 .cmdk[data-exit] { animation: fade-out 140ms var(--ease-out) forwards; }
+
+/* Settings → Appearance → fonts: the system's own instead of the built-in ones. */
+:root[data-ui-font="system"] { --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
+:root[data-code-font="system"] { --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }

@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { confirm, Skeleton } from "../components/ui";
 import { api, asApiError, RecordingInfo } from "../lib/api";
 import { bytes } from "../lib/format";
-import { useSettings } from "../lib/settings";
+import { codeFont, useSettings } from "../lib/settings";
 import { useStore } from "../store";
 import { parseCast, Cast } from "../lib/cast";
 
@@ -32,7 +32,7 @@ function Player({ cast, onDone }: { cast: Cast; onDone?: () => void }) {
   const fontSize = useSettings((s) => s.terminalFontSize);
 
   useEffect(() => {
-    const t = new Terminal({ cols: cast.width, rows: cast.height, fontFamily: "JetBrains Mono", fontSize, disableStdin: true, scrollback: 5000, convertEol: false });
+    const t = new Terminal({ cols: cast.width, rows: cast.height, fontFamily: codeFont(), fontSize, disableStdin: true, scrollback: 5000, convertEol: false });
     const fit = new FitAddon();
     t.loadAddon(fit);
     t.open(host.current!);

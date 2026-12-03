@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Clock, setClock } from "./timeFormat";
 import { create } from "zustand";
 import type { FilesStart } from "./startFolder";
 
@@ -72,6 +73,16 @@ export interface Settings {
   editorTabSize: number;
   /** Show spaces and tabs as faint dots and arrows: everywhere, only at line ends, or not at all. */
   editorWhitespace: "all" | "trailing" | "boundary" | "none";
+  /** Selecting text in a terminal copies it. */
+  terminalCopyOnSelect: boolean;
+  /** Ask before closing a window would end terminals that aren't in tmux. */
+  confirmClose: boolean;
+  /** 12- or 24-hour times, or what the system uses. */
+  clock: Clock;
+  /** The interface's font: IBM Plex Sans (built in) or the system's. */
+  uiFont: "plex" | "system";
+  /** Terminal, editor and paths: JetBrains Mono (built in) or the system's monospace font. */
+  codeFont: "jetbrains" | "system";
 }
 
 const DEFAULTS: Settings = {
@@ -105,6 +116,11 @@ const DEFAULTS: Settings = {
   terminalScrollback: 10000,
   editorTabSize: 4,
   editorWhitespace: "boundary",
+  terminalCopyOnSelect: false,
+  confirmClose: true,
+  clock: "system",
+  uiFont: "plex",
+  codeFont: "jetbrains",
 };
 
 /** Allowed values for the settings that are a choice; anything else in an imported file is dropped. */
@@ -116,6 +132,9 @@ const CHOICES: Partial<Record<keyof Settings, readonly unknown[]>> = {
   startTab: ["files", "monitor", "terminal"],
   terminalCursor: ["block", "bar", "underline"],
   editorWhitespace: ["all", "trailing", "boundary", "none"],
+  clock: ["system", "12", "24"],
+  uiFont: ["plex", "system"],
+  codeFont: ["jetbrains", "system"],
   refreshSecs: [1, 2, 5, 10],
   terminalScrollback: [1000, 5000, 10000, 50000],
   editorTabSize: [2, 4, 8],
@@ -169,6 +188,11 @@ export function parseSettingsFile(text: string): { values: Partial<Settings>; sk
   return { values: values as Partial<Settings>, skipped };
 }
 
+/** The font-family for code (terminal, editor), following Settings → Appearance → Code font. */
+export function codeFont(choice: Settings["codeFont"] = useSettings.getState().codeFont): string {
+  return choice === "system" ? "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" : '"JetBrains Mono", ui-monospace, Menlo, monospace';
+}
+
 /** Whether animations should be kept to a minimum: the setting, or the system's when it's "system". */
 export function reducedMotion(): boolean {
   const m = useSettings.getState().motion;
@@ -203,6 +227,9 @@ export const useSettings = create<Settings & { set(p: Partial<Settings>): void; 
   },
 }));
 
+// Times on the very first screen already follow the clock setting.
+setClock(useSettings.getState().clock ?? "system");
+
 const dark = () => window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true;
 
 /** The theme in effect: the user's choice, or the system's when it is "system". */
@@ -225,8 +252,14 @@ export function useApplyTheme() {
   const density = useSettings((s) => s.density);
   const motion = useSettings((s) => s.motion);
   const addresses = useSettings((s) => s.sidebarAddresses);
+  const uiFont = useSettings((s) => s.uiFont);
+  const code = useSettings((s) => s.codeFont);
+  const clock = useSettings((s) => s.clock);
   useEffect(() => {
     const root = document.documentElement;
+    root.dataset.uiFont = uiFont ?? "plex";
+    root.dataset.codeFont = code ?? "jetbrains";
+    setClock(clock ?? "system");
     root.dataset.motion = motion ?? "system";
     root.dataset.addresses = addresses === false ? "off" : "on";
     const apply = () => {
@@ -240,7 +273,7 @@ export function useApplyTheme() {
     const start = (document as Document & { startViewTransition?: (f: () => void) => unknown }).startViewTransition;
     if (changed && start && !reducedMotion()) start.call(document, apply);
     else apply();
-  }, [theme, accent, density, motion, addresses]);
+  }, [theme, accent, density, motion, addresses, uiFont, code, clock]);
 }
 
 /** The accent colour in effect, for places that need a value rather than a CSS variable (the terminal). */

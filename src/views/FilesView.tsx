@@ -14,7 +14,7 @@ import { JobProgress } from "../components/JobProgress";
 import { GoToFolder } from "../components/GoToFolder";
 import { baseName, breadcrumbs, bytes, joinPath, octal, parentPath, relativeTime } from "../lib/format";
 import { languageFor } from "../lib/language";
-import { useResolvedTheme, useSettings } from "../lib/settings";
+import { codeFont, useResolvedTheme, useSettings } from "../lib/settings";
 import { isSsh, OpenFile, SessionState, useStore } from "../store";
 import { useKept } from "../lib/kept";
 import { baseName as localName, freeName, pasteAction, typingIn, useCopied } from "../lib/paste";
@@ -775,7 +775,7 @@ export function EditorPane({ s }: { s: SessionState }) {
           onChange={(v) => update(file.path, { content: v ?? "" })}
           onMount={onMount}
           options={{
-            fontFamily: "JetBrains Mono", fontSize: editorPrefs.editorFontSize, lineHeight: Math.round(editorPrefs.editorFontSize * 1.55),
+            fontFamily: codeFont(), fontSize: editorPrefs.editorFontSize, lineHeight: Math.round(editorPrefs.editorFontSize * 1.55),
             minimap: { enabled: editorPrefs.editorMinimap }, wordWrap: editorPrefs.editorWordWrap ? "on" : "off",
             renderWhitespace: editorPrefs.editorWhitespace ?? "boundary", tabSize: editorPrefs.editorTabSize ?? 4, scrollBeyondLastLine: false, smoothScrolling: true, padding: { top: 10 },
             automaticLayout: true, bracketPairColorization: { enabled: true }, stickyScroll: { enabled: true },
@@ -874,7 +874,7 @@ function SaveReview({ s, file, onClose, onSaved }: { s: SessionState; file: Open
           keepCurrentOriginalModel
           keepCurrentModifiedModel
           onMount={(ed) => (diffRef.current = ed)}
-          options={{ readOnly: true, renderSideBySide: true, minimap: { enabled: false }, fontFamily: "JetBrains Mono", fontSize: 12.5, automaticLayout: true, scrollBeyondLastLine: false }}
+          options={{ readOnly: true, renderSideBySide: true, minimap: { enabled: false }, fontFamily: codeFont(), fontSize: 12.5, automaticLayout: true, scrollBeyondLastLine: false }}
         />
       </div>
       <p className="faint" style={{ margin: 0 }}>
@@ -975,7 +975,7 @@ function VersionsDialog({ s, file, onClose, onRestored }: { s: SessionState; fil
               ? <Skeleton rows={10} />
               : <DiffEditor theme={monacoTheme} original={content} modified={file.content} language={languageFor(file.path)} keepCurrentOriginalModel keepCurrentModifiedModel
                   onMount={(ed) => (diffRef.current = ed)}
-                  options={{ readOnly: true, renderSideBySide: true, useInlineViewWhenSpaceIsLimited: false, minimap: { enabled: false }, fontFamily: "JetBrains Mono", fontSize: 12.5, automaticLayout: true, scrollBeyondLastLine: false }} />}
+                  options={{ readOnly: true, renderSideBySide: true, useInlineViewWhenSpaceIsLimited: false, minimap: { enabled: false }, fontFamily: codeFont(), fontSize: 12.5, automaticLayout: true, scrollBeyondLastLine: false }} />}
           </div>
         </div>
       )}
@@ -1055,7 +1055,7 @@ function CompareDialog({ s, file, onClose }: { s: SessionState; file: OpenFile; 
             ? <div className="empty"><p>Reading it from {there}…</p></div>
             : content !== null && <DiffEditor theme={monacoTheme} original={file.content} modified={content} language={languageFor(file.path)} keepCurrentOriginalModel keepCurrentModifiedModel
                 onMount={(ed) => (diffRef.current = ed)}
-                options={{ readOnly: true, renderSideBySide: true, useInlineViewWhenSpaceIsLimited: false, minimap: { enabled: false }, fontFamily: "JetBrains Mono", fontSize: 12.5, automaticLayout: true, scrollBeyondLastLine: false }} />}
+                options={{ readOnly: true, renderSideBySide: true, useInlineViewWhenSpaceIsLimited: false, minimap: { enabled: false }, fontFamily: codeFont(), fontSize: 12.5, automaticLayout: true, scrollBeyondLastLine: false }} />}
         </div>
       </div>
     </Modal>
