@@ -2058,7 +2058,8 @@ export function install() {
       case "plugin:updater|check":
         await new Promise((r) => setTimeout(r, 700));
         return {
-          rid: 1, currentVersion: "1.0.0", version: "1.1.0", date: "2026-11-20T12:00:00Z", rawJson: {},
+          // Always one minor version ahead of this build, so the offer never looks like a downgrade.
+          rid: 1, currentVersion: pkg.version, version: pkg.version.replace(/^(\d+)\.(\d+)\..*$/, (_m: string, a: string, b: string) => `${a}.${Number(b) + 1}.0`), date: new Date().toISOString(), rawJson: {},
           body: "### Added\n- Transfer queue with progress for uploads and downloads\n- Import hosts from ~/.ssh/config\n\n### Fixed\n- WebDAV listings on servers that omit content length",
         };
       case "plugin:updater|download_and_install": {

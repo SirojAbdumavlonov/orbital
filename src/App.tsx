@@ -37,6 +37,7 @@ import { DemoBanner } from "./components/DemoBanner";
 import { isDemoSite } from "./lib/platform";
 import { useGlide } from "./lib/glide";
 import { useRowKeys } from "./lib/rowKeys";
+import { useExitFade } from "./lib/exitFade";
 import { useExplain } from "./lib/explain";
 import { lazyView } from "./lib/lazyView";
 import { CrashGuard } from "./components/CrashGuard";
@@ -257,6 +258,7 @@ export default function App() {
   useZoom();
   useGlide();
   useRowKeys();
+  useExitFade();
   useFailedPolling();
   useRememberFolders((f) => useStore.subscribe(f));
   useFleetUpdates();

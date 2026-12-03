@@ -67,6 +67,14 @@ export function firstSentence(text: string): string {
   return cut.slice(0, Math.max(cut.lastIndexOf(" "), 60)).replace(/[,;:(—–-]+$/, "").trimEnd() + "…";
 }
 
+// Program names written in lower case on purpose stay that way at the start of a summary.
+const LOWER_NAMES = new Set(["nginx", "certbot", "ufw", "sshd", "ssh", "systemd", "apt", "dnf", "yum", "tmux", "sudo", "cron", "crontab", "fail2ban", "git", "curl", "journalctl", "psql", "mysql", "redis", "iptables", "rsync"]);
+/** True when the text starts with an ordinary lower-case word (not a program name like nginx or nginx's). */
+const startsWithWord = (t: string) => {
+  const w = /^[a-z]+(?=[\s,.;:!?]|$)/.exec(t)?.[0];
+  return !!w && !LOWER_NAMES.has(w);
+};
+
 function item(kind: ChangeKind, lines: string[]): ChangeItem {
   // lines[0] is the bullet's text; the rest are its continuation lines and sub-points.
   const head = lines[0];
@@ -76,6 +84,13 @@ function item(kind: ChangeKind, lines: string[]): ChangeItem {
   if (bold) {
     title = plain(bold[1]).replace(/[.:]$/, "");
     rest = bold[2];
+    // "**A light logo in light mode** on the main page.": the bold words start a sentence
+    // that goes on; a short one becomes the whole title rather than leaving a fragment.
+    const tail = plain(rest);
+    if (lines.every((l, i) => i === 0 || !l.trim()) && /^[a-z]/.test(tail) && (title + " " + tail).length <= 70) {
+      title = (title + " " + tail).replace(/[.:]$/, "");
+      rest = "";
+    }
   } else {
     const p = plain(head);
     const words = p.split(" ");
@@ -103,7 +118,7 @@ function item(kind: ChangeKind, lines: string[]): ChangeItem {
   const candidates = [plain(rest), ...details.filter((d) => !d.startsWith("•")), ...details.filter((d) => d.startsWith("•"))];
   const found = candidates.map(usable).find((c) => c && !c.endsWith(":")) ?? "";
   // After "(where to find it):" a sentence can start in lower case ("a small watcher …"); names like nginx stay as they are.
-  const summary = /^(a|an|the|it|this|these|you|your|when|if|each|every|one)\b/.test(found) ? found[0].toUpperCase() + found.slice(1) : found;
+  const summary = startsWithWord(found) ? found[0].toUpperCase() + found.slice(1) : found;
   return { kind, title, summary, details };
 }
 

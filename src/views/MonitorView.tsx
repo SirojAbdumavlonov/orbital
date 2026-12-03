@@ -2,7 +2,7 @@ import { HistoryChart } from "../components/HistoryChart";
 import { RangePicker } from "../components/RangePicker";
 import { diskForecast, useRangeHistory } from "../lib/metricHistory";
 import { AlertTriangle, ArrowUp, CheckCircle2, File, Folder, FolderOpen, RefreshCw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { Bar, confirm, LiveNumber, Modal, Sparkline } from "../components/ui";
 import { runJob } from "../lib/jobs";
 import { api, DiskSeries, DiskUsage, Metrics, ProcessReport } from "../lib/api";
@@ -17,7 +17,7 @@ const VIRT: Record<string, string> = { none: "Physical machine", kvm: "Virtual m
 type UsageView = "byProgram" | "byService" | "byUser" | "processes";
 
 /** Ask, then stop a process: SIGTERM, and SIGKILL if the user asks to force it. */
-async function stopProcess(s: SessionState, pid: number, name: string) {
+async function stopProcess(sid: string, pid: number, name: string) {
   const ok = await confirm({
     title: `Stop ${name} (PID ${pid})?`,
     body: "It is asked to quit (SIGTERM), like Ctrl+C. If it belongs to a service, systemd may start it again; stop the service from Services instead.",
@@ -27,29 +27,31 @@ async function stopProcess(s: SessionState, pid: number, name: string) {
   if (!ok) return;
   const { toast } = useStore.getState();
   try {
-    await api.stopProcess(s.info.id, pid, false);
+    await api.stopProcess(sid, pid, false);
     toast({ kind: "success", title: `Asked ${name} to stop`, body: "If it doesn't, stop it again; Orbital then offers to force it." });
   } catch (e) {
     const err = asApiError(e);
     if (err.kind === "Remote") {
       const force = await confirm({ title: `${name} didn't stop. Force it?`, body: "SIGKILL ends it at once, without letting it save anything.", confirmLabel: "Force stop", danger: true });
-      if (force) await api.stopProcess(s.info.id, pid, true).then(() => toast({ kind: "success", title: `${name} was forced to stop` }), (x) => toast({ kind: "error", title: "Couldn't stop it", body: asApiError(x).message }));
+      if (force) await api.stopProcess(sid, pid, true).then(() => toast({ kind: "success", title: `${name} was forced to stop` }), (x) => toast({ kind: "error", title: "Couldn't stop it", body: asApiError(x).message }));
     } else toast({ kind: "error", title: `Couldn't stop ${name}`, body: err.message });
   }
 }
 
 /** What is using the CPU and memory right now, by program, service, user or process. */
-function UsageByProgram({ s, memTotal }: { s: SessionState; memTotal: number }) {
+const UsageByProgram = memo(function UsageByProgram({ sid, memTotal }: { sid: string; memTotal: number }) {
   const [r, setR] = useState<ProcessReport | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [view, setView] = useKept<UsageView>(`${s.info.id}:usage:view`, "byProgram");
+  const [view, setView] = useKept<UsageView>(`${sid}:usage:view`, "byProgram");
   const [sort, setSort] = useState<"cpu" | "memory">("cpu");
   useEffect(() => {
     let stop = false;
     let timer: number;
     const tick = async () => {
+      // Nothing is measured while the window is hidden; it picks up within a second of return.
+      if (document.hidden) { timer = window.setTimeout(tick, 1000); return; }
       try {
-        const next = await api.processUsage(s.info.id);
+        const next = await api.processUsage(sid);
         if (!stop) { setR(next); setError(null); }
       } catch (e) {
         if (!stop) setError(asApiError(e).message);
@@ -58,7 +60,7 @@ function UsageByProgram({ s, memTotal }: { s: SessionState; memTotal: number }) 
     };
     tick();
     return () => { stop = true; clearTimeout(timer); };
-  }, [s.info.id]);
+  }, [sid]);
 
   const rows = !r ? [] : view === "processes"
     ? r.processes.map((p) => ({ key: String(p.pid), pid: p.pid as number | null, name: p.command, detail: `PID ${p.pid} · ${p.user}${p.unit ? ` · ${p.unit}` : ""}`, cpu: p.cpu, rss: p.rssBytes, count: 1 }))
@@ -91,7 +93,7 @@ function UsageByProgram({ s, memTotal }: { s: SessionState; memTotal: number }) 
                 <td><span className="mono">{x.name}</span> <span className="faint" style={{ fontSize: 12 }}>{x.detail}</span></td>
                 <td><div className="usage-cell"><Bar value={Math.min(100, (x.cpu / capacity) * 100)} hot={x.cpu / capacity > 0.8} /><span>{x.cpu.toFixed(1)}%</span></div></td>
                 <td><div className="usage-cell"><Bar value={memTotal ? (x.rss / memTotal) * 100 : 0} hot={memTotal > 0 && x.rss / memTotal > 0.5} /><span>{bytes(x.rss)}</span></div></td>
-                {view === "processes" && <td style={{ width: 70, textAlign: "right" }}>{x.pid !== null && <button className="btn ghost" style={{ height: 24 }} title="Stop this process (asks first)" onClick={() => stopProcess(s, x.pid!, x.name)}>Stop</button>}</td>}
+                {view === "processes" && <td style={{ width: 70, textAlign: "right" }}>{x.pid !== null && <button className="btn ghost" style={{ height: 24 }} title="Stop this process (asks first)" onClick={() => stopProcess(sid, x.pid!, x.name)}>Stop</button>}</td>}
               </tr>
             ))}
           </tbody>
@@ -101,7 +103,7 @@ function UsageByProgram({ s, memTotal }: { s: SessionState; memTotal: number }) 
       {r && <p className="faint" style={{ margin: "8px 0 0", fontSize: 12 }}>CPU is in percent of one core; this server has {r.cores}, so up to {r.cores * 100}% in total. Memory is resident memory; shared pages count for every process using them.</p>}
     </section>
   );
-}
+});
 
 /** Which folders take the disk space: scan one level, click to go deeper. */
 function DiskByFolder({ s, mounts }: { s: SessionState; mounts: string[] }) {
@@ -290,13 +292,13 @@ function MemoryDetails({ m }: { m: Metrics }) {
 const WEEK = { preset: "7d" } as const;
 
 /** Where the fullest disk is heading, at last week's pace (nothing when it isn't filling). */
-function DiskForecast({ profileId }: { profileId: string }) {
+const DiskForecast = memo(function DiskForecast({ profileId }: { profileId: string }) {
   const week = useRangeHistory(profileId, 200, WEEK);
   const days = week ? diskForecast(week.points) : null;
   if (days === null) return null;
   const when = days < 2 ? `about ${Math.max(1, Math.round(days * 24))} hours` : `about ${Math.round(days)} days`;
   return <p className={`disk-forecast ${days < 7 ? "warn" : ""}`}>At last week's pace, the fullest disk is full in {when}.</p>;
-}
+});
 
 /** "+1.2 GB/day", "shrinking", "steady", or nothing before 6 hours of data. Exported for tests. */
 export function growthText(g: DiskSeries | undefined): string {
@@ -428,7 +430,7 @@ export function MonitorView({ s }: { s: SessionState }) {
 
       <ServerDetails s={s} />
 
-      <UsageByProgram s={s} memTotal={m.memTotal} />
+      <UsageByProgram sid={s.info.id} memTotal={m.memTotal} />
       <DiskByFolder s={s} mounts={m.disks.map((d) => d.mount)} />
     </div>
   );

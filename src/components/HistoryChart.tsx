@@ -1,5 +1,5 @@
 import { Download, Pin, PinOff } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { api, asApiError, MetricEvent, Moment } from "../lib/api";
 import { bytes } from "../lib/format";
 import { HistoryPoint, toCsv, useRangeHistory } from "../lib/metricHistory";
@@ -70,6 +70,11 @@ function Chart({ points, from, to, gap, series, top, fmt, h, aria, hoverT, event
 }) {
   const tk = ticks(from, to, 5);
   const ref = useRef<SVGSVGElement>(null);
+  // Up to 720 points a line: built again only when the data changes, not on every hover.
+  const lines = useMemo(
+    () => series.map((s) => <path key={s.key} className={`hist-line ${s.cls}`} d={paths(points, s.key, from, to, gap, top, h)} />),
+    [points, series, from, to, gap, top, h],
+  );
   const tAt = (clientX: number) => {
     const r = ref.current?.getBoundingClientRect();
     if (!r) return null;
@@ -97,7 +102,7 @@ function Chart({ points, from, to, gap, series, top, fmt, h, aria, hoverT, event
           <title>{`${new Date(e.t * 1000).toLocaleString()}: ${describeEvent(e)}`}</title>
         </line>
       ))}
-      {series.map((s) => <path key={s.key} className={`hist-line ${s.cls}`} d={paths(points, s.key, from, to, gap, top, h)} />)}
+      {lines}
       {hoverT !== null && <line className="hist-cross" x1={xOf(hoverT, from, to)} x2={xOf(hoverT, from, to)} y1={PAD.t} y2={h - PAD.b} />}
     </svg>
   );
@@ -122,7 +127,8 @@ function useMoment(profileId: string, t: number | null, bucket: number) {
   return m;
 }
 
-export function HistoryChart({ profileId, name }: { profileId: string; name: string }) {
+/** Memoised: Monitor re-renders on every new sample, the chart only when its server changes. */
+export const HistoryChart = memo(function HistoryChart({ profileId, name }: { profileId: string; name: string }) {
   const range = useRange((x) => x.range);
   const data = useRangeHistory(profileId);
   const toast = useStore((x) => x.toast);
@@ -216,4 +222,4 @@ export function HistoryChart({ profileId, name }: { profileId: string; name: str
       </div>
     </div>
   );
-}
+});

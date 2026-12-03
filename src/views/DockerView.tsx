@@ -15,6 +15,7 @@ import { rangeIso, useLogPane } from "../components/LogPane";
 import { MoveContainerDialog } from "./MoveContainer";
 import { SessionState, useStore } from "../store";
 import { useKept } from "../lib/kept";
+import { useVisibleInterval } from "../lib/polling";
 
 type StateFilter = "all" | "running" | "stopped" | "paused";
 type SortKey = "name" | "state" | "image" | "cpu" | "memory";
@@ -148,7 +149,8 @@ function ContainersView({ s, modeSwitch }: { s: SessionState; modeSwitch: ReactN
       setLoading(false);
     }
   };
-  useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, [sid]);
+  useEffect(() => { load(); }, [sid]);
+  useVisibleInterval(load, 15000, true, [sid]);
   const cur = list.find((c) => c.id === sel);
   const moving = list.find((c) => c.id === movingId) ?? null;
   useEffect(() => {

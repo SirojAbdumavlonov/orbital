@@ -6,6 +6,7 @@ import { bounds, label, useRange } from "../lib/range";
 import { RangePicker } from "../components/RangePicker";
 import { useUptimeEvents } from "../lib/uptime";
 import { isSsh, useStore } from "../store";
+import { useVisibleInterval } from "../lib/polling";
 
 const INTERVALS = [1, 5, 15] as const;
 
@@ -206,7 +207,8 @@ export function UptimeView() {
   const [sel, setSel] = useState<string | null>(null);
   const [running, setRunning] = useState<Record<string, boolean>>({});
   const load = useCallback(() => api.listUptime().then(setList).catch((e) => { setList([]); toast({ kind: "error", title: "Couldn't load the uptime checks", body: asApiError(e).message }); }), []);
-  useEffect(() => { load(); const t = setInterval(load, 30_000); return () => clearInterval(t); }, []);
+  useEffect(() => { load(); }, []);
+  useVisibleInterval(load, 30_000);
   useUptimeEvents(useCallback(() => { load(); }, []));
 
   const checked = useMemo(() => new Set((list ?? []).map((s) => s.check.target)), [list]);

@@ -108,7 +108,8 @@ input, textarea, select, button { font: inherit; color: inherit; }
 .faint { color: var(--ink-3); }
 .selectable { user-select: text; }
 :focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
-@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { :root:not([data-motion="full"]) * { animation: none !important; transition: none !important; } }
+:root[data-motion="reduce"] * { animation: none !important; transition: none !important; }
 
 /* ---------- layout ---------- */
 .app { display: grid; grid-template-columns: var(--sidebar) minmax(0, 1fr); height: 100%; }
@@ -1459,10 +1460,15 @@ kbd { font-family: var(--mono); font-size: 11.5px; padding: 1px 6px; border: 1px
 .cmdk { animation: cmdk-in 220ms var(--ease-spring); }
 .context-menu { transform-origin: top left; }
 
+/* Fewer animations: the system's Reduce motion (unless Settings says "Full"), or Settings → Motion → Reduce. */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }
-  .btn:active:not(:disabled), .icon-btn:active:not(:disabled), .chip:active:not(:disabled) { transform: none; }
+  :root:not([data-motion="full"]) *, :root:not([data-motion="full"]) *::before, :root:not([data-motion="full"]) *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }
+  :root:not([data-motion="full"]) :is(.btn, .icon-btn, .chip):active:not(:disabled) { transform: none; }
 }
+:root[data-motion="reduce"] *, :root[data-motion="reduce"] *::before, :root[data-motion="reduce"] *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }
+:root[data-motion="reduce"] :is(.btn, .icon-btn, .chip):active:not(:disabled) { transform: none; }
+/* Settings → Sidebar addresses off: names only, a shorter list. */
+:root[data-addresses="off"] .sidebar .server .addr { display: none; }
 
 /* ---- tab strip overflow: fades where more tabs hide ---- */
 .tab-scroll.more-right { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent); }
@@ -1624,3 +1630,11 @@ button.group-name:hover .group-count, .group-name.folded .group-count { opacity:
   .settings-nav { position: static; flex-direction: row; overflow-x: auto; padding: 10px 16px 0; }
   .settings-nav button { white-space: nowrap; }
 }
+
+/* ---- closing: dialogs and ⌘K fade out instead of vanishing (lib/exitFade.ts) ---- */
+@keyframes dialog-out { to { opacity: 0; transform: translateY(6px) scale(.98); } }
+@keyframes fade-out { to { opacity: 0; } }
+[data-exit] { pointer-events: none; }
+.scrim[data-exit] { animation: fade-out 160ms var(--ease-out) forwards; }
+.scrim[data-exit] .modal, .modal[data-exit] { animation: dialog-out 160ms var(--ease-out) forwards; }
+.cmdk[data-exit] { animation: fade-out 140ms var(--ease-out) forwards; }

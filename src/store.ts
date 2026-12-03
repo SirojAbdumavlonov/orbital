@@ -577,7 +577,8 @@ function newSession(info: SessionInfo, profile: Profile): SessionState {
   return {
     info,
     profile,
-    tab: "files",
+    // Only SSH servers have a Monitor and a Terminal; file-only connections open on Files.
+    tab: info.protocol === "sftp" ? st.startTab ?? "files" : "files",
     cwd: startFolder(info.home, profile, st.filesStart, st.filesStartPath, lastFolder(profile.id)),
     files: [],
     activeFile: null,

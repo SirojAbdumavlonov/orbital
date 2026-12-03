@@ -2,7 +2,7 @@ import { AlertTriangle, CheckCircle2, HardDrive, RefreshCw, XCircle } from "luci
 import { BlockDevice, api, DiskReport } from "../lib/api";
 import { bytes } from "../lib/format";
 import { useRemote } from "../lib/remote";
-import { Bar } from "../components/ui";
+import { Bar, Skeleton } from "../components/ui";
 import { SessionState, useStore } from "../store";
 
 const pct = (a: number, b: number) => (b > 0 ? Math.round((a / b) * 100) : 0);
@@ -38,6 +38,7 @@ export function DisksView({ s }: { s: SessionState }) {
       </div>
       <div className="scroll">
         {error && <div className="alert" style={{ margin: 16 }}>{error.message}</div>}
+        {!r && !error && <Skeleton rows={6} />}
         {r && r.warnings.length > 0 && (
           <div className="notice disk-warnings">{r.warnings.map((w) => <div key={w}><AlertTriangle size={13} className="bad-text" /> {w}</div>)}</div>
         )}

@@ -1,6 +1,6 @@
 import { FileText, Pause, Play, RefreshCw, ShieldAlert, ShieldCheck, Wrench, Zap } from "lucide-react";
 import { Fragment, useState } from "react";
-import { confirm, StateDot } from "../components/ui";
+import { confirm, StateDot, Skeleton } from "../components/ui";
 import { api, asApiError, HaServerState } from "../lib/api";
 import { useRemote } from "../lib/remote";
 import { SessionState, useStore } from "../store";
@@ -66,6 +66,7 @@ export function ApacheView({ s }: { s: SessionState }) {
         <button className="icon-btn" aria-label="Refresh" onClick={reload}><RefreshCw size={14} className={loading ? "spin" : ""} /></button>
       </div>
       {error && <div className="empty"><div><h3>Couldn't read Apache</h3><p>{error.message}</p></div></div>}
+      {!st && !error && <Skeleton rows={6} />}
       {st && !st.testOk && <div className="alert" style={{ margin: 12 }}><pre className="output">{st.testOutput}</pre></div>}
       {st && (
         <div className="scroll">
@@ -153,6 +154,7 @@ export function HaproxyView({ s }: { s: SessionState }) {
         <button className="icon-btn" aria-label="Refresh" onClick={reload}><RefreshCw size={14} className={loading ? "spin" : ""} /></button>
       </div>
       {error && <div className="empty"><div><h3>Couldn't read HAProxy</h3><p>{error.message}</p></div></div>}
+      {!st && !error && <Skeleton rows={6} />}
       {st && !st.testOk && <div className="alert" style={{ margin: 12 }}><pre className="output">{st.testOutput}</pre></div>}
       {st && (
         <div className="scroll">

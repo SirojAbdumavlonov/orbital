@@ -5,6 +5,7 @@ import { api, asApiError, Proc, ProcDetail, ProcSignal } from "../lib/api";
 import { bytes } from "../lib/format";
 import { useKept } from "../lib/kept";
 import { SessionState, useStore } from "../store";
+import { useVisibleInterval } from "../lib/polling";
 
 type Sort = "cpu" | "mem" | "pid" | "name";
 const STATE: Record<string, string> = { R: "running", S: "sleeping", D: "waiting for disk", Z: "zombie (ended, parent didn't collect it)", T: "stopped", I: "idle", t: "traced" };
@@ -38,11 +39,7 @@ export function ProcessesView({ s }: { s: SessionState }) {
 
   const load = () => api.processes(sid).then((l) => { setList(l); setError(null); }).catch((e) => setError(asApiError(e).message));
   useEffect(() => { void load(); }, [sid]);
-  useEffect(() => {
-    if (!live) return;
-    const t = setInterval(() => void load(), 5000);
-    return () => clearInterval(t);
-  }, [live, sid]);
+  useVisibleInterval(() => void load(), 5000, live, [sid]);
   const cur = list?.find((p) => p.pid === sel) ?? null;
   useEffect(() => {
     setDetail(null);

@@ -1,6 +1,6 @@
 import { KeyRound, Lock, LockOpen, Plus, RefreshCw, Search, ShieldCheck, Trash2, UserPlus } from "lucide-react";
 import { useMemo, useState } from "react";
-import { confirm, DrawerClose, Modal, StateDot, Rows } from "../components/ui";
+import { confirm, DrawerClose, Modal, StateDot, Rows, Skeleton } from "../components/ui";
 import { api, asApiError, NewUser, UserAccount, UserChange, UsersReport } from "../lib/api";
 import { useRemote, withSafetyOverride } from "../lib/remote";
 import { SessionState, useStore } from "../store";
@@ -223,6 +223,7 @@ export function UsersView({ s }: { s: SessionState }) {
         <button className="icon-btn" aria-label="Refresh" onClick={reload}><RefreshCw size={14} className={loading ? "spin" : ""} /></button>
       </div>
       {error && <div className="empty"><div><h3>Couldn't read the accounts</h3><p>{error.message}</p></div></div>}
+      {!r && !error && <Skeleton rows={6} />}
       {r && !r.complete && <div className="notice">Sign-in status and SSH keys need root to read. Turn on sudo for this server, then reconnect.</div>}
       {r && (
         <div className="split">

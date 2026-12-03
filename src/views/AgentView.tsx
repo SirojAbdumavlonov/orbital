@@ -7,6 +7,7 @@ import { relativeTime } from "../lib/format";
 import { runJob, useRunningJob } from "../lib/jobs";
 import { useRemote } from "../lib/remote";
 import { SessionState, useStore } from "../store";
+import { useVisibleInterval } from "../lib/polling";
 
 /** Install this Orbital's agent on the server (keeps the bot, key, model and pairing). */
 function updateAgent(sid: string) {
@@ -60,11 +61,7 @@ export function AgentView({ s }: { s: SessionState }) {
   const [code, setCode] = useState<PairCode | null>(null);
 
   // While a pairing code waits, look for the pairing every few seconds.
-  useEffect(() => {
-    if (!st?.installed || st.owner || !(code || st.pairCodeActive)) return;
-    const t = setInterval(reload, 4000);
-    return () => clearInterval(t);
-  }, [st, code]);
+  useVisibleInterval(reload, 4000, !!(st?.installed && !st.owner && (code || st.pairCodeActive)));
   useEffect(() => {
     if (st?.owner) setCode(null);
   }, [st?.owner]);

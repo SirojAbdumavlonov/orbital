@@ -23,7 +23,7 @@ export function useRangeHistory(profileId: string | null | undefined, max = 720,
       api.metricHistory(profileId, from, to, max).then(([bucket, points]) => alive && setData({ bucket, points, from, to }), () => {});
     };
     load();
-    const t = setInterval(load, 60_000);
+    const t = setInterval(() => { if (!document.hidden) load(); }, 60_000);
     return () => { alive = false; clearInterval(t); };
   }, [profileId, key, max]);
   return data;

@@ -777,7 +777,7 @@ export function EditorPane({ s }: { s: SessionState }) {
           options={{
             fontFamily: "JetBrains Mono", fontSize: editorPrefs.editorFontSize, lineHeight: Math.round(editorPrefs.editorFontSize * 1.55),
             minimap: { enabled: editorPrefs.editorMinimap }, wordWrap: editorPrefs.editorWordWrap ? "on" : "off",
-            renderWhitespace: "boundary", scrollBeyondLastLine: false, smoothScrolling: true, padding: { top: 10 },
+            renderWhitespace: editorPrefs.editorWhitespace ?? "boundary", tabSize: editorPrefs.editorTabSize ?? 4, scrollBeyondLastLine: false, smoothScrolling: true, padding: { top: 10 },
             automaticLayout: true, bracketPairColorization: { enabled: true }, stickyScroll: { enabled: true },
           }}
         />

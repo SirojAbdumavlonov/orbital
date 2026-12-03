@@ -4,6 +4,23 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+### Added
+- **Motion setting** (Settings → Appearance): Match system, Reduce (fewer animations, whatever the computer says) or Full.
+- **Sidebar without addresses** (Settings → Appearance): show only server names, so more fit in the list; pointing at one still shows its address.
+- **Choose the tab servers open on** (Settings → Starting Orbital): Files, Monitor or Terminal when you connect.
+- **Terminal cursor and scrollback** (Settings → Terminal): a block, bar or underline cursor, blinking or not, and how many lines of earlier output to keep (1,000 to 50,000). Open terminals change at once.
+- **Editor tab width and visible spaces** (Settings → Editor): tabs as 2, 4 or 8 spaces, and spaces and tabs shown never, at the edges, at line ends or always.
+- **Export and import preferences** (Settings → Reset): save the Settings page to a file and load it on another computer. Nothing secret is in it, and values a version doesn't know are left out.
+
+### Changed
+- **Monitor does less work per sample**: the history chart, the disk forecast and "What uses the CPU" no longer redraw on every new reading, and the chart's lines are built only when its data changes, not while you move the mouse over it.
+- **Dialogs close smoothly**: dialogs and the ⌘K menu fade out when closed, instead of vanishing in one frame.
+- **No blank pages while a server answers**: Cron, Disks, Users, Updates, Firewall, Fail2ban, SSH server, Apache, HAProxy and the database tabs show a placeholder until the first answer arrives, instead of an empty page.
+- **Quieter while hidden**: Processes, Docker, Uptime, the AI agent's pairing check and Monitor's "What uses the CPU" stop asking the server while Orbital's window is hidden or minimised, and catch up as soon as you return.
+
+### Fixed
+- **What's new reads properly**: summaries start with a capital letter ("Tick the packages…" rather than "tick the packages…"), program names such as nginx stay as written, and a short note like "A light logo in light mode on the main page" is shown whole instead of as a fragment.
+
 ## 1.18.0 (2026-12-02)
 
 ### Added

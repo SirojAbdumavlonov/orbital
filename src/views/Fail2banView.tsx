@@ -1,6 +1,6 @@
 import { Ban, FileText, Lock, FolderOpen, Layers, Play, RefreshCw, ShieldCheck, ShieldOff } from "lucide-react";
 import { useEffect, useState } from "react";
-import { confirm, Modal, Rows } from "../components/ui";
+import { confirm, Modal, Rows, Skeleton } from "../components/ui";
 import { api, asApiError, BlockList, Fail2banStatus, JailOption, JailSetting, SshProtection } from "../lib/api";
 import { runJob } from "../lib/jobs";
 import { seconds, useRemote, withSafetyOverride } from "../lib/remote";
@@ -132,6 +132,7 @@ export function Fail2banView({ s }: { s: SessionState }) {
         <button className="icon-btn" aria-label="Refresh" onClick={reload}><RefreshCw size={14} className={loading ? "spin" : ""} /></button>
       </div>
       {error && <div className="empty"><div><h3>Couldn't read fail2ban</h3><p>{error.message}</p><button className="btn" onClick={reload}>Try again</button></div></div>}
+      {!st && !error && <Skeleton rows={6} />}
       {st && !st.running && (
         <div className="empty"><div>
           <h3>fail2ban isn't running</h3>

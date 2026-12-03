@@ -1,6 +1,6 @@
 import { AlertTriangle, CheckCircle2, FileText, Info, RefreshCw, Search, ShieldAlert, ShieldCheck, Wand2, XCircle, Zap } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { confirm, Modal } from "../components/ui";
+import { confirm, Modal, Skeleton } from "../components/ui";
 import { api, asApiError, HardenState, SshdCheck } from "../lib/api";
 import { useRemote, withSafetyOverride } from "../lib/remote";
 import { SessionState, useStore } from "../store";
@@ -140,6 +140,7 @@ export function SshdView({ s }: { s: SessionState }) {
         <button className="icon-btn" aria-label="Refresh" onClick={reload}><RefreshCw size={14} className={loading ? "spin" : ""} /></button>
       </div>
       {error && <div className="empty"><div><h3>Couldn't read the SSH server settings</h3><p>{error.message}</p><button className="btn" onClick={reload}>Try again</button></div></div>}
+      {!r && !error && <Skeleton rows={6} />}
       {r && !r.testOk && r.testOutput && <div className="alert" style={{ margin: 12 }}><b>sshd -t:</b><pre className="output" style={{ marginTop: 6 }}>{r.testOutput}</pre></div>}
       {harden && Object.keys(harden.current).length > 0 && (
         <div className="notice harden-note">

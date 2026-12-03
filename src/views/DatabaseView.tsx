@@ -1,7 +1,7 @@
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { Camera, Database, Download, Eraser, Loader2, RefreshCw, Server, TerminalSquare } from "lucide-react";
 import { ReactNode, useState } from "react";
-import { confirm, LiveNumber, Modal } from "../components/ui";
+import { confirm, LiveNumber, Modal, Skeleton } from "../components/ui";
 import { api, asApiError, BackupFormat, DbInfo, DbKind, RedisAction } from "../lib/api";
 import { runJob, useRunningJob } from "../lib/jobs";
 import { JobProgress } from "../components/JobProgress";
@@ -114,6 +114,7 @@ export function DatabaseView({ s, toolId }: { s: SessionState; toolId: string })
         <button className="icon-btn" aria-label="Refresh" onClick={reload}><RefreshCw size={14} className={loading ? "spin" : ""} /></button>
       </div>
       {error && <div className="empty"><div><h3>Couldn't read {tool?.name ?? "the database"}</h3><p>{error.message}</p><button className="btn" onClick={reload}>Try again</button></div></div>}
+      {!data && !error && <Skeleton rows={6} />}
       {data?.error && (
         <div className="notice">
           <b>{tool?.name} didn't answer Orbital's admin login.</b>
@@ -189,6 +190,7 @@ export function RedisView({ s }: { s: SessionState }) {
         <button className="icon-btn" aria-label="Refresh" onClick={reload}><RefreshCw size={14} className={loading ? "spin" : ""} /></button>
       </div>
       {error && <div className="empty"><div><h3>Couldn't read Redis</h3><p>{error.message}</p><button className="btn" onClick={reload}>Try again</button></div></div>}
+      {!r && !error && <Skeleton rows={6} />}
       {r?.error && <div className="notice"><b>Redis didn't answer.</b><pre className="output" style={{ marginTop: 8 }}>{r.error}</pre>{place ? `Orbital uses the container's REDIS_PASSWORD when it has one; a password set only in a mounted redis.conf isn't read.` : "Orbital uses the password from redis.conf when it sets one, which needs sudo for this server."}</div>}
       {r && !r.error && (
         <div className="scroll">

@@ -56,6 +56,11 @@ describe("parseChangelog", () => {
     expect(all[0].items[0].summary).toBe("nginx's own check (nginx -t), a request on the server.");
     expect(parseChangelog("## 1.0.0 (2026-01-01)\n\n### Added\n- **Alerts** (+ on a server): a small watcher checks it. More.\n")[0].items[0].summary).toBe("A small watcher checks it.");
     expect(all[0].items[2].summary).toBe("The message now says so.");
+    const one = (b: string) => parseChangelog(`## 1.0.0 (2026-01-01)\n\n### Added\n- ${b}\n`)[0].items[0];
+    expect(one("**Pick updates** (Updates): tick the ones you want.").summary).toBe("Tick the ones you want.");
+    expect(one("**Checks**: nginx -t runs first.").summary).toBe("nginx -t runs first.");
+    expect(one("**Checks**: ufw's rules stay.").summary).toBe("ufw's rules stay.");
+    expect(one("**A light logo in light mode** on the main page.")).toMatchObject({ title: "A light logo in light mode on the main page", summary: "" });
   });
 
   it("keeps sub-points and later paragraphs as details", () => {

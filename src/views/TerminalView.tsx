@@ -257,6 +257,9 @@ function TerminalPane({ sid, tab, visible, label, area }: { sid: string; tab: Te
   const toast = useStore((x) => x.toast);
   const theme = useResolvedTheme();
   const fontSize = useSettings((x) => x.terminalFontSize);
+  const cursorStyle = useSettings((x) => x.terminalCursor);
+  const cursorBlink = useSettings((x) => x.terminalCursorBlink);
+  const scrollback = useSettings((x) => x.terminalScrollback);
   const accent = useAccentColor();
   // The cursor and selection follow the accent colour.
   const termTheme = () => ({ ...TERM_THEMES[theme], cursor: accent, selectionBackground: `${accent}40` });
@@ -303,14 +306,17 @@ function TerminalPane({ sid, tab, visible, label, area }: { sid: string; tab: Te
     termRef.current?.focus();
   };
 
-  // Theme and font size follow the settings without restarting the shell.
+  // Theme, font size and cursor follow the settings without restarting the shell.
   useEffect(() => {
     const term = termRef.current;
     if (!term) return;
     term.options.theme = termTheme();
     term.options.fontSize = fontSize;
+    term.options.cursorStyle = cursorStyle;
+    term.options.cursorBlink = cursorBlink;
+    term.options.scrollback = scrollback;
     try { fitRef.current?.fit(); } catch { /* hidden */ }
-  }, [theme, fontSize, accent]);
+  }, [theme, fontSize, accent, cursorStyle, cursorBlink, scrollback]);
 
   useEffect(() => {
     let disposed = false;
@@ -318,10 +324,11 @@ function TerminalPane({ sid, tab, visible, label, area }: { sid: string; tab: Te
       fontFamily: "JetBrains Mono, ui-monospace, Menlo, monospace",
       fontSize,
       lineHeight: 1.2,
-      cursorBlink: true,
+      cursorBlink,
+      cursorStyle,
       allowProposedApi: true,
       macOptionIsMeta: true,
-      scrollback: 10000,
+      scrollback,
       theme: termTheme(),
     });
     const fit = new FitAddon();

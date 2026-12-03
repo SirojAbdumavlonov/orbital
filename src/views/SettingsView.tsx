@@ -1,4 +1,4 @@
-import { Download, Monitor, Moon, RefreshCw, RotateCcw, Search, Sun, X } from "lucide-react";
+import { Download, FileUp, Monitor, Moon, RefreshCw, RotateCcw, Search, Sun, Upload, X } from "lucide-react";
 import { isMac, isWindows, KEYS } from "../lib/platform";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AI_NAMES, AiSetup } from "../components/AiSetup";
@@ -6,7 +6,7 @@ import { AiSettings, api, asApiError } from "../lib/api";
 import { settingMatches, useSettingsSearch } from "../lib/settingsSearch";
 import { confirm, Modal } from "../components/ui";
 import { NotifyChannels } from "../components/NotifyChannels";
-import { ACCENTS, DEFAULT_THRESHOLDS, ThemePref, useResolvedTheme, useSettings } from "../lib/settings";
+import { ACCENTS, DEFAULT_THRESHOLDS, exportSettings, parseSettingsFile, ThemePref, useResolvedTheme, useSettings } from "../lib/settings";
 import { bytes } from "../lib/format";
 import { useUpdates } from "../lib/updates";
 import { useStore } from "../store";
@@ -97,6 +97,30 @@ export function SettingsView() {
   const resolved = useResolvedTheme();
   const { toast, setGlobalView } = useStore();
   const [version, setVersion] = useState("1.0.0");
+  const importInput = useRef<HTMLInputElement>(null);
+  const exportPrefs = async () => {
+    try {
+      const { save: saveDialog } = await import("@tauri-apps/plugin-dialog");
+      const path = await saveDialog({ defaultPath: "orbital-preferences.json", filters: [{ name: "JSON", extensions: ["json"] }] });
+      if (!path) return;
+      await api.saveText(path, exportSettings(useSettings.getState(), version));
+      toast({ kind: "success", title: "Preferences saved", body: path });
+    } catch (e) {
+      toast({ kind: "error", title: "Couldn't save the preferences", body: asApiError(e).message });
+    }
+  };
+  const importPrefs = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const { values, skipped } = parseSettingsFile(await file.text());
+      const n = Object.keys(values).length;
+      if (!n) throw new Error("Nothing in it could be used.");
+      st.set(values);
+      toast({ kind: "success", title: `${n} preference${n === 1 ? "" : "s"} loaded`, body: skipped ? `${skipped} left out: unknown to this version or out of range.` : undefined });
+    } catch (e) {
+      toast({ kind: "error", title: "Couldn't load the preferences", body: e instanceof Error ? e.message : String(e) });
+    }
+  };
   const { q, set: setQ } = useSettingsSearch();
   const list = useRef<HTMLDivElement>(null);
   const [none, setNone] = useState(false);
@@ -206,6 +230,16 @@ export function SettingsView() {
           <Row title="Interface size" hint={`Everything in Orbital's window. Or ${KEYS.zoomIn} and ${KEYS.zoomOut} anywhere outside a terminal or the editor; ${KEYS.zoomReset} goes back to 100 %.`}>
             <Stepper value={Math.round(st.uiZoom * 10)} min={7} max={16} unit="%" show={(v) => `${v * 10} %`} onChange={(v) => st.set({ uiZoom: v / 10 })} />
           </Row>
+          <Row title="Motion" hint="Sliding tabs, fading pages and dialogs. Match system follows the Reduce motion setting of your computer; Reduce keeps them to a minimum.">
+            <div className="segmented">
+              {([["system", "Match system"], ["reduce", "Reduce"], ["full", "Full"]] as const).map(([id, label]) => (
+                <button key={id} className={st.motion === id ? "on" : ""} onClick={() => st.set({ motion: id })}>{label}</button>
+              ))}
+            </div>
+          </Row>
+          <Row title="Addresses in the sidebar" hint="Each server's user@host under its name. Off fits more servers in the list; the address still shows when you point at one.">
+            <input type="checkbox" className="switch" checked={st.sidebarAddresses} onChange={(e) => st.set({ sidebarAddresses: e.target.checked })} />
+          </Row>
           <Row title="Accent colour" hint="The one highlight colour: primary buttons, the selected row, live charts and running jobs.">
             <div className="accent-swatches" role="radiogroup" aria-label="Accent colour">
               {ACCENTS.map((a) => (
@@ -222,6 +256,18 @@ export function SettingsView() {
           <Row title="Minimap" hint="A small overview of the whole file on the right.">
             <input type="checkbox" className="switch" checked={st.editorMinimap} onChange={(e) => st.set({ editorMinimap: e.target.checked })} />
           </Row>
+          <Row title="Tab width" hint="How many spaces a tab character takes up, for files that don't set their own.">
+            <div className="segmented">
+              {[2, 4, 8].map((n) => <button key={n} className={st.editorTabSize === n ? "on" : ""} onClick={() => st.set({ editorTabSize: n })}>{n}</button>)}
+            </div>
+          </Row>
+          <Row title="Show spaces and tabs" hint="Faint dots for spaces and arrows for tabs, which matter in YAML and Makefiles. Edges shows them where they're easy to miss: at the start and end of lines and in runs.">
+            <div className="segmented">
+              {([["none", "Never"], ["boundary", "Edges"], ["trailing", "Line ends"], ["all", "Always"]] as const).map(([id, label]) => (
+                <button key={id} className={st.editorWhitespace === id ? "on" : ""} onClick={() => st.set({ editorWhitespace: id })}>{label}</button>
+              ))}
+            </div>
+          </Row>
 
           <h3 className="settings-title">Terminal</h3>
           <Row title="Record terminals" hint="Saves what each new terminal shows (never what you type) to a recording on this computer, to replay later under Activity log → Terminal recordings. Passwords you type aren't shown by the server, so they aren't recorded; anything a command prints is.">
@@ -231,6 +277,21 @@ export function SettingsView() {
             <input type="checkbox" className="switch" checked={st.terminalAsRoot} onChange={(e) => st.set({ terminalAsRoot: e.target.checked })} />
           </Row>
           <Row title="Font size" hint={`Or ${KEYS.zoomIn} and ${KEYS.zoomOut} in a terminal; ${KEYS.zoomReset} goes back to 13 pt.`}><Stepper value={st.terminalFontSize} min={8} max={32} unit="pt" onChange={(v) => st.set({ terminalFontSize: v })} /></Row>
+          <Row title="Cursor" hint="The shape of the terminal's cursor.">
+            <div className="segmented">
+              {([["block", "Block"], ["bar", "Bar"], ["underline", "Underline"]] as const).map(([id, label]) => (
+                <button key={id} className={st.terminalCursor === id ? "on" : ""} onClick={() => st.set({ terminalCursor: id })}>{label}</button>
+              ))}
+            </div>
+          </Row>
+          <Row title="Blinking cursor">
+            <input type="checkbox" className="switch" checked={st.terminalCursorBlink} onChange={(e) => st.set({ terminalCursorBlink: e.target.checked })} />
+          </Row>
+          <Row title="Scrollback" hint="How many lines of earlier output each terminal keeps to scroll back to. More uses more memory per terminal.">
+            <div className="segmented">
+              {[1000, 5000, 10000, 50000].map((n) => <button key={n} className={st.terminalScrollback === n ? "on" : ""} onClick={() => st.set({ terminalScrollback: n })}>{n.toLocaleString()}</button>)}
+            </div>
+          </Row>
           <Row title="Open terminals in tmux" hint="New terminals run inside tmux (sessions orbital-1, orbital-2, …), so a long command keeps going when the connection drops, and opening a terminal again picks the session up. Needs tmux on the server; without it you get a normal shell.">
             <input type="checkbox" className="switch" checked={st.terminalTmux} onChange={(e) => st.set({ terminalTmux: e.target.checked })} />
           </Row>
@@ -244,6 +305,13 @@ export function SettingsView() {
           <h3 className="settings-title">Starting Orbital</h3>
           <Row title="Reopen the servers you had open" hint="At launch, Orbital connects again to the servers that were open when it closed, on the same tab and folder. Servers that need a password or a new host key are left for you to open.">
             <input type="checkbox" className="switch" checked={st.restoreSession} onChange={(e) => st.set({ restoreSession: e.target.checked })} />
+          </Row>
+          <Row title="Servers open on" hint="The tab a server shows when you connect to it. Servers reopened at launch go back to the tab they were on; storage connections (S3, FTP, WebDAV) always open on Files.">
+            <div className="segmented">
+              {([["files", "Files"], ["monitor", "Monitor"], ["terminal", "Terminal"]] as const).map(([id, label]) => (
+                <button key={id} className={st.startTab === id ? "on" : ""} onClick={() => st.set({ startTab: id })}>{label}</button>
+              ))}
+            </div>
           </Row>
           <Row title="Files opens in" hint={`The folder Files shows when a server connects. A server with its own start folder (in its settings) always opens there${st.restoreSession ? ", and servers reopened at launch go back to where you were" : ""}.`}>
             <div className="files-start">
@@ -321,6 +389,11 @@ export function SettingsView() {
           <h3 className="settings-title">Reset</h3>
           <Row title="Remembered tabs" hint="Which tool tabs each server opens with.">
             <button className="btn" onClick={forgetTabs}>Forget</button>
+          </Row>
+          <Row title="Preferences file" hint="Save everything on this page to a file, to load it on another computer or after a reinstall. It holds no passwords, keys or servers.">
+            <button className="btn" onClick={() => void exportPrefs()}><Upload size={13} /> Export…</button>
+            <button className="btn" onClick={() => importInput.current?.click()}><FileUp size={13} /> Import…</button>
+            <input ref={importInput} type="file" accept=".json,application/json" hidden onChange={(e) => { void importPrefs(e.target.files?.[0]); e.target.value = ""; }} />
           </Row>
           <Row title="All preferences on this page">
             <button className="btn" onClick={() => st.reset()}><RotateCcw size={13} /> Restore defaults</button>

@@ -1,7 +1,7 @@
 import { Download, Power, RefreshCw, ShieldAlert } from "lucide-react";
 import { useMemo, useState } from "react";
 import { JobProgress } from "../components/JobProgress";
-import { confirm, Modal } from "../components/ui";
+import { confirm, Modal, Skeleton } from "../components/ui";
 import { api, asApiError, ExecOutput } from "../lib/api";
 import { relativeTime } from "../lib/format";
 import { runJob, useRunningJob } from "../lib/jobs";
@@ -84,6 +84,7 @@ export function UpdatesView({ s }: { s: SessionState }) {
       </div>
       {job && <div className="job-bar"><JobProgress job={job} /></div>}
       {error && <div className="empty"><div><h3>Couldn't read updates</h3><p>{error.message}</p><button className="btn" onClick={reload}>Try again</button></div></div>}
+      {!r && !error && <Skeleton rows={6} />}
       {r && !r.manager && <div className="empty"><div><h3>No package manager Orbital knows</h3><p>Updates work with apt (Debian, Ubuntu) and dnf or yum (Fedora, RHEL, Rocky, Alma).</p></div></div>}
       {r?.rebootRequired && <div className="notice"><Power size={13} style={{ verticalAlign: -2, marginRight: 6 }} />A reboot is needed for installed updates (often a new kernel) to take effect.</div>}
       {r?.manager && r.packages.length === 0 && !job && (

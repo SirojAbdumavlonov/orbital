@@ -1,6 +1,6 @@
 import { CalendarClock, FileText, Folder, Pause, Pencil, Play, Plus, RefreshCw, Search, Trash2, Zap } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { confirm, DrawerClose, Modal, StateDot, Rows } from "../components/ui";
+import { confirm, DrawerClose, Modal, StateDot, Rows, Skeleton } from "../components/ui";
 import { api, asApiError, CronJob, CronPreview, CronReport, ExecOutput } from "../lib/api";
 import { useRemote } from "../lib/remote";
 import { SessionState, useStore } from "../store";
@@ -200,6 +200,7 @@ export function CronView({ s }: { s: SessionState }) {
         <button className="icon-btn" aria-label="Refresh" onClick={reload}><RefreshCw size={14} className={loading ? "spin" : ""} /></button>
       </div>
       {error && <div className="empty"><div><h3>Couldn't read the scheduled jobs</h3><p>{error.message}</p></div></div>}
+      {!r && !error && <Skeleton rows={6} />}
       {r && !r.complete && <div className="notice">Only your own crontab is shown: other users' jobs need root. Turn on sudo for this server, then reconnect.</div>}
       {r && (
         <div className="split">

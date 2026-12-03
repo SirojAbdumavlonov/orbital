@@ -58,6 +58,20 @@ export interface Settings {
   healthAlerts: boolean;
   /** When disk, memory and load count as a warning or an alarm. */
   thresholds: Thresholds;
+  /** Animations: follow the system's Reduce motion, always fewer, or always on. */
+  motion: "system" | "reduce" | "full";
+  /** Show each server's user@host under its name in the sidebar. */
+  sidebarAddresses: boolean;
+  /** The tab a server opens on when it connects (servers reopened at launch keep theirs). */
+  startTab: "files" | "monitor" | "terminal";
+  terminalCursor: "block" | "bar" | "underline";
+  terminalCursorBlink: boolean;
+  /** Lines a terminal keeps to scroll back through. */
+  terminalScrollback: number;
+  /** Spaces a tab stands for in the editor, when the file doesn't say. */
+  editorTabSize: number;
+  /** Show spaces and tabs as faint dots and arrows: everywhere, only at line ends, or not at all. */
+  editorWhitespace: "all" | "trailing" | "boundary" | "none";
 }
 
 const DEFAULTS: Settings = {
@@ -83,7 +97,83 @@ const DEFAULTS: Settings = {
   recordTerminals: false,
   healthAlerts: true,
   thresholds: DEFAULT_THRESHOLDS,
+  motion: "system",
+  sidebarAddresses: true,
+  startTab: "files",
+  terminalCursor: "block",
+  terminalCursorBlink: true,
+  terminalScrollback: 10000,
+  editorTabSize: 4,
+  editorWhitespace: "boundary",
 };
+
+/** Allowed values for the settings that are a choice; anything else in an imported file is dropped. */
+const CHOICES: Partial<Record<keyof Settings, readonly unknown[]>> = {
+  theme: ["system", "light", "dark"],
+  density: ["comfortable", "compact"],
+  filesStart: ["home", "root", "last", "custom"],
+  motion: ["system", "reduce", "full"],
+  startTab: ["files", "monitor", "terminal"],
+  terminalCursor: ["block", "bar", "underline"],
+  editorWhitespace: ["all", "trailing", "boundary", "none"],
+  refreshSecs: [1, 2, 5, 10],
+  terminalScrollback: [1000, 5000, 10000, 50000],
+  editorTabSize: [2, 4, 8],
+};
+/** Numbers kept within these bounds. */
+const RANGES: Partial<Record<keyof Settings, [number, number]>> = {
+  uiZoom: [0.7, 1.6],
+  editorFontSize: [8, 32],
+  terminalFontSize: [8, 32],
+};
+
+/** What an exported preferences file holds. */
+export function exportSettings(st: Settings, version: string): string {
+  const values = Object.fromEntries(Object.keys(DEFAULTS).map((k) => [k, st[k as keyof Settings]]));
+  return JSON.stringify({ kind: "orbital-settings", version, settings: values }, null, 2) + "\n";
+}
+
+/**
+ * The preferences in an exported file, checked one by one: unknown names, wrong types,
+ * values outside a choice or range are left out (and counted), so a hand-edited or newer
+ * file can't put the app in a state it doesn't know. Throws when it isn't such a file. Pure; tested.
+ */
+export function parseSettingsFile(text: string): { values: Partial<Settings>; skipped: number } {
+  let doc: unknown;
+  try { doc = JSON.parse(text); } catch { throw new Error("This isn't a preferences file (it isn't JSON)."); }
+  const raw = (doc as { kind?: unknown; settings?: unknown })?.settings;
+  if ((doc as { kind?: unknown })?.kind !== "orbital-settings" || !raw || typeof raw !== "object") throw new Error("This isn't an Orbital preferences file.");
+  const values: Record<string, unknown> = {};
+  let skipped = 0;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const key = k as keyof Settings;
+    if (!(k in DEFAULTS)) { skipped++; continue; }
+    const def = DEFAULTS[key];
+    if (key === "thresholds") {
+      const t = v as Record<string, unknown>;
+      const ok = t && typeof t === "object" && Object.keys(DEFAULT_THRESHOLDS).every((n) => typeof t[n] === "number" && Number.isFinite(t[n]) && (t[n] as number) > 0);
+      if (ok) values.thresholds = Object.fromEntries(Object.keys(DEFAULT_THRESHOLDS).map((n) => [n, t[n]]));
+      else skipped++;
+      continue;
+    }
+    const choices = CHOICES[key];
+    const range = RANGES[key];
+    const fine = typeof v === typeof def
+      && (typeof v !== "number" || Number.isFinite(v))
+      && (!choices || choices.includes(v))
+      && (!range || ((v as number) >= range[0] && (v as number) <= range[1]))
+      && (key !== "accent" || ACCENTS.some((a) => a.id === v));
+    if (fine) values[k] = v;
+    else skipped++;
+  }
+  return { values: values as Partial<Settings>, skipped };
+}
+
+/** Whether animations should be kept to a minimum: the setting, or the system's when it's "system". */
+export function reducedMotion(): boolean {
+  const m = useSettings.getState().motion;
+  return m === "reduce" || (m !== "full" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+}
 
 const KEY = "orbital.settings";
 
@@ -133,8 +223,12 @@ export function useApplyTheme() {
   const theme = useResolvedTheme();
   const accent = useSettings((s) => s.accent);
   const density = useSettings((s) => s.density);
+  const motion = useSettings((s) => s.motion);
+  const addresses = useSettings((s) => s.sidebarAddresses);
   useEffect(() => {
     const root = document.documentElement;
+    root.dataset.motion = motion ?? "system";
+    root.dataset.addresses = addresses === false ? "off" : "on";
     const apply = () => {
       root.dataset.theme = theme;
       root.dataset.accent = accent;
@@ -144,9 +238,9 @@ export function useApplyTheme() {
     // browser can, and not on the first paint or with reduced motion).
     const changed = root.dataset.theme && (root.dataset.theme !== theme || root.dataset.accent !== accent);
     const start = (document as Document & { startViewTransition?: (f: () => void) => unknown }).startViewTransition;
-    if (changed && start && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) start.call(document, apply);
+    if (changed && start && !reducedMotion()) start.call(document, apply);
     else apply();
-  }, [theme, accent, density]);
+  }, [theme, accent, density, motion, addresses]);
 }
 
 /** The accent colour in effect, for places that need a value rather than a CSS variable (the terminal). */

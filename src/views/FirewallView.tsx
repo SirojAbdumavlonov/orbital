@@ -1,6 +1,6 @@
 import { Pencil, Plus, Power, RefreshCw, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { confirm, Modal, Rows } from "../components/ui";
+import { confirm, Modal, Rows, Skeleton } from "../components/ui";
 import { api, asApiError, UfwRule, UfwRuleInput, UfwStatus } from "../lib/api";
 import { useRemote, withSafetyOverride } from "../lib/remote";
 import { SessionState, useStore } from "../store";
@@ -191,6 +191,7 @@ export function FirewallView({ s }: { s: SessionState }) {
         <button className="icon-btn" aria-label="Refresh" onClick={reload}><RefreshCw size={14} className={loading ? "spin" : ""} /></button>
       </div>
       {error && <div className="empty"><div><h3>Couldn't read the firewall</h3><p>{error.message}</p><button className="btn" onClick={reload}>Try again</button></div></div>}
+      {!st && !error && <Skeleton rows={6} />}
       {st && !st.active && (
         <div className="scroll">
           <div className="notice">
