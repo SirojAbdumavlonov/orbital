@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 1.19.0 (2026-12-03)
+
 ### Added
 - **Ask before closing with open terminals**: closing Orbital's window while terminals are open (and not in tmux) asks first, since whatever runs in them would stop. Turn it off in Settings → Terminal.
 - **Copy on select** (Settings → Terminal): selecting text in a terminal copies it at once.
