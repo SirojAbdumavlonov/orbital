@@ -1,6 +1,7 @@
 import { CheckCircle2, Copy, Play, Plus, Save, Shield, Sparkles, Trash2, XCircle , ShieldCheck } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { confirm } from "../components/ui";
+import { useKept } from "../lib/kept";
 import { api, asApiError, Snippet, SnippetInput, SnippetRun } from "../lib/api";
 import { isSsh, useStore } from "../store";
 
@@ -12,7 +13,16 @@ const blank: SnippetInput = { name: "", command: "", description: null, sudo: fa
 export function SnippetsView() {
   const toast = useStore((x) => x.toast);
   const [list, setList] = useState<Snippet[] | null>(null);
-  const [selId, setSelId] = useState<string | "new" | null>(null);
+  const [selId, setSelId] = useKept<string | "new" | null>("snippets:sel", null);
+  // Unsaved text per snippet ("new" for one not created yet), kept while Orbital runs.
+  const [drafts, setDrafts] = useKept<Record<string, SnippetInput>>("snippets:drafts", {});
+  const draft = (id: string, f: SnippetInput | null) =>
+    setDrafts((d) => {
+      const next = { ...d };
+      if (f) next[id] = f;
+      else delete next[id];
+      return next;
+    });
   const load = () => api.snippets().then((l) => { setList(l); return l; }).catch(() => { setList([]); return []; });
   useEffect(() => { load().then((l) => setSelId((cur) => cur ?? l[0]?.id ?? null)); }, []);
   const sel = selId === "new" ? null : list?.find((s) => s.id === selId) ?? null;
@@ -31,10 +41,15 @@ export function SnippetsView() {
     <div className="view">
       <div className="domains">
         <nav className="domains-nav">
-          <button className="btn domains-add" style={{ marginTop: 0, marginBottom: 8 }} onClick={() => setSelId("new")}><Plus size={13} /> New snippet</button>
+          <button className="btn domains-add" style={{ marginTop: 0, marginBottom: 8 }} onClick={() => { if (!drafts.new) draft("new", blank); setSelId("new"); }}><Plus size={13} /> New snippet</button>
+          {drafts.new && (
+            <button className={`nav-item ${selId === "new" ? "on" : ""}`} onClick={() => setSelId("new")} title="Not created yet">
+              <Plus size={13} /> <span className="grow">{drafts.new.name.trim() || "New snippet"}</span> <span className="faint">draft</span>
+            </button>
+          )}
           {list?.map((s) => (
             <button key={s.id} className={`nav-item ${selId === s.id ? "on" : ""}`} onClick={() => setSelId(s.id)} title={s.description ?? s.command}>
-              {s.sudo ? <Shield size={13} /> : <Play size={13} />} <span className="grow">{s.name}</span>
+              {s.sudo ? <Shield size={13} /> : <Play size={13} />} <span className="grow">{s.name}</span>{drafts[s.id] && <span className="faint">edited</span>}
             </button>
           ))}
           {list && list.length === 0 && (
@@ -45,7 +60,14 @@ export function SnippetsView() {
           )}
         </nav>
         {selId ? (
-          <SnippetPage key={selId} snippet={sel} onSaved={(s) => { load(); setSelId(s.id); }} onDeleted={() => { load().then((l) => setSelId(l[0]?.id ?? null)); }} />
+          <SnippetPage
+            key={selId}
+            snippet={sel}
+            draft={drafts[selId]}
+            onDraft={(f) => draft(selId, f)}
+            onSaved={(s) => { draft(selId, null); load(); setSelId(s.id); }}
+            onDeleted={() => { draft(selId, null); load().then((l) => setSelId(l[0]?.id ?? null)); }}
+          />
         ) : (
           <div className="empty"><div><h3>Snippets</h3><p>Pick a snippet, or make a new one.</p></div></div>
         )}
@@ -54,11 +76,17 @@ export function SnippetsView() {
   );
 }
 
-function SnippetPage({ snippet, onSaved, onDeleted }: { snippet: Snippet | null; onSaved: (s: Snippet) => void; onDeleted: () => void }) {
+function SnippetPage({ snippet, draft, onDraft, onSaved, onDeleted }: { snippet: Snippet | null; draft?: SnippetInput; onDraft: (f: SnippetInput | null) => void; onSaved: (s: Snippet) => void; onDeleted: () => void }) {
   const toast = useStore((x) => x.toast);
   const sessions = useStore((x) => x.sessions);
   const servers = useMemo(() => Object.values(sessions).filter((s) => isSsh(s) && !s.lost), [sessions]);
-  const [f, setF] = useState<SnippetInput>(() => snippet ? { name: snippet.name, command: snippet.command, description: snippet.description, sudo: snippet.sudo } : blank);
+  const stored = snippet ? { name: snippet.name, command: snippet.command, description: snippet.description, sudo: snippet.sudo } : blank;
+  const [f, setForm] = useState<SnippetInput>(() => draft ?? stored);
+  const setF = (next: SnippetInput) => {
+    setForm(next);
+    const same = snippet && JSON.stringify({ ...next, description: next.description || null }) === JSON.stringify({ ...stored, description: stored.description || null });
+    onDraft(same ? null : next);
+  };
   const [values, setValues] = useState<Record<string, string>>({});
   const [targets, setTargets] = useState<Set<string>>(() => new Set(servers.length === 1 ? [servers[0].info.id] : []));
   const [runs, setRuns] = useState<SnippetRun[] | null>(null);
@@ -144,6 +172,8 @@ function SnippetPage({ snippet, onSaved, onDeleted }: { snippet: Snippet | null;
             <label className="check"><input type="checkbox" checked={f.sudo} onChange={(e) => setF({ ...f, sudo: e.target.checked })} /><span>Run as root (sudo)</span></label>
             <span className="spacer" />
             {snippet && <button className="btn danger" onClick={remove}><Trash2 size={13} /> Delete</button>}
+            {!snippet && draft && <button className="btn" onClick={onDeleted}>Discard</button>}
+            {snippet && draft && <button className="btn" onClick={() => { setForm(stored); onDraft(null); }}>Undo changes</button>}
             <button className="btn" disabled={!dirty || busy !== null || !f.name.trim() || !f.command.trim()} onClick={save}><Save size={13} /> {snippet ? "Save" : "Create"}</button>
           </div>
           {error && <div className="notice bad-text" style={{ margin: 0 }}>{error}</div>}

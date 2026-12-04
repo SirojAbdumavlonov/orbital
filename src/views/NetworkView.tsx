@@ -1,5 +1,6 @@
 import { CheckCircle2, ChevronDown, ChevronRight, Loader2, Play, XCircle } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ReactNode, useEffect, useState } from "react";
+import { Interfaces } from "../components/Interfaces";
 import { api, asApiError, NetCheck } from "../lib/api";
 import { useKept } from "../lib/kept";
 import { useNetRuns } from "../lib/netHistory";
@@ -29,8 +30,21 @@ function when(ms: number): string {
   return d.toDateString() === new Date().toDateString() ? t : `${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${t}`;
 }
 
-/** Network check: is a host, port or web address reachable from this server? */
+/** Network check, and the server's interfaces, routes and DNS. */
 export function NetworkView({ s }: { s: SessionState }) {
+  const [mode, setMode] = useKept<"check" | "interfaces">(`${s.info.id}:net:mode`, "check");
+  const modeSwitch = (
+    <div className="segmented" aria-label="Show">
+      <button className={mode === "check" ? "on" : ""} onClick={() => setMode("check")}>Check</button>
+      <button className={mode === "interfaces" ? "on" : ""} onClick={() => setMode("interfaces")}>Interfaces</button>
+    </div>
+  );
+  if (mode === "interfaces") return <Interfaces s={s} modeSwitch={modeSwitch} />;
+  return <Checks s={s} modeSwitch={modeSwitch} />;
+}
+
+/** Is a host, port or web address reachable from this server? */
+function Checks({ s, modeSwitch }: { s: SessionState; modeSwitch: ReactNode }) {
   const sid = s.info.id;
   const pid = s.info.profileId;
   // What you were typing and which result was open come back with the tab.
@@ -64,6 +78,7 @@ export function NetworkView({ s }: { s: SessionState }) {
 
   return (
     <div className="view">
+      <div className="toolbar view-toolbar">{modeSwitch}</div>
       <form className="net-form" onSubmit={(e) => { e.preventDefault(); void run(); }}>
         <div className="segmented">
           {CHECKS.map((c) => <button type="button" key={c.id} className={check === c.id ? "on" : ""} onClick={() => setCheck(c.id)}>{c.label}</button>)}

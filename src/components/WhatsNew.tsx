@@ -47,7 +47,7 @@ const useCard = create<{ version: string | null; showFor(v: string): void; close
 const usedBefore = (() => {
   // Taken when the app starts, before anything this run writes (the stats question's flag, say).
   try {
-    return Object.keys(localStorage).some((k) => k.startsWith("orbital.") && ![SEEN_KEY, CARD_KEY, "orbital.statsAsked"].includes(k));
+    return Object.keys(localStorage).some((k) => k.startsWith("orbital.") && ![SEEN_KEY, CARD_KEY, "orbital.statsAsked", "orbital.statsNoticed"].includes(k));
   } catch {
     return false;
   }

@@ -1,3 +1,4 @@
+import { PaneClose } from "../components/PaneClose";
 import { ChevronDown, ChevronRight, ListTree, Pause, Play, RefreshCw, Search, Skull } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { confirm, DrawerClose } from "../components/ui";
@@ -142,6 +143,7 @@ export function ProcessesView({ s }: { s: SessionState }) {
         </div>
         {cur && (
           <aside className="drawer">
+            <PaneClose />
             <div className="drawer-head">
               <h3 className="mono" style={{ wordBreak: "break-all" }}>{cur.name} <span className="faint">PID {cur.pid}</span></h3>
               <div className="muted">{STATE[cur.state[0]] ?? cur.state} · {cur.user} · started by PID {cur.ppid}</div>

@@ -1,9 +1,20 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { fileURLToPath } from "node:url";
+
+// Our JSX goes through src/i18n, which translates text when another language is chosen.
+const i18n = (file: string) => fileURLToPath(new URL(`./src/i18n/${file}`, import.meta.url));
 
 // https://v2.tauri.app/start/frontend/vite/
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react({ jsxImportSource: "orbital-jsx" })],
+  resolve: {
+    alias: [
+      { find: /^orbital-jsx\/jsx-runtime$/, replacement: i18n("jsx-runtime.ts") },
+      { find: /^orbital-jsx\/jsx-dev-runtime$/, replacement: i18n("jsx-dev-runtime.ts") },
+      { find: /^orbital-jsx$/, replacement: i18n("jsx-runtime.ts") },
+    ],
+  },
   clearScreen: false,
   server: { port: 1420, strictPort: true, watch: { ignored: ["**/src-tauri/**", "**/crates/**"] } },
   envPrefix: ["VITE_", "TAURI_ENV_*"],

@@ -81,10 +81,7 @@ impl Engine {
     /// Save a key (checked with its provider first, which costs nothing) and
     /// the model to use; without a model, the usual one if the key has it.
     pub async fn save_ai_key(&self, provider: Provider, key: &str, model: Option<&str>) -> Result<AiSettings> {
-        let name = match provider {
-            Provider::Claude => "claude",
-            Provider::Openai => "openai",
-        };
+        let name = provider.id();
         let r = async {
             let key = ex::check_key(provider, key)?;
             let wanted = model.map(ex::check_model).transpose()?;

@@ -12,8 +12,8 @@ import { SessionState, useStore } from "../store";
 
 const CHECKS: { id: keyof WatchChecks; label: string; hint: string }[] = [
   { id: "disk", label: "Disks filling up", hint: "every local disk, and running out of file entries" },
-  { id: "memory", label: "Memory running out", hint: "for 3 minutes in a row" },
-  { id: "load", label: "CPU overloaded", hint: "for 5 minutes in a row" },
+  { id: "memory", label: "Memory running out", hint: "when it stays that way" },
+  { id: "load", label: "CPU overloaded", hint: "when it stays that way" },
   { id: "services", label: "Failed services", hint: "at once" },
   { id: "containers", label: "Containers in trouble", hint: "restarting, unhealthy or dead" },
   { id: "restart", label: "The server restarted", hint: "noticed on its first check after starting" },
@@ -71,6 +71,7 @@ function Setup({ s, st, onDone, onCancel }: { s: SessionState; st: WatchStatus; 
   const [checks, setChecks] = useState<WatchChecks>(st.checks ?? ALL_ON);
   const [limits, setLimits] = useState<WatchThresholds>(st.thresholds ?? appLimits);
   const [err, setErr] = useState<string | null>(null);
+  const [interval, setCheckEvery] = useState(st.interval || 5);
   const job = useRunningJob(`watch:${sid}`);
   useEffect(() => {
     if (!channelId && channels.length) setChannelId(channels.find((c) => c.enabled)?.id ?? channels[0].id);
@@ -83,7 +84,7 @@ function Setup({ s, st, onDone, onCancel }: { s: SessionState; st: WatchStatus; 
   }, []);
 
   const num = (k: keyof WatchThresholds, v: string) => setLimits({ ...limits, [k]: Number(v) });
-  const setup: WatchSetup = { channelId, checks, thresholds: limits };
+  const setup: WatchSetup = { channelId, checks, thresholds: limits, interval };
 
   async function install() {
     setErr(null);
@@ -105,9 +106,9 @@ function Setup({ s, st, onDone, onCancel }: { s: SessionState; st: WatchStatus; 
     <div className="agent-setup">
       {!st.installed && (
         <div className="agent-intro">
-          <p>Get a Telegram message when <b>{s.profile.name}</b> needs attention, and when it's fine again, even while Orbital is closed and this computer is off. A small watcher runs on the server and checks it every minute.</p>
+          <p>Get a Telegram message when <b>{s.profile.name}</b> needs attention, and when it's fine again, even while Orbital is closed and this computer is off. A small watcher runs on the server and checks it every few minutes.</p>
           <ul className="agent-safety">
-            <li><ShieldCheck size={13} /> One file using only Python, run by a timer once a minute: no packages, nothing running in between.</li>
+            <li><ShieldCheck size={13} /> One small file run by a timer at the pace you choose: nothing running in between.</li>
             <li><ShieldCheck size={13} /> Each problem is told once, after it lasted, and once when it's fixed; at most 20 messages an hour.</li>
             <li><ShieldCheck size={13} /> If you block the bot or it loses access, it stops sending at once and tells you here why.</li>
             <li><ShieldCheck size={13} /> The bot token is kept on the server where only the administrator can read it.</li>
@@ -133,6 +134,14 @@ function Setup({ s, st, onDone, onCancel }: { s: SessionState; st: WatchStatus; 
           <small className="hint">A Telegram channel from Settings → Notifications. Its alerts about this server then come from the server only, not twice.</small>
         </label>
 
+        <label className="field">
+          <span>Check the server every</span>
+          <select className="input" style={{ width: 180 }} value={interval} onChange={(e) => setCheckEvery(Number(e.target.value))}>
+            {[1, 2, 5, 10, 15].map((m) => <option key={m} value={m}>{m === 1 ? "minute" : `${m} minutes`}</option>)}
+          </select>
+          <small className="hint">Longer pauses mean less work for the server, and alerts arrive a little later.</small>
+        </label>
+
         <div className="section-title" style={{ padding: 0 }}>What to watch</div>
         <div className="watch-checks">
           {CHECKS.map((c) => (
@@ -155,7 +164,7 @@ function Setup({ s, st, onDone, onCancel }: { s: SessionState; st: WatchStatus; 
           {onCancel && <button className="btn" onClick={onCancel}>Cancel</button>}
           <button className="btn primary" disabled={!channelId || !!job} onClick={install}><Send size={13} /> {st.installed ? "Save settings" : `Set up on ${s.profile.name}`}</button>
         </div>
-        <p className="footnote">Installs <span className="mono">/opt/orbital-watch</span> (and Python 3 if it's missing), with a systemd timer, or cron where there's no systemd. If the whole server goes down it can't message you: an Uptime check in Orbital, or another monitor outside the server, covers that.</p>
+        <p className="footnote">Installs <span className="mono">/opt/orbital-watch</span> (and what it needs to run, if missing), with a systemd timer, or cron where there's no systemd. If the whole server goes down it can't message you: an Uptime check in Orbital, or another monitor outside the server, covers that.</p>
       </div>
     </div>
   );

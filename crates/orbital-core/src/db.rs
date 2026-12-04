@@ -200,6 +200,11 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX IF NOT EXISTS audit_ts_idx ON audit_log(ts);
     CREATE INDEX IF NOT EXISTS audit_profile_ts_idx ON audit_log(profile_id, ts);
     "#,
+    // v11: per uptime check, whether it alerts and whether it reminds after an hour down.
+    r#"
+    ALTER TABLE uptime_checks ADD COLUMN alerts INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE uptime_checks ADD COLUMN remind_hour INTEGER NOT NULL DEFAULT 0;
+    "#,
 ];
 
 impl Database {

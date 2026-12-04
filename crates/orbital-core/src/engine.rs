@@ -54,6 +54,10 @@ use tokio::sync::{Mutex, RwLock};
 mod advanced;
 #[path = "engine_ai.rs"]
 mod ai_calls;
+#[path = "engine_admin.rs"]
+mod engine_admin;
+#[path = "engine_backup.rs"]
+mod engine_backup;
 #[path = "engine_more.rs"]
 mod more;
 #[path = "engine_notify.rs"]
@@ -445,19 +449,39 @@ impl Engine {
         crate::stats::state(&self.db)
     }
 
-    /// The user's yes or no to anonymous usage statistics.
+    /// Anonymous usage statistics on or off.
     pub fn set_stats(&self, enabled: bool) -> Result<crate::stats::StatsState> {
         crate::stats::set_enabled(&self.db, enabled)?;
         self.stats_state()
     }
 
-    /// Send "opened" or "active" with the two counts, if the user said yes (see `stats`).
-    pub async fn stats_ping(&self, event: crate::stats::StatsEvent) {
+    /// "Share details" (off by default) and the name that then goes with them.
+    pub fn set_stats_details(&self, on: bool, name: &str) -> Result<crate::stats::StatsState> {
+        crate::stats::set_details(&self.db, on, name)?;
+        self.stats_state()
+    }
+
+    /// Send "opened" or "active" with the counts, unless statistics are off (see `stats`).
+    pub async fn stats_ping(&self, event: crate::stats::StatsEvent, minutes: u32, errors: std::collections::BTreeMap<String, u32>) {
         let counts = crate::stats::Counts {
             servers_connected: self.sessions.read().await.len() + self.storage.read().await.len(),
             servers_saved: self.list_profiles().map(|p| p.len()).unwrap_or(0),
         };
-        crate::stats::send(&self.db, event, counts).await;
+        let mut types = std::collections::BTreeMap::new();
+        for p in self.list_profiles().unwrap_or_default() {
+            let protocol = serde_json::to_value(p.protocol).ok().and_then(|v| v.as_str().map(String::from));
+            *types.entry(protocol.unwrap_or_default()).or_insert(0) += 1;
+            if p.jump_profile_id.is_some() {
+                *types.entry("jumphost".to_string()).or_insert(0) += 1;
+            }
+        }
+        let report = crate::stats::Report {
+            minutes,
+            errors,
+            types,
+            name: None,
+        };
+        crate::stats::send(&self.db, event, counts, report).await;
     }
 
     /// Feedback from the Feedback page, sent to the project's server (see `stats::send_feedback`).
@@ -547,6 +571,7 @@ impl Engine {
         }
         profiles::delete(&self.db, id)?;
         let _ = crate::metric_store::forget(&self.db, id);
+        let _ = self.secrets.delete(&format!("notes:{id}"));
         self.record(
             None,
             NewEvent {
@@ -818,6 +843,32 @@ impl Engine {
 
     pub fn known_hosts(&self) -> Result<Vec<KnownHost>> {
         known_hosts::list(&self.db)
+    }
+
+    /// The trusted hosts without their fingerprints, for the Security page.
+    pub fn known_hosts_hidden(&self) -> Result<Vec<KnownHost>> {
+        let mut hosts = self.known_hosts()?;
+        hosts.iter_mut().for_each(|h| h.fingerprint.clear());
+        Ok(hosts)
+    }
+
+    /// The fingerprints too: after Touch ID or the login password where this
+    /// computer can ask for one (macOS). Recorded in the activity log.
+    pub async fn reveal_known_hosts(&self) -> Result<Vec<KnownHost>> {
+        if self.presence.available() {
+            self.verify_presence("show the host key fingerprints".into()).await?;
+        }
+        let hosts = self.known_hosts()?;
+        self.record(
+            None,
+            NewEvent {
+                category: Some(Category::Security),
+                action: "hosts.reveal".into(),
+                details: Some(serde_json::json!({ "count": hosts.len(), "userVerified": self.presence.available() })),
+                ..Default::default()
+            },
+        );
+        Ok(hosts)
     }
 
     pub fn forget_host(&self, host: &str, port: u16) -> Result<()> {
@@ -3561,6 +3612,15 @@ impl Engine {
 
     /// Install every update (`None`), or only the chosen packages; each one
     /// must be in the list of upgradable packages now, so nothing new gets installed.
+    /// What updating the chosen packages would really change (a dry run), so
+    /// the others that go with them are shown before anything is installed.
+    pub async fn update_plan(&self, sid: &str, packages: &[String]) -> Result<crate::packages::PkgPlan> {
+        let s = self.session(sid).await?;
+        let pm = s.package_manager().await?;
+        let (o, _) = s.exec_inspect(&crate::updates::selected_plan_command(pm, packages)?).await?;
+        Ok(crate::packages::parse_plan(pm, &o.stdout))
+    }
+
     pub async fn install_some_updates(&self, sid: &str, packages: Option<&[String]>) -> Result<ExecOutput> {
         let s = self.session(sid).await?;
         let pm = s.package_manager().await?;
@@ -3995,6 +4055,19 @@ impl Engine {
         F: Fn(TermEvent) + Send + Sync + 'static,
     {
         let s = self.session(sid).await?;
+        let open = self
+            .terminals
+            .lock()
+            .await
+            .values()
+            .filter(|(on, t)| on == sid && !t.ended())
+            .count();
+        if open >= crate::terminal::MAX_TERMINALS {
+            return Err(Error::InvalidInput(format!(
+                "{} terminals are already open on this server, the most one connection can carry. Close one, or use tmux windows inside a terminal.",
+                crate::terminal::MAX_TERMINALS
+            )));
+        }
         let root = as_root && s.terminal_root_available();
         let what = match &launch {
             crate::terminal::Launch::Shell => cwd.as_deref().unwrap_or("~").to_string(),
@@ -4002,6 +4075,14 @@ impl Engine {
             crate::terminal::Launch::Container { id } => format!("container {id}"),
         };
         let target = format!("{what}{}", if root { " (as root)" } else { "" });
+        let tap = crate::recording::Tap::new(format!("{}: {}", s.label(), cwd.as_deref().unwrap_or("~")), cols, rows);
+        let heard = tap.clone();
+        let sink = move |ev: TermEvent| {
+            if let TermEvent::Data(d) = &ev {
+                heard.output(d);
+            }
+            sink(ev)
+        };
         let t = self
             .audited(
                 &s,
@@ -4013,6 +4094,7 @@ impl Engine {
             )
             .await?;
         let id = t.id.clone();
+        crate::recording::register(&id, tap);
         self.terminals.lock().await.insert(id.clone(), (sid.to_string(), Arc::new(t)));
         Ok(id)
     }
@@ -4020,6 +4102,15 @@ impl Engine {
     /// tmux sessions on the server, to reattach (root's for root terminals). Read-only.
     pub async fn tmux_sessions(&self, sid: &str, root: bool) -> Result<Vec<crate::terminal::TmuxSession>> {
         self.session(sid).await?.tmux_sessions(root).await
+    }
+
+    pub(crate) async fn terminal_session(&self, tid: &str) -> Result<String> {
+        self.terminals
+            .lock()
+            .await
+            .get(tid)
+            .map(|(sid, _)| sid.clone())
+            .ok_or_else(|| Error::NotFound(format!("terminal {tid}")))
     }
 
     async fn terminal(&self, tid: &str) -> Result<Arc<Terminal>> {
@@ -4225,9 +4316,30 @@ impl Engine {
                     body: c.target.clone(),
                 },
             };
-            self.send_alert(&alert).await;
+            if c.alerts {
+                self.send_alert(&alert).await;
+            }
         }
-        if let Some(message) = warn {
+        // Still down an hour later: say so once more, if this check asks for it.
+        if state == uptime::CheckState::Down && c.alerts && c.remind_hour {
+            let since = uptime::down_since(&self.db, &c.id)?;
+            if since.is_some_and(|t| uptime::down_an_hour(&t, &r.at)) && self.uptime_rt().reminded.insert(c.id.clone()) {
+                self.send_alert(&crate::notify::Alert {
+                    kind: crate::notify::AlertKind::Uptime,
+                    level: crate::notify::Level::Bad,
+                    title: format!("{} has been down for over an hour", c.name),
+                    body: format!(
+                        "{}\n{}",
+                        c.target,
+                        r.error.clone().unwrap_or_else(|| "The check still fails.".into())
+                    ),
+                })
+                .await;
+            }
+        } else if state == uptime::CheckState::Up {
+            self.uptime_rt().reminded.remove(&c.id);
+        }
+        if let Some(message) = warn.filter(|_| c.alerts) {
             self.send_alert(&crate::notify::Alert {
                 kind: crate::notify::AlertKind::Uptime,
                 level: crate::notify::Level::Warn,

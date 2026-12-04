@@ -1,3 +1,4 @@
+import { PaneClose } from "../components/PaneClose";
 import { Gauge, Plus, Play, ScrollText, RefreshCw, RotateCw, Search, Square, ToggleLeft, ToggleRight, Zap } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { confirm, StateDot, DrawerClose, Rows, Skeleton } from "../components/ui";
@@ -154,6 +155,7 @@ export function ServicesView({ s }: { s: SessionState }) {
           {!loading && shown.length === 0 && <div className="empty"><p>{q ? "No service matches your search." : `No ${filter === "all" ? "" : filter} services.`}</p></div>}
         </div>
         <aside className="drawer">
+          <PaneClose />
           {!cur ? (
             <div className="empty"><p>Select a service to see its status, logs and controls.</p></div>
           ) : (

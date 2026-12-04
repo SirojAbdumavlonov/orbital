@@ -1,3 +1,4 @@
+import { TERM_TEXT, TERM_THEME_NAMES, TermText, TermThemeName } from "./termThemes";
 import { useEffect, useState } from "react";
 import { Clock, setClock } from "./timeFormat";
 import { create } from "zustand";
@@ -67,6 +68,8 @@ export interface Settings {
   startTab: "files" | "monitor" | "terminal";
   terminalCursor: "block" | "bar" | "underline";
   terminalCursorBlink: boolean;
+  terminalTheme: TermThemeName;
+  terminalText: TermText;
   /** Lines a terminal keeps to scroll back through. */
   terminalScrollback: number;
   /** Spaces a tab stands for in the editor, when the file doesn't say. */
@@ -77,6 +80,14 @@ export interface Settings {
   terminalCopyOnSelect: boolean;
   /** Ask before closing a window would end terminals that aren't in tmux. */
   confirmClose: boolean;
+  /** How long finished jobs stay in the Jobs list. */
+  jobDays: number;
+  /** Hours between usage statistics reports while Orbital is open. */
+  statsHours: number;
+  /** The interface's language; applies at the next start. */
+  language: "en" | "ru" | "uz";
+  /** The look of the dark theme (new ones are being tried out). */
+  darkStyle: "orbital" | "midnight" | "graphite" | "nord";
   /** 12- or 24-hour times, or what the system uses. */
   clock: Clock;
   /** The interface's font: IBM Plex Sans (built in) or the system's. */
@@ -94,7 +105,7 @@ const DEFAULTS: Settings = {
   editorWordWrap: false,
   editorMinimap: false,
   terminalFontSize: 13,
-  refreshSecs: 2,
+  refreshSecs: 5,
   sidebarHidden: false,
   terminalAsRoot: true,
   autoUpdates: true,
@@ -113,11 +124,17 @@ const DEFAULTS: Settings = {
   startTab: "files",
   terminalCursor: "block",
   terminalCursorBlink: true,
+  terminalTheme: "orbital",
+  terminalText: "theme",
   terminalScrollback: 10000,
   editorTabSize: 4,
   editorWhitespace: "boundary",
   terminalCopyOnSelect: false,
   confirmClose: true,
+  jobDays: 7,
+  statsHours: 3,
+  language: "en",
+  darkStyle: "orbital",
   clock: "system",
   uiFont: "plex",
   codeFont: "jetbrains",
@@ -131,13 +148,19 @@ const CHOICES: Partial<Record<keyof Settings, readonly unknown[]>> = {
   motion: ["system", "reduce", "full"],
   startTab: ["files", "monitor", "terminal"],
   terminalCursor: ["block", "bar", "underline"],
+  terminalTheme: TERM_THEME_NAMES,
+  terminalText: TERM_TEXT.map((t) => t.id),
   editorWhitespace: ["all", "trailing", "boundary", "none"],
   clock: ["system", "12", "24"],
   uiFont: ["plex", "system"],
   codeFont: ["jetbrains", "system"],
-  refreshSecs: [1, 2, 5, 10],
+  refreshSecs: [1, 2, 5, 10, 30],
   terminalScrollback: [1000, 5000, 10000, 50000],
   editorTabSize: [2, 4, 8],
+  jobDays: [1, 3, 7],
+  statsHours: [1, 3, 6, 12],
+  language: ["en", "ru", "uz"],
+  darkStyle: ["orbital", "midnight", "graphite", "nord"],
 };
 /** Numbers kept within these bounds. */
 const RANGES: Partial<Record<keyof Settings, [number, number]>> = {
@@ -204,6 +227,15 @@ const KEY = "orbital.settings";
 function load(): Settings {
   try {
     const v = JSON.parse(localStorage.getItem(KEY) ?? "{}");
+    // 2 s was the old default and is saved with everyone's preferences: move to
+    // the gentler 5 s once. Choosing 2 s again afterwards stays.
+    if (localStorage.getItem("orbital.gentlePolling") !== "1") {
+      localStorage.setItem("orbital.gentlePolling", "1");
+      if (v.refreshSecs === 2) {
+        v.refreshSecs = 5;
+        localStorage.setItem(KEY, JSON.stringify(v));
+      }
+    }
     return { ...DEFAULTS, ...v, thresholds: { ...DEFAULT_THRESHOLDS, ...(v.thresholds ?? {}) } };
   } catch {
     return DEFAULTS;
@@ -255,8 +287,10 @@ export function useApplyTheme() {
   const uiFont = useSettings((s) => s.uiFont);
   const code = useSettings((s) => s.codeFont);
   const clock = useSettings((s) => s.clock);
+  const darkStyle = useSettings((s) => s.darkStyle);
   useEffect(() => {
     const root = document.documentElement;
+    root.dataset.dark = darkStyle ?? "orbital";
     root.dataset.uiFont = uiFont ?? "plex";
     root.dataset.codeFont = code ?? "jetbrains";
     setClock(clock ?? "system");
@@ -273,7 +307,7 @@ export function useApplyTheme() {
     const start = (document as Document & { startViewTransition?: (f: () => void) => unknown }).startViewTransition;
     if (changed && start && !reducedMotion()) start.call(document, apply);
     else apply();
-  }, [theme, accent, density, motion, addresses, uiFont, code, clock]);
+  }, [theme, accent, density, motion, addresses, uiFont, code, clock, darkStyle]);
 }
 
 /** The accent colour in effect, for places that need a value rather than a CSS variable (the terminal). */

@@ -1,7 +1,8 @@
 import { Ban, LogIn, RefreshCw, ShieldAlert, Users } from "lucide-react";
 import { useEffect, useState } from "react";
 import { confirm } from "../components/ui";
-import { api, asApiError, Fail2banStatus, LoginsReport } from "../lib/api";
+import { api, asApiError, Fail2banStatus, LoginsReport, SshLogin } from "../lib/api";
+import { useRemote } from "../lib/remote";
 import { SessionState, useStore } from "../store";
 
 // Logins: who is signed in now, recent sign-ins, and failed SSH attempts over
@@ -61,6 +62,7 @@ export function LoginsView({ s }: { s: SessionState }) {
                 <table className="table"><tbody>{r.now.map((x, i) => <tr key={i}><td className="mono">{x.user}</td><td className="mono faint">{x.tty}</td><td className="mono">{x.from || "console"}</td><td className="faint">{x.when}</td></tr>)}</tbody></table>
               )}
             </section>
+            <SshSessions s={s} />
             <section className="panel">
               <h4><ShieldAlert size={14} /> Failed SSH attempts, last 24 hours <span className={r.failed > 100 ? "bad-text" : "faint"}>{r.failed}</span></h4>
               {r.source === "" && <p className="faint">The server's SSH log couldn't be read (no journal access or auth.log).</p>}
@@ -97,5 +99,37 @@ export function LoginsView({ s }: { s: SessionState }) {
         )}
       </div>
     </div>
+  );
+}
+
+/** Every open SSH session, with a way to end one. */
+function SshSessions({ s }: { s: SessionState }) {
+  const sid = s.info.id;
+  const { data, reload } = useRemote(() => api.connections(sid), [sid]);
+  const toast = useStore((x) => x.toast);
+  async function end(x: SshLogin) {
+    if (!(await confirm({ title: `End ${x.user}'s session?`, body: "Their terminal or transfer is cut off at once. They can sign in again unless you also remove their key or lock the account.", confirmLabel: "End session", danger: true }))) return;
+    try {
+      await api.endSession(sid, x.pid);
+      toast({ kind: "success", title: "Session ended" });
+      reload();
+    } catch (e) {
+      toast({ kind: "error", title: "Couldn't end the session", body: asApiError(e).message });
+    }
+  }
+  if (!data || data.ssh.length === 0) return null;
+  return (
+    <section className="panel">
+      <h4><Users size={14} /> SSH sessions <span className="faint">{data.ssh.length}</span></h4>
+      <table className="table"><tbody>{data.ssh.map((x) => (
+        <tr key={x.pid}>
+          <td className="mono">{x.user}</td>
+          <td className="faint">{x.tty === "notty" ? "no terminal" : x.tty}</td>
+          <td className="mono faint">PID {x.pid}</td>
+          <td style={{ textAlign: "right" }}><button className="btn ghost" onClick={() => void end(x)}>End</button></td>
+        </tr>
+      ))}</tbody></table>
+      <p className="faint" style={{ fontSize: 12 }}>Orbital's own session is among those without a terminal; it can't be ended from here.</p>
+    </section>
   );
 }

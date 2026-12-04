@@ -1,3 +1,4 @@
+import { PaneClose } from "../components/PaneClose";
 import { KeyRound, Lock, LockOpen, Plus, RefreshCw, Search, ShieldCheck, Trash2, UserPlus } from "lucide-react";
 import { useMemo, useState } from "react";
 import { confirm, DrawerClose, Modal, StateDot, Rows, Skeleton } from "../components/ui";
@@ -251,6 +252,7 @@ export function UsersView({ s }: { s: SessionState }) {
             {list.length === 0 && <div className="empty" style={{ flex: "none" }}><p>No accounts match.</p></div>}
           </div>
           <aside className="drawer">
+            <PaneClose />
             {!cur ? <div className="empty"><p>Select a user to change groups, password, SSH keys or access.</p></div> : (
               <>
                 <div className="drawer-head">

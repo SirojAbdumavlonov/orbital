@@ -2,6 +2,7 @@ import { canRetryPassword } from "./lib/connectHelp";
 import { preloadEditor } from "./lib/editorLoader";
 import type { TermLaunch } from "./lib/api";
 import { toast as sonner } from "sonner";
+import { tr } from "./i18n/translate";
 import { useSettings } from "./lib/settings";
 import { lastFolder, startFolder } from "./lib/startFolder";
 import { create } from "zustand";
@@ -17,7 +18,7 @@ export const isSsh = (s: { info: { protocol?: string } }) => (s.info.protocol ??
 export type Tab = "files" | "services" | "monitor" | "terminal" | "activity" | `tool:${string}`;
 
 /** Tabs offered on every server, whatever software it runs. */
-export const ALWAYS_TOOLS = ["checkup", "alerts", "notes", "logins", "logsearch", "stacks", "agent", "updates", "cleanup", "backups", "deploy", "logs", "tunnels", "ports", "network", "users", "sshkeys", "secaudit", "kernel", "processes", "disks", "packages", "system"];
+export const ALWAYS_TOOLS = ["checkup", "alerts", "notes", "logins", "stacks", "agent", "updates", "cleanup", "backups", "deploy", "logs", "tunnels", "ports", "network", "users", "sudo", "sshkeys", "secaudit", "kernel", "processes", "disks", "packages", "system"];
 
 export interface OpenFile {
   path: string;
@@ -72,7 +73,7 @@ export interface SessionState {
 export type Loc = { sid: string; tab: Tab; cwd?: string } | { global: NonNullable<State["globalView"]> } | null;
 
 /** Software with its own tab view (the rest get the generic one). */
-export const DEDICATED_TOOLS = ["checkup", "agent", "updates", "cleanup", "docker", "nginx", "ufw", "fail2ban", "certbot", "sshd", "ports", "postgresql", "mysql", "mongodb", "redis", "apache", "haproxy", "users", "cron", "deploy", "logs", "tunnels", "network", "sshkeys", "backups", "notes", "stacks", "logins", "logsearch", "secaudit", "kernel", "processes", "disks", "packages", "system"];
+export const DEDICATED_TOOLS = ["checkup", "agent", "updates", "cleanup", "docker", "nginx", "ufw", "fail2ban", "certbot", "sshd", "ports", "postgresql", "mysql", "mongodb", "redis", "apache", "haproxy", "users", "cron", "deploy", "logs", "tunnels", "network", "sshkeys", "sudo", "backups", "notes", "stacks", "logins", "secaudit", "kernel", "processes", "disks", "packages", "system"];
 
 /** Profile fields that only take effect on a new connection. */
 const CONNECTION_FIELDS = ["host", "port", "username", "authMethod", "keyPath", "sudoMode", "initialPath", "jumpProfileId"] as const;
@@ -170,7 +171,8 @@ const toolTabsKey = (profileId: string) => `orbital.toolTabs.${profileId}`;
 function loadToolTabs(profileId: string): string[] | null {
   try {
     const v = JSON.parse(localStorage.getItem(toolTabsKey(profileId)) ?? "null");
-    return Array.isArray(v) ? v.filter((x) => typeof x === "string") : null;
+    // "Search logs" is now part of Logs.
+    return Array.isArray(v) ? [...new Set(v.filter((x) => typeof x === "string").map((x) => (x === "logsearch" ? "logs" : x)))] : null;
   } catch {
     return null;
   }
@@ -527,13 +529,14 @@ export const useStore = create<State>((set, get) => ({
   toast(t) {
     // Notifications are drawn by Sonner (components/Toasts.tsx); errors stay longer.
     const opts = {
-      description: t.body,
+      description: t.body && tr(t.body),
       duration: t.action ? 12000 : t.kind === "error" ? 9000 : 4500,
-      action: t.action ? { label: t.action.label, onClick: t.action.run } : undefined,
+      action: t.action ? { label: tr(t.action.label), onClick: t.action.run } : undefined,
     };
-    if (t.kind === "success") sonner.success(t.title, opts);
-    else if (t.kind === "error") sonner.error(t.title, opts);
-    else sonner(t.title, opts);
+    const title = tr(t.title);
+    if (t.kind === "success") sonner.success(title, opts);
+    else if (t.kind === "error") sonner.error(title, opts);
+    else sonner(title, opts);
   },
 
   dismiss(id) {

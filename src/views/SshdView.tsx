@@ -1,3 +1,4 @@
+import { PaneClose } from "../components/PaneClose";
 import { AlertTriangle, CheckCircle2, FileText, Info, RefreshCw, Search, ShieldAlert, ShieldCheck, Wand2, XCircle, Zap } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { confirm, Modal, Skeleton } from "../components/ui";
@@ -179,6 +180,7 @@ export function SshdView({ s }: { s: SessionState }) {
             <p className="footnote">For most settings the first value sshd reads wins, so a file in sshd_config.d overrides the same line in sshd_config. Saving runs <span className="mono">sshd -t</span> and rolls back a config that wouldn't load; then reload SSH to apply it.</p>
           </div>
           <aside className="drawer">
+            <PaneClose />
             <div className="drawer-head"><h3>Logged in now</h3><div className="muted">{r.sessions.length} sessions</div></div>
             <div className="scroll" style={{ flex: "none", maxHeight: 220 }}>
               <table className="table"><tbody>

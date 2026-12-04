@@ -65,10 +65,12 @@ export function deliveryView(st: WatchStatus): DeliveryView {
     return { tone: "warn", title: `Can't send right now: ${why}${since}`, body: `${d.words ?? ""}${next}${waiting}`.trim(), fix };
   }
   if (!st.active) return { tone: "warn", title: "Paused", body: "No checks, no messages, until you resume it." };
-  if (st.lastRun && now - st.lastRun > 5 * 60) {
-    return { tone: "bad", title: `No check for ${inMinutes(now - st.lastRun)}`, body: `It should run every minute.${st.lastResult ? ` Its last run ended with "${st.lastResult}".` : ""}`, fix: "Click Update to set it up again; if that doesn't help, look at journalctl -u orbital-watch on the server." };
+  const every = st.interval || 1;
+  const pace = every === 1 ? "every minute" : `every ${every} minutes`;
+  if (st.lastRun && now - st.lastRun > Math.max(5, every * 3) * 60) {
+    return { tone: "bad", title: `No check for ${inMinutes(now - st.lastRun)}`, body: `It should run ${pace}.${st.lastResult ? ` Its last run ended with "${st.lastResult}".` : ""}`, fix: "Click Update to set it up again; if that doesn't help, look at journalctl -u orbital-watch on the server." };
   }
-  return { tone: "ok", title: "Watching", body: st.lastSent ? `Checks every minute. Last message ${now - st.lastSent < 60 ? "just now" : `${inMinutes(now - st.lastSent)} ago`}.` : "Checks every minute. Nothing needed telling yet." };
+  return { tone: "ok", title: "Watching", body: st.lastSent ? `Checks ${pace}. Last message ${now - st.lastSent < 60 ? "just now" : `${inMinutes(now - st.lastSent)} ago`}.` : `Checks ${pace}. Nothing needed telling yet.` };
 }
 
 /** One line of the watcher's log, in words (null for lines not worth showing). Pure; tested. */

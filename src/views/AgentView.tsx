@@ -2,7 +2,8 @@ import { ArrowUpCircle, Bell, BellOff, Bot, CheckCircle2, Cpu, Sun, Copy, KeyRou
 import { useEffect, useState } from "react";
 import { JobProgress } from "../components/JobProgress";
 import { confirm, Modal, StateDot } from "../components/ui";
-import { AgentCheck, AgentSetup, AgentStatus, AiModel, AiProvider, api, asApiError, PairCode } from "../lib/api";
+import { AGENT_PROVIDERS, providerInfo } from "../lib/agentProviders";
+import { AgentCheck, AgentProvider, AgentSetup, AgentStatus, AiModel, api, asApiError, PairCode } from "../lib/api";
 import { relativeTime } from "../lib/format";
 import { runJob, useRunningJob } from "../lib/jobs";
 import { useRemote } from "../lib/remote";
@@ -93,7 +94,7 @@ export function AgentView({ s }: { s: SessionState }) {
 function Setup({ s, status, onDone, onCancel }: { s: SessionState; status: AgentStatus; onDone: (c: PairCode) => void; onCancel?: () => void }) {
   const sid = s.info.id;
   const [token, setToken] = useState("");
-  const [provider, setProvider] = useState<AiProvider>((status.provider as AiProvider) || "claude");
+  const [provider, setProvider] = useState<AgentProvider>((status.provider as AgentProvider) || "claude");
   const [key, setKey] = useState("");
   const [model, setModel] = useState(status.model ?? "");
   const [alerts, setAlerts] = useState(status.installed ? status.alerts : true);
@@ -157,14 +158,15 @@ function Setup({ s, status, onDone, onCancel }: { s: SessionState; status: Agent
         <label className="field"><span>Bot token</span><input className="input mono" type="password" autoComplete="off" placeholder="123456789:AAH…" value={token} onChange={(e) => { setToken(e.target.value); changed(); }} /></label>
 
         <div className="agent-step"><span className="wizard-num">2</span> <b>The AI</b></div>
-        <div className="segmented" role="tablist">
-          <button className={provider === "claude" ? "on" : ""} onClick={() => { setProvider("claude"); setModel(""); changed(); }}>Claude</button>
-          <button className={provider === "openai" ? "on" : ""} onClick={() => { setProvider("openai"); setModel(""); changed(); }}>ChatGPT</button>
+        <div className="segmented agent-providers" role="tablist">
+          {(Object.keys(AGENT_PROVIDERS) as AgentProvider[]).map((p) => (
+            <button key={p} className={provider === p ? "on" : ""} onClick={() => { setProvider(p); setModel(""); changed(); }}>{AGENT_PROVIDERS[p].label}</button>
+          ))}
         </div>
         <label className="field">
-          <span>{provider === "claude" ? "Claude API key" : "OpenAI API key"}</span>
-          <input className="input mono" type="password" autoComplete="off" placeholder={provider === "claude" ? "sk-ant-…" : "sk-…"} value={key} onChange={(e) => { setKey(e.target.value); changed(); }} />
-          <small className="hint">{provider === "claude" ? "From console.anthropic.com → API keys. Billed by Anthropic per message." : "From platform.openai.com → API keys. Billed by OpenAI per message."}</small>
+          <span>{AGENT_PROVIDERS[provider].company} API key</span>
+          <input className="input mono" type="password" autoComplete="off" placeholder={AGENT_PROVIDERS[provider].placeholder} value={key} onChange={(e) => { setKey(e.target.value); changed(); }} />
+          <small className="hint">From {AGENT_PROVIDERS[provider].keyFrom}. Billed by {AGENT_PROVIDERS[provider].company} per message.</small>
         </label>
         <label className="field">
           <span>Model</span>
@@ -177,7 +179,7 @@ function Setup({ s, status, onDone, onCancel }: { s: SessionState; status: Agent
           ) : (
             <div className="input faint" style={{ display: "flex", alignItems: "center" }}>Check the key to choose from the models it can use</div>
           )}
-          <small className="hint">{provider === "claude" ? "Claude Opus 5.5 is the most capable for this; Haiku is the cheapest." : "Only models that can chat are listed."}</small>
+          <small className="hint">{provider === "claude" ? "Claude Opus 5.5 is the most capable for this; Haiku is the cheapest." : "Pick a model that supports function calling."}</small>
         </label>
         <label className="check"><input type="checkbox" checked={alerts} onChange={(e) => setAlerts(e.target.checked)} /><span>Message me when a service fails, a disk is over 90% full or a container keeps restarting (checked every 5 minutes)</span></label>
 
@@ -273,7 +275,7 @@ function Installed({ s, st, code, setCode, reload, onEdit }: { s: SessionState; 
             <CheckCircle2 size={18} className="ok-text" />
             <div>
               <b>Answering {st.owner}{bot ? <> through <span className="mono">@{bot}</span></> : ""}</b>
-              <div className="faint">{st.pairedAt ? `Paired ${relativeTime(st.pairedAt)} · ` : ""}{st.provider === "openai" ? "ChatGPT" : "Claude"} · model <span className="mono">{st.model}</span></div>
+              <div className="faint">{st.pairedAt ? `Paired ${relativeTime(st.pairedAt)} · ` : ""}{providerInfo(st.provider).label} · model <span className="mono">{st.model}</span></div>
             </div>
           </div>
         ) : code && left > 0 ? (
@@ -396,7 +398,7 @@ function ModelDialog({ s, current, provider, onClose, onSaved }: { s: SessionSta
           )}
         </div>
       )}
-      {!models && !err && <p className="faint">Asking {provider === "openai" ? "OpenAI" : "Anthropic"} which models the key can use…</p>}
+      {!models && !err && <p className="faint">Asking {providerInfo(provider).company} which models the key can use…</p>}
       {models && (
         <div className="model-list" role="radiogroup" aria-label="Model">
           {models.map((m) => (
@@ -409,7 +411,7 @@ function ModelDialog({ s, current, provider, onClose, onSaved }: { s: SessionSta
           ))}
         </div>
       )}
-      <p className="hint" style={{ marginTop: 10 }}>{provider === "openai" ? "Bigger models answer better and cost more per message." : "Opus answers best; Sonnet is faster and cheaper; Haiku is the cheapest."} Each message is billed by the provider at that model's price.</p>
+      <p className="hint" style={{ marginTop: 10 }}>{provider === "claude" ? "Opus answers best; Sonnet is faster and cheaper; Haiku is the cheapest." : "Bigger models answer better and cost more per message."} Each message is billed by the provider at that model's price.</p>
     </Modal>
   );
 }

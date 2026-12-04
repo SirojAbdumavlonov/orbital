@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { installPercent, isProgressLine } from "./installProgress";
+import { useSettings } from "./settings";
 import { api, asApiError, type OnProgress, type ProgressEvent } from "./api";
 import { currentLoc, goTo, reachable, sameLoc, useStore, type Loc } from "../store";
 
@@ -44,8 +45,47 @@ interface JobsState {
   clearFinished(): void;
 }
 
+const STORE = "orbital.jobs";
+const DAY = 86_400_000;
+
+/**
+ * Finished jobs saved from before, no older than `days`. One that was still
+ * running when Orbital closed shows as interrupted. Pure; tested.
+ */
+export function restoreJobs(raw: string | null, now: number, days: number): Job[] {
+  let list: unknown;
+  try {
+    list = JSON.parse(raw ?? "[]");
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((j: Job) => j && typeof j.id === "string" && typeof j.title === "string" && now - Number(j.started) < days * DAY)
+    .map((j: Job) => ({
+      ...j,
+      lines: [],
+      jobId: undefined,
+      ...(j.status === "running" ? { status: "stopped" as const, ended: j.started, outcome: "Orbital closed while it ran; check the server" } : {}),
+    }))
+    .slice(0, KEEP);
+}
+
+/** What is written to disk: never the command output. Pure; tested. */
+export function jobsToSave(jobs: Job[]) {
+  return jobs.map(({ id, key, title, server, loc, status, started, ended, outcome }) => ({ id, key, title, server, loc, status, started, ended, outcome }));
+}
+
+function loadJobs(): Job[] {
+  try {
+    return restoreJobs(localStorage.getItem(STORE), Date.now(), useSettings.getState().jobDays);
+  } catch {
+    return [];
+  }
+}
+
 export const useJobs = create<JobsState>((set) => ({
-  jobs: [],
+  jobs: loadJobs(),
   update(id, f) {
     set((s) => ({ jobs: s.jobs.map((j) => (j.id === id ? { ...j, ...f(j) } : j)) }));
   },
@@ -53,6 +93,18 @@ export const useJobs = create<JobsState>((set) => ({
     set((s) => ({ jobs: s.jobs.filter((j) => j.status === "running") }));
   },
 }));
+
+let savedAs = "";
+useJobs.subscribe((s) => {
+  const next = JSON.stringify(jobsToSave(s.jobs));
+  if (next === savedAs) return;
+  savedAs = next;
+  try {
+    localStorage.setItem(STORE, next);
+  } catch {
+    /* this run only */
+  }
+});
 
 /** Apply one progress event to a job (pure, for tests). */
 export function applyProgress(j: Job, e: ProgressEvent): Partial<Job> {

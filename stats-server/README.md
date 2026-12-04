@@ -2,7 +2,9 @@
 
 Where Orbital's anonymous usage statistics go: your own server, no outside service. One Python file (standard library only) and a SQLite database.
 
-Orbital sends something only when the user said yes (it asks once; Settings → Privacy changes it), and only these fields: a random install id, a per-run session id, the event (`opened`, or `active` every 30 minutes), the app version, OS, processor type, and how many servers are connected and saved. The server keeps exactly those fields (anything else is dropped), stores no IP addresses and writes no request log, and deletes events after 400 days.
+Orbital reports unless the user turned statistics off (it says so once before anything is sent; Settings → Privacy changes it), and only these fields: a random install id, a per-run session id, the event (`opened`, or `active` every few hours), the app version, OS, processor type, minutes open since the last report, how many servers are connected and saved, saved connections per type, and counts of errors as `command:kind` (never a message). A name or contact is included only when the user turned on "Share details" and wrote one. The server keeps exactly those fields (anything else is dropped), stores no IP addresses and writes no request log, and deletes events after 400 days. The dashboard filters by date, version and system.
+
+To update a server that already runs it, copy the new `orbital_stats.py` over and restart the service; the database gains the new columns by itself.
 
 ## Feedback
 

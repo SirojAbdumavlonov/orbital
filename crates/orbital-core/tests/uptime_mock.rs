@@ -93,6 +93,8 @@ async fn http_check_alerts_on_down_and_recovery() {
                 contains: Some("Add to cart".into()),
                 interval_minutes: 1,
                 paused: false,
+                alerts: true,
+                remind_hour: false,
             },
         )
         .unwrap();
@@ -188,6 +190,8 @@ async fn tcp_check_and_the_scheduler() {
         contains: None,
         interval_minutes: 5,
         paused: false,
+        alerts: true,
+        remind_hour: false,
     };
     let up = e.save_uptime_check(None, tcp(open)).unwrap();
     let down = e.save_uptime_check(None, tcp(closed)).unwrap();
@@ -233,6 +237,8 @@ async fn https_check_reads_the_certificate_expiry() {
                 contains: None,
                 interval_minutes: 15,
                 paused: false,
+                alerts: true,
+                remind_hour: false,
             },
         )
         .unwrap();

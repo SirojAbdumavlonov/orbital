@@ -1,4 +1,5 @@
-import { AppWindow, Archive, BellRing, X as CloseIcon, Unplug, Bot, FileSearch, Layers, LogIn, NotebookPen, HardDrive, PackageCheck, Stethoscope, ArrowLeftRight, Rocket, ScrollText, Users as UsersIcon, KeyRound, Radar, Download, ListTree, PackageSearch, Settings2 } from "lucide-react";
+import { closing } from "../lib/closing";
+import { AppWindow, Archive, BellRing, X as CloseIcon, Unplug, Bot, Layers, LogIn, NotebookPen, HardDrive, PackageCheck, Stethoscope, ArrowLeftRight, Rocket, ScrollText, Users as UsersIcon, KeyRound, Radar, Download, ListTree, PackageSearch, Settings2, ShieldHalf } from "lucide-react";
 import { AREAS, Area, areaOfCategory, suggestTools, TOOL_AREA } from "../lib/toolAreas";
 import { useFailed } from "../lib/health";
 import { metricsDelay } from "../lib/polling";
@@ -41,15 +42,15 @@ const BUILTIN: Record<string, { name: string; hint: string; icon: typeof Gauge }
   cleanup: { name: "Disk cleanup", hint: "Free space: old journal, package cache, Docker leftovers", icon: HardDrive },
   updates: { name: "Updates", hint: "Install package and security updates; reboot", icon: PackageCheck },
   deploy: { name: "Deploy", hint: "Pull, build and restart your app; roll back", icon: Rocket },
-  logs: { name: "Logs", hint: "Follow log files, services and containers live", icon: ScrollText },
+  logs: { name: "Logs", hint: "Follow a log live, or find a word or error in the journal and /var/log", icon: ScrollText },
   tunnels: { name: "Port forwarding", hint: "Use a server port (or a container on 127.0.0.1) at localhost here", icon: ArrowLeftRight },
   ports: { name: "Open ports", hint: "What listens where, and who can reach it", icon: Cable },
   logins: { name: "Logins", hint: "Who is signed in, recent sign-ins and failed SSH attempts (ban attackers)", icon: LogIn },
-  logsearch: { name: "Search logs", hint: "Find a word or error in the journal or /var/log over the last hours or days", icon: FileSearch },
   stacks: { name: "Compose stacks", hint: "Docker Compose projects: create, deploy, pull and redeploy, logs", icon: Layers },
   notes: { name: "Notes", hint: "Your notes about this server: what runs where, how to deploy, who to call", icon: NotebookPen },
   backups: { name: "Backups", hint: "Back up folders and databases on a schedule, keep the last few, restore", icon: Archive },
-  network: { name: "Network check", hint: "Can the server reach a host, port or URL? Ping, DNS, port, HTTP, traceroute", icon: Radar },
+  network: { name: "Network check", hint: "Can the server reach a host, port or URL? Ping, DNS, port, HTTP, traceroute; interfaces and routes", icon: Radar },
+  sudo: { name: "Sudo rules", hint: "Who may run what as root; add rules checked by visudo", icon: ShieldHalf },
   users: { name: "Users", hint: "Accounts, groups, sudo and SSH keys", icon: UsersIcon },
   sshkeys: { name: "SSH keys", hint: "Who can sign in with a key; make and install keys", icon: KeyRound },
   secaudit: { name: "Security audit", hint: "Scan for root accounts, setuid programs, open files, exposed databases", icon: ShieldCheck },
@@ -83,7 +84,15 @@ function AddToolMenu({ s }: { s: SessionState }) {
   };
   // Only software Orbital has something to show for: its own view, or config and log files it found.
   const found = (s.tools ?? []).filter((t) => !s.toolTabs.includes(t.id) && (DEDICATED_TOOLS.includes(t.id) || t.paths.length > 0));
-  const builtin = ALWAYS_TOOLS.filter((id) => !s.toolTabs.includes(id));
+  // Tools that need something on the server are offered only when it's there.
+  const [compose, setCompose] = useState<boolean | null>(null);
+  const hasDocker = !!s.info.dockerVersion || !!s.tools?.some((t) => t.id === "docker");
+  useEffect(() => {
+    if (open && hasDocker && isSsh(s)) api.dockerPlugins(s.info.id).then((p) => setCompose(p.compose), () => setCompose(null));
+  }, [open, hasDocker]);
+  const missing = (id: string) =>
+    (id === "stacks" && !(hasDocker && compose !== false)) || (id === "deploy" && s.tools !== null && !s.tools.some((t) => t.id === "git"));
+  const builtin = ALWAYS_TOOLS.filter((id) => !s.toolTabs.includes(id) && !missing(id));
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   const hit = (...texts: string[]) => words.every((w) => texts.some((t) => t.toLowerCase().includes(w)));
   const foundShown = found.filter((t) => hit(t.name, t.category, t.id));
@@ -114,6 +123,17 @@ function AddToolMenu({ s }: { s: SessionState }) {
         await detectTools(s.info.id);
         pick(o.id);
       }
+    } catch {
+      // The job reports the error.
+    } finally {
+      setInstalling(null);
+    }
+  }
+  async function addCompose() {
+    setInstalling("compose");
+    try {
+      const p = await runJob((on) => api.installDockerPlugins(s.info.id, on), { key: `install:${s.info.id}:compose`, title: "Installing Docker Compose", sid: s.info.id, done: () => `Docker Compose is installed on ${s.profile.name}` });
+      setCompose(p.compose);
     } catch {
       // The job reports the error.
     } finally {
@@ -180,6 +200,9 @@ function AddToolMenu({ s }: { s: SessionState }) {
                   ))}
                 </div>
               </>
+            )}
+            {hasDocker && compose === false && area === "all" && !q && (
+              <div className="notice">Compose stacks and Apps need Docker Compose. <button className="btn" disabled={!!installing} onClick={() => void addCompose()}>Install Docker Compose</button></div>
             )}
             {builtinByArea.map((a) => (
               <div key={a.id}>
@@ -260,7 +283,7 @@ export function ServerHeader({ s, hasPane }: { s: SessionState; hasPane?: boolea
   const chipTear = useTearOff(".session-strip", (sid, at) => inWindow(sid, sessions[sid]?.tab ?? "files", at));
   const tabMenu = (e: React.MouseEvent, tab: string, toolId?: string) => openContextMenu(e, [
     { label: "Open in new window", icon: AppWindow, run: () => inWindow(s.info.id, tab) },
-    ...(toolId ? [{ label: "Close tab", icon: CloseIcon, run: () => closeTool(s.info.id, toolId) }] : []),
+    ...(toolId ? [{ label: "Close tab", icon: CloseIcon, run: () => closing(() => closeTool(s.info.id, toolId)) }] : []),
   ]);
   const tabLabel = (tab: string) => {
     if (!tab.startsWith("tool:")) return TABS.find((t) => t.id === tab)?.label ?? tab;
@@ -354,7 +377,7 @@ export function ServerHeader({ s, hasPane }: { s: SessionState; hasPane?: boolea
               data-tear-id={tab} {...tabTear.handlers} onContextMenu={(e) => tabMenu(e, tab, id)}>
               <Icon size={15} />
               {tabName(id, tool)}
-              <span className="tab-close" role="button" aria-label={`Close ${tabName(id, tool)} tab`} title="Close tab" onClick={(e) => { e.stopPropagation(); closeTool(s.info.id, id); }}>
+              <span className="tab-close" role="button" aria-label={`Close ${tabName(id, tool)} tab`} title="Close tab" onClick={(e) => { e.stopPropagation(); closing(() => closeTool(s.info.id, id)); }}>
                 <X size={11} />
               </span>
             </button>

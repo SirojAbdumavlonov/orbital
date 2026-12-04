@@ -39,8 +39,16 @@ pub enum BackupSource {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Every {
+    /// Every hour, at `minute` past it.
+    Hour,
     Day,
     Week,
+    /// Once a month, on `monthday`.
+    Month,
+}
+
+fn first_day() -> u8 {
+    1
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,6 +58,9 @@ pub struct Schedule {
     /// 0 = Sunday … 6 = Saturday (weekly only).
     #[serde(default)]
     pub weekday: u8,
+    /// 1–28, so every month has it (monthly only).
+    #[serde(default = "first_day")]
+    pub monthday: u8,
     pub hour: u8,
     pub minute: u8,
 }
@@ -64,6 +75,14 @@ pub struct BackupJob {
     pub schedule: Schedule,
     /// How many backups to keep (1–90).
     pub keep: u32,
+    /// Where the backups go; none means `BACKUP_DIR`/<id>.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir: Option<String>,
+}
+
+/// The folder a job's backups are in, under `base` unless it chose its own.
+pub fn job_dir(j: &BackupJob, base: &str) -> String {
+    j.dir.clone().unwrap_or_else(|| format!("{base}/{}", j.id))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -141,7 +160,30 @@ pub fn validate(j: &BackupJob) -> Result<BackupJob> {
         },
     };
     let s = j.schedule;
-    if s.hour > 23 || s.minute > 59 || s.weekday > 6 {
+    let dir = match j.dir.as_deref().map(|d| d.trim().trim_end_matches('/')).filter(|d| !d.is_empty()) {
+        None => None,
+        Some(d) => {
+            if !FOLDER.is_match(d) || d.split('/').any(|x| x == "..") {
+                return bad(format!("{d:?} isn't a folder's full path"));
+            }
+            let system = [
+                "/proc", "/sys", "/dev", "/run", "/tmp", "/etc", "/usr", "/bin", "/sbin", "/lib", "/boot",
+            ];
+            if system.iter().any(|x| d == *x || d.starts_with(&format!("{x}/"))) {
+                return bad(format!(
+                    "backups can't be kept in {d}; choose a folder for data, such as /srv/backups"
+                ));
+            }
+            if let BackupSource::Folder { path } = &source {
+                if d == path || d.starts_with(&format!("{path}/")) {
+                    return bad("the backups can't be kept inside the folder being backed up".into());
+                }
+            }
+            validate_path(d)?;
+            Some(d.to_string())
+        }
+    };
+    if s.hour > 23 || s.minute > 59 || s.weekday > 6 || !(1..=28).contains(&s.monthday) {
         return bad("the time is hh:mm, and the day Sunday–Saturday".into());
     }
     if !(1..=90).contains(&j.keep) {
@@ -153,6 +195,7 @@ pub fn validate(j: &BackupJob) -> Result<BackupJob> {
         source,
         schedule: s,
         keep: j.keep,
+        dir,
     })
 }
 
@@ -252,16 +295,20 @@ pub fn script_in(j: &BackupJob, base: &str) -> Result<String> {
     let meta = serde_json::to_string(&j).map_err(|e| Error::Other(e.to_string()))?;
     let id = &j.id;
     let ext = ext(&j.source);
-    let dir = quote(&format!("{base}/{id}"));
+    let dir = quote(&job_dir(&j, base));
+    // Orbital's own folder is closed to everyone but root; a chosen one keeps its permissions
+    // (the backup files themselves are readable by root only either way).
+    let prepare = if j.dir.is_none() { r#" && chmod 700 "$d""# } else { "" };
+    let marker = j.dir.as_ref().map(|d| format!("# orbital-dir {d}\n")).unwrap_or_default();
     Ok(format!(
         r#"#!/bin/sh
 # orbital-backup {meta}
-# Written by Orbital; runs from {CRON_DIR}/orbital-backup-{id}. Change it in Orbital (Backups).
+{marker}# Written by Orbital; runs from {CRON_DIR}/orbital-backup-{id}. Change it in Orbital (Backups).
 set -u
 umask 077
 export LC_ALL=C
 d={dir}
-mkdir -p "$d" && chmod 700 "$d"
+mkdir -p "$d"{prepare}
 f="$d/{id}-$(date +%Y%m%d-%H%M%S).{ext}"
 log() {{ echo "$(date +%s) $*" >> "$d/backup.log"; }}
 as_pg() {{ if command -v runuser >/dev/null 2>&1; then runuser -u postgres -- "$@"; else sudo -n -u postgres -- "$@"; fi; }}
@@ -290,15 +337,15 @@ pub fn script(j: &BackupJob) -> Result<String> {
 pub fn cron_file(j: &BackupJob) -> Result<String> {
     let j = validate(j)?;
     let s = j.schedule;
-    let dow = match s.every {
-        Every::Day => "*".to_string(),
-        Every::Week => s.weekday.to_string(),
+    let when = match s.every {
+        Every::Hour => format!("{} * * * *", s.minute),
+        Every::Day => format!("{} {} * * *", s.minute, s.hour),
+        Every::Week => format!("{} {} * * {}", s.minute, s.hour, s.weekday),
+        Every::Month => format!("{} {} {} * *", s.minute, s.hour, s.monthday),
     };
     Ok(format!(
-        "# Orbital backup \"{}\"; change it in Orbital (Backups).\nSHELL=/bin/sh\nPATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n{} {} * * {dow} root {SCRIPT_DIR}/backup-{}.sh >/dev/null 2>&1\n",
+        "# Orbital backup \"{}\"; change it in Orbital (Backups).\nSHELL=/bin/sh\nPATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n{when} root {SCRIPT_DIR}/backup-{}.sh >/dev/null 2>&1\n",
         j.name.replace('\n', " "),
-        s.minute,
-        s.hour,
         j.id
     ))
 }
@@ -339,7 +386,8 @@ pub const LIST_SCRIPT: &str = r#"for s in /usr/local/lib/orbital/backup-*.sh; do
   echo "@@job"
   sed -n 2p "$s"
   [ -f "/etc/cron.d/orbital-backup-$id" ] && echo "@@cron"
-  d="/var/backups/orbital/$id"
+  d=$(sed -n 's/^# orbital-dir //p' "$s" | head -n 1)
+  [ -n "$d" ] || d="/var/backups/orbital/$id"
   if [ -d "$d" ]; then
     for f in "$d/$id"-*; do
       case "$f" in *.part|*.failed) continue;; esac
@@ -411,8 +459,8 @@ pub fn parse_list(out: &str) -> Vec<BackupStatus> {
 /// A backup file of this job (in its folder, named like its backups), or why not.
 pub fn check_file<'a>(j: &BackupJob, file: &'a str, base: &str) -> Result<&'a str> {
     let re = Regex::new(&format!(
-        r"^{}/{id}/{id}-\d{{8}}-\d{{6}}\.{}$",
-        regex::escape(base),
+        r"^{}/{id}-\d{{8}}-\d{{6}}\.{}$",
+        regex::escape(&job_dir(j, base)),
         regex::escape(ext(&j.source)),
         id = regex::escape(&j.id)
     ))
@@ -526,10 +574,12 @@ mod tests {
             schedule: Schedule {
                 every: Every::Day,
                 weekday: 0,
+                monthday: 1,
                 hour: 3,
                 minute: 15,
             },
             keep,
+            dir: None,
         }
     }
 
@@ -665,6 +715,7 @@ mod tests {
         j.schedule = Schedule {
             every: Every::Week,
             weekday: 0,
+            monthday: 1,
             hour: 2,
             minute: 0,
         };
@@ -803,5 +854,26 @@ mod tests {
             .file_name()
             .to_string_lossy()
             .ends_with(".part")));
+    }
+
+    #[test]
+    fn a_chosen_folder_and_schedule_are_checked() {
+        let mut j = folder_job("/var/www/site", 3);
+        j.dir = Some("/srv/backups/".into());
+        j.schedule.every = Every::Hour;
+        let v = validate(&j).unwrap();
+        assert_eq!(v.dir.as_deref(), Some("/srv/backups"));
+        assert!(script(&j).unwrap().contains("\n# orbital-dir /srv/backups\n"));
+        assert!(cron_file(&j).unwrap().contains(&format!("\n{} * * * * root ", j.schedule.minute)));
+        let name = format!("/srv/backups/{}-20261122-031500.tar.gz", j.id);
+        assert!(check_file(&v, &name, BACKUP_DIR).is_ok());
+        for bad in ["/etc/cron.d", "/var/www/site/backups", "relative", "/srv/../etc", "/srv/a'b"] {
+            j.dir = Some(bad.into());
+            assert!(validate(&j).is_err(), "{bad}");
+        }
+        j.dir = None;
+        j.schedule.every = Every::Month;
+        j.schedule.monthday = 31;
+        assert!(validate(&j).is_err());
     }
 }

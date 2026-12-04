@@ -1,3 +1,4 @@
+import { PaneClose } from "../components/PaneClose";
 import { CheckCircle2, CircleDashed, Cloud, Globe, Pencil, Plus, RefreshCw, Search, Trash2, XCircle } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { confirm, DrawerClose, Modal, Rows } from "../components/ui";
@@ -361,6 +362,7 @@ function ZonePage({ account, zone }: { account: DnsAccount; zone: DnsZone }) {
           </div>
           {cur && (
           <aside className="drawer">
+            <PaneClose />
               <>
                 <div className="drawer-head">
                   <h3 className="mono" style={{ wordBreak: "break-all" }}>{cur.name}</h3>

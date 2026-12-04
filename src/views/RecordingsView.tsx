@@ -1,3 +1,4 @@
+import { PaneClose } from "../components/PaneClose";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
@@ -193,6 +194,7 @@ export function RecordingsView() {
           )}
         </div>
         <aside className="drawer recordings-drawer">
+          <PaneClose />
           {cur && cast ? (
             <>
               <div className="drawer-head"><h3 className="mono" style={{ wordBreak: "break-all" }}>{cur.title}</h3><div className="muted">{new Date(cur.started * 1000).toLocaleString()} · pauses over {IDLE_LIMIT} s are shortened</div></div>

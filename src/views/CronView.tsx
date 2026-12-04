@@ -1,3 +1,4 @@
+import { PaneClose } from "../components/PaneClose";
 import { CalendarClock, FileText, Folder, Pause, Pencil, Play, Plus, RefreshCw, Search, Trash2, Zap } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { confirm, DrawerClose, Modal, StateDot, Rows, Skeleton } from "../components/ui";
@@ -262,6 +263,7 @@ export function CronView({ s }: { s: SessionState }) {
             <p className="footnote">Jobs in users' crontabs are changed through the crontab command, which checks the syntax first. Jobs in /etc/crontab and /etc/cron.d are edited in their file. Paused jobs stay in the crontab, commented out.</p>
           </div>
           <aside className="drawer">
+            <PaneClose />
             {!cur ? <div className="empty"><p>Select a job to run it now, change, pause or delete it.</p></div> : (
               <>
                 <div className="drawer-head">

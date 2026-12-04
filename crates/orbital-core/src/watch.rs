@@ -19,7 +19,13 @@ use serde::{Deserialize, Serialize};
 
 pub const WATCH_PY: &str = include_str!("watch/orbital_watch.py");
 /// Kept equal to `VERSION` in the script.
-pub const VERSION: &str = "1.2.0";
+pub const VERSION: &str = "1.3.0";
+/// Minutes between checks that can be chosen.
+pub const INTERVALS: [u32; 5] = [1, 2, 5, 10, 15];
+
+fn default_interval() -> u32 {
+    5
+}
 pub const DEFAULT_API: &str = "https://api.telegram.org";
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -83,10 +89,27 @@ pub struct WatchSetup {
     pub checks: WatchChecks,
     #[serde(default)]
     pub thresholds: WatchThresholds,
+    /// Minutes between checks: longer means less work for the server.
+    #[serde(default = "default_interval")]
+    pub interval: u32,
 }
 
 pub fn validate(s: &WatchSetup) -> Result<()> {
-    let t = &s.thresholds;
+    if !INTERVALS.contains(&s.interval) {
+        return Err(Error::InvalidInput("check every 1, 2, 5, 10 or 15 minutes".into()));
+    }
+    validate_thresholds(&s.thresholds)?;
+    let c = &s.checks;
+    if ![c.disk, c.memory, c.load, c.services, c.containers, c.restart, c.certificates]
+        .iter()
+        .any(|x| *x)
+    {
+        return Err(Error::InvalidInput("turn on at least one check".into()));
+    }
+    Ok(())
+}
+
+pub fn validate_thresholds(t: &WatchThresholds) -> Result<()> {
     let pct = |v: f64| (50.0..=100.0).contains(&v);
     if !pct(t.disk_warn) || !pct(t.disk_bad) || t.disk_warn > t.disk_bad {
         return Err(Error::InvalidInput(
@@ -103,14 +126,17 @@ pub fn validate(s: &WatchSetup) -> Result<()> {
             "load limits are per core, from 0.5 to 50, the first no higher than the second".into(),
         ));
     }
-    let c = &s.checks;
-    if ![c.disk, c.memory, c.load, c.services, c.containers, c.restart, c.certificates]
-        .iter()
-        .any(|x| *x)
-    {
-        return Err(Error::InvalidInput("turn on at least one check".into()));
-    }
     Ok(())
+}
+
+/// New limits for an installed watcher: a small change to its settings, with
+/// no reinstall and without the bot token.
+pub fn limits_command(t: &WatchThresholds) -> Result<String> {
+    validate_thresholds(t)?;
+    Ok(format!(
+        "python3 /opt/orbital-watch/watch.py set limits {} {} {} {} {} {}",
+        t.disk_warn, t.disk_bad, t.mem_warn, t.mem_bad, t.load_warn, t.load_bad
+    ))
 }
 
 /// A name for messages: the profile's, without anything that could break a line.
@@ -150,6 +176,7 @@ pub fn config_json(
         "server": server_name(server),
         "api_base": api_base.trim_end_matches('/'),
         "checks": setup.checks,
+        "interval": setup.interval,
         "ignore": keep.ignore,
         "daily": keep.daily,
         "thresholds": {
@@ -238,10 +265,10 @@ pub const WRITE_SCRIPT: &str = "cat > /opt/orbital-watch/watch.py.new && chmod 7
 /// Writes the config (with the token) from stdin, readable by root only.
 pub const WRITE_CONFIG: &str = "umask 077 && cat > /etc/orbital-watch/config.json.new && chmod 600 /etc/orbital-watch/config.json.new && mv /etc/orbital-watch/config.json.new /etc/orbital-watch/config.json";
 
-/// Starts it every minute: a systemd timer (small limits, low priority), or
+/// Starts it every `mins` minutes: a systemd timer (small limits, low priority), or
 /// a cron line where there's no systemd. Then one run now, to learn what's
 /// normal (nothing is reported on a first run unless it's a failed service).
-pub const SCHEDULE_SCRIPT: &str = r#"set -e
+const SCHEDULE: &str = r#"set -e
 rm -f /etc/orbital-watch/cron.off
 if [ -d /run/systemd/system ]; then
   cat > /etc/systemd/system/orbital-watch.service <<'UNIT'
@@ -263,26 +290,34 @@ PrivateTmp=yes
 UNIT
   cat > /etc/systemd/system/orbital-watch.timer <<'UNIT'
 [Unit]
-Description=Orbital server alerts, every minute
+Description=Orbital server alerts
 
 [Timer]
 OnBootSec=60
-OnUnitActiveSec=60
-AccuracySec=5
+OnUnitActiveSec=@SECS@
+AccuracySec=15
 
 [Install]
 WantedBy=timers.target
 UNIT
   systemctl daemon-reload
   systemctl enable --now orbital-watch.timer >/dev/null 2>&1
+  systemctl restart orbital-watch.timer
   rm -f /etc/cron.d/orbital-watch
 else
-  printf 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n* * * * * root python3 /opt/orbital-watch/watch.py run >/dev/null 2>&1\n' > /etc/cron.d/orbital-watch
+  printf 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n@CRON@ * * * * root python3 /opt/orbital-watch/watch.py run >/dev/null 2>&1\n' > /etc/cron.d/orbital-watch
   chmod 644 /etc/cron.d/orbital-watch
 fi
 python3 /opt/orbital-watch/watch.py run || true
 echo scheduled
 "#;
+
+/// The schedule script for a validated interval.
+pub fn schedule_script(mins: u32) -> String {
+    let mins = if INTERVALS.contains(&mins) { mins } else { default_interval() };
+    let cron = if mins == 1 { "*".to_string() } else { format!("*/{mins}") };
+    SCHEDULE.replace("@SECS@", &(mins * 60).to_string()).replace("@CRON@", &cron)
+}
 
 /// Sends a test message from the server; JSON `{"ok": true}` or `{"error", "kind"}`.
 pub const TEST_COMMAND: &str = "python3 /opt/orbital-watch/watch.py test";
@@ -382,6 +417,8 @@ pub struct WatchStatus {
     pub channel_id: Option<String>,
     pub checks: Option<WatchChecks>,
     pub thresholds: Option<WatchThresholds>,
+    /// Minutes between checks.
+    pub interval: u32,
     /// Problems the owner chose to ignore.
     pub ignore: Vec<String>,
     /// Time of the daily summary ("HH:MM", server time).
@@ -434,6 +471,7 @@ pub fn parse_status(out: &str) -> WatchStatus {
             let s = |k: &str| v.get(k).and_then(|x| x.as_str()).map(String::from);
             let n = |k: &str| v.get(k).and_then(|x| x.as_f64());
             st.version = s("version");
+            st.interval = n("interval").map_or(1, |x| x as u32);
             st.server = s("server");
             st.channel = s("channel");
             st.channel_id = s("channelId");
@@ -548,6 +586,7 @@ mod tests {
         WatchSetup {
             channel_id: "c1".into(),
             checks: WatchChecks::default(),
+            interval: 5,
             thresholds: WatchThresholds::default(),
         }
     }
@@ -603,7 +642,7 @@ mod tests {
             PREPARE_SCRIPT,
             WRITE_SCRIPT,
             WRITE_CONFIG,
-            SCHEDULE_SCRIPT,
+            &schedule_script(5),
             TEST_COMMAND,
             PAUSE,
             RESUME,
@@ -621,7 +660,7 @@ mod tests {
             PREPARE_SCRIPT,
             WRITE_SCRIPT,
             WRITE_CONFIG,
-            SCHEDULE_SCRIPT,
+            &schedule_script(5),
             PAUSE,
             RESUME,
             REMOVE,
@@ -661,7 +700,7 @@ mod tests {
 @@scheduler systemd
 @@active active
 @@result success
-@@json {"version": "1.2.0", "server": "web-1", "channel": "My phone", "channelId": "c1", "checks": {"disk": true, "memory": true, "load": false, "services": true, "containers": true, "restart": true, "certificates": true}, "thresholds": {"diskWarn": 85, "diskBad": 95, "memWarn": 90, "memBad": 95, "loadWarn": 1.2, "loadBad": 2.0}, "ignore": ["cert:old.example.com"], "daily": "09:00", "delivery": {"state": "stopped", "reason": "blocked", "words": "the bot was blocked in Telegram", "since": 1800000000.0}, "outbox": 0, "held": 0, "dropped": 2, "lastRun": 1800000100.0, "lastSent": null, "checkErrors": {"container": "docker: Cannot connect to the Docker daemon"}, "problems": [{"key": "disk:/", "level": "bad", "text": "Disk / is 97% full", "alerted": true}], "now": 1800000130.0}
+@@json {"version": "1.3.0", "interval": 5, "server": "web-1", "channel": "My phone", "channelId": "c1", "checks": {"disk": true, "memory": true, "load": false, "services": true, "containers": true, "restart": true, "certificates": true}, "thresholds": {"diskWarn": 85, "diskBad": 95, "memWarn": 90, "memBad": 95, "loadWarn": 1.2, "loadBad": 2.0}, "ignore": ["cert:old.example.com"], "daily": "09:00", "delivery": {"state": "stopped", "reason": "blocked", "words": "the bot was blocked in Telegram", "since": 1800000000.0}, "outbox": 0, "held": 0, "dropped": 2, "lastRun": 1800000100.0, "lastSent": null, "checkErrors": {"container": "docker: Cannot connect to the Docker daemon"}, "problems": [{"key": "disk:/", "level": "bad", "text": "Disk / is 97% full", "alerted": true}], "now": 1800000130.0}
 @@log {"time": "2026-12-02T10:00:00", "event": "stopped", "reason": "blocked"}
 "#;
         let st = parse_status(out);
@@ -670,6 +709,10 @@ mod tests {
         assert_eq!(st.delivery.state, "stopped");
         assert_eq!(st.delivery.reason.as_deref(), Some("blocked"));
         assert_eq!(st.dropped, 2);
+        assert_eq!(st.interval, 5);
+        assert!(schedule_script(10).contains("OnUnitActiveSec=600") && schedule_script(10).contains("*/10 * * * * root"));
+        assert!(schedule_script(1).contains("\\n* * * * * root"), "{}", schedule_script(1));
+        assert!(schedule_script(7).contains("OnUnitActiveSec=300"), "only the offered intervals");
         assert_eq!(st.channel_id.as_deref(), Some("c1"));
         assert!(!st.checks.unwrap().load);
         assert_eq!(st.thresholds.unwrap().disk_bad, 95.0);

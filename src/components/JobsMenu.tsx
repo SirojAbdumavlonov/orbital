@@ -44,7 +44,7 @@ export function JobsMenu() {
           <div className="jobs-pop-head">
             <b>Jobs</b>
             <span className="spacer" />
-            {jobs.some((j) => j.status !== "running") && <button className="link" onClick={clear}>Clear finished</button>}
+            {jobs.some((j) => j.status !== "running") && <button className="link" title="Finished jobs are also cleared by themselves (Settings → General)" onClick={clear}>Clear finished</button>}
           </div>
           <Animated as="ul">
             {jobs.map((j) => {
@@ -55,7 +55,7 @@ export function JobsMenu() {
                   <button
                     className={`jobs-row ${j.status}`}
                     disabled={!canGo}
-                    title={canGo ? "Go to where it was started" : "Its server is no longer connected"}
+                    title={canGo ? "Go to where it was started" : "Connect to its server to go there"}
                     onClick={() => {
                       goTo(j.loc);
                       setOpen(false);
@@ -68,7 +68,7 @@ export function JobsMenu() {
                         {[j.server, j.status === "running" ? j.step ?? "Working…" : j.outcome].filter(Boolean).join(" · ")}
                       </span>
                     </span>
-                    <span className="faint jobs-time">{elapsed((j.ended ?? Date.now()) - j.started)}</span>
+                    <span className="faint jobs-time" title={new Date(j.started).toLocaleString()}>{j.ended && Date.now() - j.ended > 3_600_000 ? new Date(j.started).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : elapsed((j.ended ?? Date.now()) - j.started)}</span>
                   </button>
                   {j.status === "running" && j.jobId !== undefined && (
                     <button className="row-btn danger jobs-stop" title="Stop it: the command on the server is ended" aria-label={`Stop ${j.title}`} onClick={() => void stopJob(j)}>

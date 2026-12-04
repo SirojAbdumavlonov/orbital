@@ -1,7 +1,9 @@
+import { useWatched } from "../lib/serverWatch";
+import { openSetting } from "../lib/settingsSearch";
 import { Bot, Mail, MessageCircle, Pencil, Send, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AlertKind, api, asApiError, ChannelConfig, NotifyChannel, NotifyChannelInput, SmtpSecurity, TelegramBot } from "../lib/api";
-import { useStore } from "../store";
+import { useStore, isSsh } from "../store";
 import { confirm, Modal } from "./ui";
 
 // Settings → Notifications: where health and uptime alerts go besides
@@ -92,6 +94,20 @@ export function NotifyChannels() {
   );
 }
 
+/** After adding a Telegram channel: alerts while Orbital is closed need Server alerts on each server. */
+function offerServerAlerts() {
+  const { sessions, toast } = useStore.getState();
+  const watched = useWatched.getState().byProfile;
+  const left = Object.values(sessions).filter((x) => !x.lost && isSsh(x) && !watched[x.profile.id]);
+  if (!left.length) return;
+  toast({
+    kind: "info",
+    title: "These alerts come only while Orbital is open",
+    body: "For alerts at any time, set up Server alerts on your servers.",
+    action: { label: "Set up", run: () => openSetting({ section: "Monitoring", title: "Alerts while Orbital is closed", words: "" }) },
+  });
+}
+
 function ChannelDialog({ channel, kind, onClose, onSaved }: { channel: NotifyChannel | null; kind: ChannelConfig["kind"]; onClose: () => void; onSaved: () => void }) {
   const profiles = useStore((x) => x.profiles).filter((p) => (p.protocol ?? "sftp") === "sftp");
   const c = channel?.config;
@@ -150,6 +166,8 @@ function ChannelDialog({ channel, kind, onClose, onSaved }: { channel: NotifyCha
           useStore.getState().toast({ kind: "error", title: `${saved.name} is saved, but the test didn't arrive`, body: asApiError(e).message });
         }
       }
+      // A Telegram channel can also be used by servers themselves, which needs them set up.
+      if (!channel && saved.config.kind === "telegram") offerServerAlerts();
       onSaved();
     } catch (e) {
       setProblem(asApiError(e).message.replace(/^Invalid input: /, ""));

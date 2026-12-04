@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Orbital's usage statistics server: yours, on your server, nothing else involved.
 
-Orbital (only where the user said yes) sends small JSON events here:
+Orbital (unless the user turned statistics off) sends small JSON events here:
 
     POST /v1/events
     {"install": "<uuid>", "session": "<uuid>", "event": "opened" | "active",
      "version": "1.3.4", "os": "macos", "arch": "aarch64",
-     "connected": 2, "saved": 7}
+     "connected": 2, "saved": 7, "minutes": 180,
+     "types": {"sftp": 6, "s3": 1}, "errors": {"connect:AuthFailed": 2},
+     "name": "only when the person chose Share details and wrote one"}
 
 Only those fields are kept, each checked; anything else is dropped. No IP
 address, no request log, no cookies. Events are kept for 400 days.
@@ -23,7 +25,8 @@ The message (up to 4000 characters) and the optional contact (up to 200,
 for a reply) are what the person typed; nothing else about them is kept.
 
     GET /            the dashboard (HTTP Basic auth: user "orbital", the token)
-    GET /v1/summary  the same numbers as JSON (same auth)
+                     ?from=YYYY-MM-DD&to=YYYY-MM-DD&version=1.20.0&os=macos
+    GET /v1/summary  the same numbers as JSON (same auth, same filters)
     GET /v1/feedback the feedback as JSON, newest first (same auth)
     GET /healthz     "ok"
 
@@ -37,6 +40,7 @@ Python 3.8+ standard library only. Settings come from the environment:
 """
 
 import base64
+import calendar
 import hmac
 import html
 import json
@@ -46,6 +50,7 @@ import sqlite3
 import sys
 import threading
 import time
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -60,7 +65,12 @@ MAX_FEEDBACK_BODY = 24 * 1024
 # A spam brake: at most this many feedback messages are taken per hour, all senders together.
 FEEDBACK_PER_HOUR = 60
 KEEP_DAYS = 400
-MAX_BODY = 4096
+MAX_BODY = 16 * 1024
+MAX_NAME = 80
+ERROR_KEY = re.compile(r"^[a-z0-9_]{1,48}:[A-Za-z]{1,32}$")
+TYPE_KEY = re.compile(r"^[a-z0-9]{1,16}$")
+# Columns added after the first version, for databases made before them.
+ADDED = (("minutes", "INTEGER"), ("types", "TEXT"), ("errors", "TEXT"), ("name", "TEXT"))
 DAY = 86400
 
 SCHEMA = """
@@ -98,6 +108,11 @@ class Store:
             os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.executescript(SCHEMA)
+        have = {r[1] for r in self.db.execute("PRAGMA table_info(events)")}
+        for column, kind in ADDED:
+            if column not in have:
+                self.db.execute("ALTER TABLE events ADD COLUMN %s %s" % (column, kind))
+        self.db.commit()
         self.lock = threading.Lock()
         self.pruned = 0
 
@@ -105,8 +120,9 @@ class Store:
         now = int(now if now is not None else time.time())
         with self.lock, self.db:
             self.db.execute(
-                "INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?)",
-                (now, e["install"], e["session"], e["event"], e["version"], e["os"], e["arch"], e["connected"], e["saved"]),
+                "INSERT INTO events (at, install, session, event, version, os, arch, connected, saved, minutes, types, errors, name) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (now, e["install"], e["session"], e["event"], e["version"], e["os"], e["arch"], e["connected"], e["saved"],
+                 e.get("minutes"), json.dumps(e.get("types") or {}), json.dumps(e.get("errors") or {}), e.get("name")),
             )
             if now - self.pruned > DAY:
                 self.db.execute("DELETE FROM events WHERE at < ?", (now - KEEP_DAYS * DAY,))
@@ -134,45 +150,103 @@ class Store:
         keys = ("id", "at", "kind", "about", "message", "contact", "version", "os", "arch")
         return [dict(zip(keys, r)) for r in rows]
 
-    def summary(self, now=None):
+    def summary(self, now=None, since=None, until=None, version=None, os_name=None):
+        """Numbers for the events between `since` and `until` (seconds; by default the last 30 days)."""
         now = int(now if now is not None else time.time())
-        q = lambda sql, *a: self.db.execute(sql, a).fetchall()  # noqa: E731
-        one = lambda sql, *a: q(sql, *a)[0][0] or 0  # noqa: E731
-        active = lambda days: one("SELECT COUNT(DISTINCT install) FROM events WHERE at >= ?", now - days * DAY)  # noqa: E731
+        until = int(until if until is not None else now + 1)
+        since = int(since if since is not None else now - 30 * DAY)
+        where, args = ["at >= ?", "at < ?"], [since, until]
+        for column, value in (("version", version), ("os", os_name)):
+            if value:
+                where.append(column + " = ?")
+                args.append(value)
+        cols = ("at", "install", "event", "version", "os", "connected", "saved", "minutes", "types", "errors", "name")
         with self.lock:
-            firsts = q("SELECT install, MIN(at) FROM events GROUP BY install")
-            new_by_day = {}
-            for _, first in firsts:
-                if first >= now - 14 * DAY:
-                    d = time.strftime("%Y-%m-%d", time.gmtime(first))
-                    new_by_day[d] = new_by_day.get(d, 0) + 1
-            daily = []
-            for i in range(13, -1, -1):
-                start = (now // DAY - i) * DAY
-                n = one("SELECT COUNT(DISTINCT install) FROM events WHERE at >= ? AND at < ?", start, start + DAY)
-                d = time.strftime("%Y-%m-%d", time.gmtime(start))
-                daily.append({"day": d, "people": n, "new": new_by_day.get(d, 0)})
-            # Each "active" is 30 minutes of Orbital being open.
-            hours30 = one("SELECT COUNT(*) FROM events WHERE event = 'active' AND at >= ?", now - 30 * DAY) / 2
-            latest = "SELECT e.* FROM events e JOIN (SELECT install, MAX(at) m FROM events WHERE at >= ? GROUP BY install) l ON e.install = l.install AND e.at = l.m"
-            rows = q(latest, now - 30 * DAY)
-            by = lambda col: sorted(  # noqa: E731
-                ((k, sum(1 for r in rows if r[col] == k)) for k in {r[col] for r in rows}), key=lambda kv: -kv[1]
-            )
-            people30 = len(rows)
-            return {
-                "people": one("SELECT COUNT(DISTINCT install) FROM events"),
-                "activeToday": active(1),
-                "active7": active(7),
-                "active30": people30,
-                "hours30": hours30,
-                "hoursPerPerson30": round(hours30 / people30, 1) if people30 else 0,
-                "avgConnected30": round(one("SELECT AVG(connected) FROM events WHERE at >= ?", now - 30 * DAY), 1),
-                "avgSaved30": round(sum(r[8] for r in rows) / people30, 1) if people30 else 0,
-                "versions": by(4),
-                "os": by(5),
-                "daily": daily,
-            }
+            rows = [dict(zip(cols, r)) for r in self.db.execute(
+                "SELECT %s FROM events WHERE %s ORDER BY at" % (", ".join(cols), " AND ".join(where)), args)]
+            q = lambda sql, *a: self.db.execute(sql, a).fetchall()  # noqa: E731
+            everyone = q("SELECT COUNT(DISTINCT install) FROM events")[0][0]
+            firsts = dict(q("SELECT install, MIN(at) FROM events GROUP BY install"))
+            versions_all = sorted((r[0] for r in q("SELECT DISTINCT version FROM events")), reverse=True)
+            os_all = sorted(r[0] for r in q("SELECT DISTINCT os FROM events"))
+        active = lambda days: len({r["install"] for r in rows if r["at"] >= now - days * DAY})  # noqa: E731
+        latest = {r["install"]: r for r in rows}  # rows are oldest first
+        people = len(latest)
+        # Newer apps say how many minutes they were open; each "active" of older ones was 30.
+        minutes = sum(r["minutes"] if r["minutes"] is not None else (30 if r["event"] == "active" else 0) for r in rows)
+
+        def count_by(key):
+            seen = {}
+            for r in latest.values():
+                seen[r[key]] = seen.get(r[key], 0) + 1
+            return sorted(seen.items(), key=lambda kv: (-kv[1], kv[0]))
+
+        def read(text):
+            try:
+                v = json.loads(text or "{}")
+                return v if isinstance(v, dict) else {}
+            except ValueError:
+                return {}
+
+        types = {}
+        for r in latest.values():
+            for k, n in read(r["types"]).items():
+                t = types.setdefault(k, {"type": k, "connections": 0, "people": 0})
+                t["connections"] += n
+                t["people"] += 1
+        errors = {}
+        for r in rows:
+            for k, n in read(r["errors"]).items():
+                action, _, kind = k.partition(":")
+                e = errors.setdefault((action, kind, r["version"]), {"action": action, "kind": kind, "version": r["version"], "count": 0, "who": set()})
+                e["count"] += n
+                e["who"].add(r["install"])
+        error_rows = sorted(errors.values(), key=lambda e: (-e["count"], e["action"]))[:100]
+        for e in error_rows:
+            e["people"] = len(e.pop("who"))
+        # Every day of the range, newest last (at most the last 92).
+        days = []
+        last = (min(until, now + 1) - 1) // DAY
+        first = max(since // DAY, last - 91)
+        for day in range(first, last + 1):
+            start = day * DAY
+            days.append({
+                "day": time.strftime("%Y-%m-%d", time.gmtime(start)),
+                "people": len({r["install"] for r in rows if start <= r["at"] < start + DAY}),
+                "new": sum(1 for at in firsts.values() if start <= at < start + DAY),
+            })
+        named = [
+            {"name": r["name"], "version": r["version"], "os": r["os"], "last": r["at"]}
+            for r in sorted(latest.values(), key=lambda r: -r["at"]) if r["name"]
+        ]
+        return {
+            "from": time.strftime("%Y-%m-%d", time.gmtime(since)),
+            "to": time.strftime("%Y-%m-%d", time.gmtime(until - 1)),
+            "people": everyone,
+            "activeToday": active(1),
+            "active7": active(7),
+            "activeInRange": people,
+            "newInRange": sum(1 for at in firsts.values() if since <= at < until),
+            "hours": round(minutes / 60, 1),
+            "hoursPerPerson": round(minutes / 60 / people, 1) if people else 0,
+            "avgConnected": round(sum(r["connected"] for r in rows) / len(rows), 1) if rows else 0,
+            "avgSaved": round(sum(r["saved"] for r in latest.values()) / people, 1) if people else 0,
+            "versions": count_by("version"),
+            "os": count_by("os"),
+            "types": sorted(types.values(), key=lambda t: (-t["connections"], t["type"])),
+            "errors": error_rows,
+            "named": named[:200],
+            "allVersions": versions_all,
+            "allOs": os_all,
+            "daily": days,
+        }
+
+
+def counts(v, key):
+    if not isinstance(v, dict):
+        return {}
+    good = {k: n for k, n in v.items() if key.match(str(k)) and isinstance(n, int) and not isinstance(n, bool) and 0 < n <= 100000}
+    return dict(list(good.items())[:50])
 
 
 def clean(body):
@@ -196,6 +270,14 @@ def clean(body):
         }
     except KeyError:
         return None
+    # Newer fields: absent from older apps; anything odd in them is dropped, not the event.
+    minutes = e.get("minutes")
+    out["minutes"] = minutes if isinstance(minutes, int) and not isinstance(minutes, bool) and 0 <= minutes <= 10080 else None
+    out["types"] = counts(e.get("types"), TYPE_KEY)
+    out["errors"] = counts(e.get("errors"), ERROR_KEY)
+    name = e.get("name")
+    name = CONTROL.sub("", name).replace("\n", " ").strip()[:MAX_NAME] if isinstance(name, str) else ""
+    out["name"] = name or None
     ok = (
         UUID.match(out["install"])
         and UUID.match(out["session"])
@@ -265,21 +347,41 @@ def feedback_html(items):
     return "".join(out)
 
 
-def page(s, items=()):
+def page(s, items=(), version="", os_name=""):
+    top = max([d["people"] for d in s["daily"]] + [1])
     rows = "".join(
         f"<tr><td>{d['day']}</td><td>{d['people']}</td><td>{d['new']}</td>"
-        f"<td><div class=bar style='width:{min(100, d['people'] * 100 // max(1, max(x['people'] for x in s['daily'])))}%'></div></td></tr>"
-        for d in s["daily"]
+        f"<td><div class=bar style='width:{min(100, d['people'] * 100 // top)}%'></div></td></tr>"
+        for d in reversed(s["daily"])
     )
-    lst = lambda kv: "".join(f"<li><b>{html.escape(k)}</b> {n}</li>" for k, n in kv) or "<li>—</li>"  # noqa: E731
+    esc = lambda v: html.escape(str(v))  # noqa: E731
+    lst = lambda kv: "".join(f"<li><b>{esc(k)}</b> {n}</li>" for k, n in kv) or "<li>—</li>"  # noqa: E731
     card = lambda label, value, hint="": f"<div class=card><small>{label}</small><b>{value}</b><span>{hint}</span></div>"  # noqa: E731
+    table = lambda head, body: f"<table><tr>{''.join(f'<th>{h}</th>' for h in head)}</tr>{body}</table>" if body else "<p>Nothing in these dates.</p>"  # noqa: E731
+    types = "".join(f"<tr><td>{esc(t['type'])}</td><td>{t['connections']}</td><td>{t['people']}</td></tr>" for t in s["types"])
+    errors = "".join(
+        f"<tr><td>{esc(e['action'])}</td><td>{esc(e['kind'])}</td><td>{esc(e['version'])}</td><td>{e['count']}</td><td>{e['people']}</td></tr>"
+        for e in s["errors"]
+    )
+    named = "".join(
+        f"<tr><td>{esc(n['name'])}</td><td>{esc(n['version'])}</td><td>{esc(n['os'])}</td><td>{time.strftime('%Y-%m-%d %H:%M', time.gmtime(n['last']))}</td></tr>"
+        for n in s["named"]
+    )
+    options = lambda values, chosen: "<option value=''>All</option>" + "".join(  # noqa: E731
+        f"<option{' selected' if v == chosen else ''}>{esc(v)}</option>" for v in values
+    )
+    today = time.time()
+    day = lambda back: time.strftime("%Y-%m-%d", time.gmtime(today - back * DAY))  # noqa: E731
+    quick = " ".join(f"<a href='?from={day(n - 1)}&to={day(0)}'>{label}</a>" for n, label in ((1, "Today"), (7, "7 days"), (30, "30 days"), (90, "90 days")))
     return f"""<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>Orbital usage</title>
 <style>
 :root{{--bg:#12161d;--card:#1a2029;--ink:#e6e9ef;--dim:#8a93a3;--amber:#f0b44c;--line:#262e3a}}
 @media (prefers-color-scheme: light){{:root{{--bg:#f4f5f7;--card:#fff;--ink:#1b2230;--dim:#667085;--line:#e3e6eb}}}}
 body{{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 -apple-system,"IBM Plex Sans",system-ui,sans-serif}}
-main{{max-width:960px;margin:0 auto;padding:24px 16px}}h1{{font-size:20px;margin:0 0 4px}}p{{color:var(--dim);margin:0 0 20px}}
+main{{max-width:960px;margin:0 auto;padding:24px 16px}}
+.filters{{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:18px;color:var(--dim)}}.filters input,.filters select,.filters button{{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:4px 8px;font:inherit}}
+.filters a{{color:var(--amber);margin-right:8px}}.scroll{{max-height:420px;overflow:auto}}h1{{font-size:20px;margin:0 0 4px}}p{{color:var(--dim);margin:0 0 20px}}
 .cards{{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:22px}}
 .card{{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:flex;flex-direction:column}}
 .card small{{color:var(--dim)}}.card b{{font-size:26px}}.card span{{color:var(--dim);font-size:12px}}
@@ -294,22 +396,52 @@ h2{{font-size:14px;color:var(--dim);font-weight:500;margin:0 0 8px}}
 .msg{{white-space:pre-wrap;overflow-wrap:anywhere}}.contact{{color:var(--dim);font-size:12px;margin-top:6px}}
 </style>
 <main>
-<h1>Orbital usage</h1><p>Anonymous counts from people who agreed to share them. Times in UTC.</p>
+<h1>Orbital usage</h1><p>Anonymous counts from copies of Orbital with statistics on. Dates and times in UTC.</p>
+<form method=get class=filters>
+<label>From <input type=date name=from value="{s['from']}"></label>
+<label>To <input type=date name=to value="{s['to']}"></label>
+<label>Version <select name=version>{options(s['allVersions'], version)}</select></label>
+<label>System <select name=os>{options(s['allOs'], os_name)}</select></label>
+<button>Show</button> <span>{quick}</span>
+</form>
 <div class=cards>
 {card("People, all time", s["people"])}
-{card("Active today", s["activeToday"], "last 24 hours")}
-{card("Active this week", s["active7"], "last 7 days")}
-{card("Active this month", s["active30"], "last 30 days")}
-{card("Hours used", f"{s['hours30']:g}", f"last 30 days · {s['hoursPerPerson30']:g} h per person")}
-{card("Servers per person", f"{s['avgSaved30']:g}", f"saved · {s['avgConnected30']:g} connected at a time")}
+{card("Active today", s["activeToday"], "last 24 hours, within these dates")}
+{card("Active this week", s["active7"], "last 7 days, within these dates")}
+{card("Active in these dates", s["activeInRange"], f"{s['newInRange']} new")}
+{card("Hours open", f"{s['hours']:g}", f"{s['hoursPerPerson']:g} h per person")}
+{card("Servers per person", f"{s['avgSaved']:g}", f"saved · {s['avgConnected']:g} connected at a time")}
 </div>
 <div class=cols>
-<div><h2>Last 14 days</h2><table><tr><th>Day</th><th>People</th><th>New</th><th></th></tr>{rows}</table></div>
-<div><h2>Versions (last 30 days)</h2><ul>{lst(s["versions"])}</ul><h2>Systems</h2><ul>{lst(s["os"])}</ul></div>
+<div><h2>By day</h2><div class=scroll>{table(("Day", "People", "New", ""), rows)}</div></div>
+<div><h2>Versions</h2><ul>{lst(s["versions"])}</ul><h2>Systems</h2><ul>{lst(s["os"])}</ul>
+<h2>Connection types</h2>{table(("Type", "Saved", "People"), types)}</div>
 </div>
+<h2 style="margin-top:24px">Errors</h2>{table(("Action", "Kind", "Version", "Times", "People"), errors)}
+<h2 style="margin-top:24px">People who chose to share their name</h2>{table(("Name or contact", "Version", "System", "Last seen"), named)}
 <h2 style="margin-top:24px">Feedback (newest first)</h2>
 {feedback_html(items)}
 </main>"""
+
+
+def filters(query):
+    """(since, until, version, os) from a dashboard address; anything odd is ignored."""
+    q = {k: v[0] for k, v in urllib.parse.parse_qs(query).items()}
+
+    def day(name):
+        try:
+            return calendar.timegm(time.strptime(q.get(name, ""), "%Y-%m-%d"))
+        except ValueError:
+            return None
+
+    since, until = day("from"), day("to")
+    version, os_name = q.get("version", ""), q.get("os", "")
+    return (
+        since,
+        until + DAY if until is not None else None,
+        version if VERSION.match(version) else "",
+        os_name if WORD.match(os_name) else "",
+    )
 
 
 def make_handler(store, token):
@@ -360,18 +492,24 @@ def make_handler(store, token):
             self.send(204)
 
         def do_GET(self):
-            if self.path == "/healthz":
+            url = urllib.parse.urlsplit(self.path)
+            path = url.path
+            if path == "/healthz":
                 return self.send(200, b"ok")
-            if self.path not in ("/", "/v1/summary", "/v1/feedback"):
+            if path not in ("/", "/v1/summary", "/v1/feedback"):
                 return self.send(404)
             if not self.authorized():
                 return self.send(401, b"sign in", extra=[("WWW-Authenticate", 'Basic realm="Orbital usage"')])
-            if self.path == "/v1/feedback":
+            if path == "/v1/feedback":
                 return self.send(200, json.dumps(store.feedback()).encode(), "application/json")
-            s = store.summary()
-            if self.path == "/v1/summary":
+            since, until, version, os_name = filters(url.query)
+            s = store.summary(since=since, until=until, version=version, os_name=os_name)
+            if path == "/v1/summary":
                 return self.send(200, json.dumps(s).encode(), "application/json")
-            self.send(200, page(s, store.feedback()).encode(), "text/html; charset=utf-8")
+            items = [f for f in store.feedback()
+                     if (since is None or f["at"] >= since) and (until is None or f["at"] < until)
+                     and (not version or f["version"] == version) and (not os_name or f["os"] == os_name)]
+            self.send(200, page(s, items, version, os_name).encode(), "text/html; charset=utf-8")
 
     return Handler
 
@@ -397,10 +535,37 @@ def selftest():
         s.add(clean(json.dumps(ev(a)).encode()), now - i * 60)
     s.add(clean(json.dumps(ev(b, "opened", os="linux", connected=3, saved=9)).encode()), now - 2 * DAY)
     r = s.summary(now)
-    assert r["people"] == 2 and r["activeToday"] == 1 and r["active7"] == 2 and r["active30"] == 2, r
-    assert r["hours30"] == 2.0 and r["hoursPerPerson30"] == 1.0, r
+    assert r["people"] == 2 and r["activeToday"] == 1 and r["active7"] == 2 and r["activeInRange"] == 2, r
+    assert r["hours"] == 2.0 and r["hoursPerPerson"] == 1.0, r
     assert dict(r["os"]) == {"macos": 1, "linux": 1}, r
-    assert len(r["daily"]) == 14 and r["daily"][-1]["people"] == 1, r
+    assert len(r["daily"]) == 31 and r["daily"][-1]["people"] == 1, r
+    # Newer fields: counted, filtered by date and version; odd ones dropped, not the event.
+    s2 = Store(":memory:")
+    s2.add(clean(json.dumps(ev(a, minutes=180, types={"sftp": 3, "a b": 1}, errors={"connect:AuthFailed": 2, "x y": 1}, name=" Alex\x07 ")).encode()), now)
+    s2.add(clean(json.dumps(ev(b, "opened", version="1.4.0", types={"sftp": 1, "s3": 2}, errors="nonsense")).encode()), now - 100)
+    s2.add(clean(json.dumps(ev(b)).encode()), now - 60 * DAY)
+    x = s2.summary(now)
+    assert x["hours"] == 3.0 and x["activeInRange"] == 2 and x["newInRange"] == 1, x
+    assert x["types"][0] == {"type": "sftp", "connections": 4, "people": 2}, x["types"]
+    assert x["errors"] == [{"action": "connect", "kind": "AuthFailed", "version": "1.3.4", "count": 2, "people": 1}], x["errors"]
+    assert [n["name"] for n in x["named"]] == ["Alex"], x["named"]
+    assert s2.summary(now, version="1.4.0")["activeInRange"] == 1
+    assert s2.summary(now, since=now - 70 * DAY, until=now - 50 * DAY)["activeInRange"] == 1
+    assert filters("from=2027-01-01&to=2027-01-02&version=1.4.0&os=bad%20os")[2:] == ("1.4.0", "")
+    f_since, f_until = filters("from=2027-01-01&to=2027-01-02")[:2]
+    assert f_until - f_since == 2 * DAY and filters("from=junk")[0] is None
+    assert "Alex" in page(x) and "connect" in page(x)
+    assert "<script>" not in page(s2.summary(now), (), "<script>", "")
+    # A database from before these columns gets them.
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        old = os.path.join(d, "old.db")
+        c = sqlite3.connect(old)
+        c.executescript(SCHEMA)
+        c.execute("INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?)", (now, a, a, "active", "1.3.4", "macos", "aarch64", 1, 2))
+        c.commit()
+        c.close()
+        assert Store(old).summary(now + 1)["hours"] == 0.5
     assert "<title>Orbital usage</title>" in page(r)
     # Old events go once a day.
     s.add(clean(json.dumps(ev(b)).encode()), now + KEEP_DAYS * DAY)

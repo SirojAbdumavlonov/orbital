@@ -255,7 +255,13 @@ function demoClean(text: string) {
   return { text: out, hidden };
 }
 
-let statsState: { available: boolean; enabled: boolean | null } = { available: true, enabled: null };
+const demoNotes: Record<string, string> = {};
+const demoSudo = [
+  { file: "/etc/sudoers", who: "root", text: "root ALL=(ALL:ALL) ALL", noPassword: false, ours: false },
+  { file: "/etc/sudoers", who: "%sudo", text: "%sudo ALL=(ALL:ALL) ALL", noPassword: false, ours: false },
+  { file: "/etc/sudoers.d/90-orbital-ci", who: "ci", text: "ci ALL=(ALL:ALL) NOPASSWD: /usr/bin/systemctl restart shop-api", noPassword: true, ours: true },
+];
+let statsState = { available: true, enabled: null as boolean | null, details: false, name: "" };
 
 const demoInstalled = new Set<string>();
 let defaultSiteOff = false;
@@ -454,10 +460,10 @@ const demoWatch: Record<string, any> = {};
 const nowS = () => Date.now() / 1000;
 const watchLine = (event: string, extra: any = {}, agoS = 0) => JSON.stringify({ time: new Date(Date.now() - agoS * 1000).toISOString().slice(0, 19), event, ...extra });
 function demoWatchState(sid: string) {
-  const empty = { installed: false, scheduler: null, active: false, lastResult: null, version: null, latestVersion: "1.2.0", updateAvailable: false, server: null, channel: null, channelId: null, checks: null, thresholds: null, ignore: [], daily: null, configError: null, delivery: { state: "ok", reason: null, words: null, since: null, nextTry: null }, outbox: 0, held: 0, dropped: 0, lastRun: null, lastSent: null, now: null, checkErrors: [], problems: [], recent: [], broken: null };
+  const empty = { installed: false, scheduler: null, active: false, lastResult: null, version: null, latestVersion: "1.3.0", interval: 5, updateAvailable: false, server: null, channel: null, channelId: null, checks: null, thresholds: null, ignore: [], daily: null, configError: null, delivery: { state: "ok", reason: null, words: null, since: null, nextTry: null }, outbox: 0, held: 0, dropped: 0, lastRun: null, lastSent: null, now: null, checkErrors: [], problems: [], recent: [], broken: null };
   if (!demoWatch[sid]) {
     demoWatch[sid] = sid === "s-p2"
-      ? { ...empty, installed: true, scheduler: "systemd", active: true, version: "1.2.0", server: "db-primary", channel: "My Telegram", channelId: notifyChannels.find((c) => c.config.kind === "telegram")?.id ?? null, checks: { disk: true, memory: true, load: true, services: true, containers: true, restart: true, certificates: true }, thresholds: { diskWarn: 85, diskBad: 95, memWarn: 90, memBad: 95, loadWarn: 1.2, loadBad: 2 }, delivery: { state: "stopped", reason: "blocked", words: "the bot was blocked in Telegram", since: nowS() - 7200, nextTry: null }, dropped: 3, lastSent: nowS() - 86400 * 2, problems: [{ key: "disk:/var", level: "warn", text: "Disk /var is 88% full (5.8 GB free)", alerted: true }, { key: "cert:old.example.com", level: "warn", text: "Certificate old.example.com expires in 9 days: renewing it seems to fail", alerted: true }],
+      ? { ...empty, installed: true, scheduler: "systemd", active: true, version: "1.3.0", server: "db-primary", channel: "My Telegram", channelId: notifyChannels.find((c) => c.config.kind === "telegram")?.id ?? null, checks: { disk: true, memory: true, load: true, services: true, containers: true, restart: true, certificates: true }, thresholds: { diskWarn: 85, diskBad: 95, memWarn: 90, memBad: 95, loadWarn: 1.2, loadBad: 2 }, delivery: { state: "stopped", reason: "blocked", words: "the bot was blocked in Telegram", since: nowS() - 7200, nextTry: null }, dropped: 3, lastSent: nowS() - 86400 * 2, problems: [{ key: "disk:/var", level: "warn", text: "Disk /var is 88% full (5.8 GB free)", alerted: true }, { key: "cert:old.example.com", level: "warn", text: "Certificate old.example.com expires in 9 days: renewing it seems to fail", alerted: true }],
           recent: [watchLine("alert", { lines: 1 }, 86400 * 2), watchLine("sent", { chars: 80 }, 86400 * 2), watchLine("alert", { lines: 1 }, 7300), watchLine("stopped", { reason: "blocked", words: "the bot was blocked in Telegram", dropped: 3 }, 7200)] }
       : empty;
   }
@@ -1468,11 +1474,12 @@ export function install() {
       case "watch_install": {
         const ch = notifyChannels.find((c) => c.id === args.setup.channelId);
         if (!ch || ch.config.kind !== "telegram") throw { kind: "InvalidInput", message: "Invalid input: server alerts go to Telegram: pick a Telegram channel" };
-        await progress(args.progress, [[0, "step", "Checking the bot with Telegram …"], [600, "step", "Preparing the server (Python, folders) …"], [1200, "step", "Installing the watcher …"], [400, "step", "Saving its settings …"], [400, "step", "Starting the checks (every minute) …"], [700, "step", "Sending a test message from the server …"]]);
+        await progress(args.progress, [[0, "step", "Checking the bot with Telegram …"], [600, "step", "Preparing the server …"], [1200, "step", "Installing the watcher …"], [400, "step", "Saving its settings …"], [400, "step", "Starting the checks …"], [700, "step", "Sending a test message from the server …"]]);
         const w = demoWatchState(args.sessionId);
-        demoWatch[args.sessionId] = { ...w, installed: true, active: true, scheduler: "systemd", version: "1.2.0", updateAvailable: false, channel: ch.name, channelId: ch.id, checks: args.setup.checks, thresholds: args.setup.thresholds, delivery: { state: "ok", reason: null, words: null, since: null, nextTry: null }, lastSent: nowS(), recent: [...w.recent, watchLine("test_sent")] };
+        demoWatch[args.sessionId] = { ...w, installed: true, active: true, scheduler: "systemd", version: "1.3.0", updateAvailable: false, channel: ch.name, channelId: ch.id, checks: args.setup.checks, thresholds: args.setup.thresholds, interval: args.setup.interval, delivery: { state: "ok", reason: null, words: null, since: null, nextTry: null }, lastSent: nowS(), recent: [...w.recent, watchLine("test_sent")] };
         return { status: demoWatchState(args.sessionId), testError: null };
       }
+      case "watch_set_limits": return null;
       case "watch_test": {
         await new Promise((r) => setTimeout(r, 900));
         const w = demoWatch[args.sessionId];
@@ -1495,7 +1502,7 @@ export function install() {
       }
       case "watch_set_daily": demoWatch[args.sessionId].daily = args.time; demoWatch[args.sessionId].recent.push(watchLine("daily_set", { at: args.time ?? "off" })); return demoWatchState(args.sessionId);
       case "watch_set_active": demoWatch[args.sessionId].active = args.on; return demoWatchState(args.sessionId);
-      case "watch_update": await progress(args.progress, [[0, "step", "Updating the watcher …"], [1200, "step", "Starting the checks (every minute) …"]]); return demoWatchState(args.sessionId);
+      case "watch_update": await progress(args.progress, [[0, "step", "Updating the watcher …"], [1200, "step", "Starting the checks …"]]); return demoWatchState(args.sessionId);
       case "watch_remove": delete demoWatch[args.sessionId]; demoWatch[args.sessionId] = { ...demoWatchState("none"), installed: false }; return null;
       case "agent_status": return { ...agent, recent: agentLog.map((l) => JSON.stringify(l)) };
       case "agent_check":
@@ -1508,7 +1515,7 @@ export function install() {
           : { bot: "my_server_helper_bot", models: [{ id: "claude-opus-5-5", name: "Claude Opus 5.5" }, { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" }, { id: "claude-haiku-5-5", name: "Claude Haiku 5.5" }, { id: "claude-fable-5-2", name: "Claude Fable 5.2" }] };
       case "agent_install": {
         await progress(args.progress, [[0, "step", "Checking the bot token and the API key …"], [700, "step", "Setting up the agent on the server (the first time takes a minute or two) …"], [2600, "step", "Installing the agent …"], [500, "step", "Saving your settings …"], [500, "step", "Starting the agent …"], [600, "step", "Making a pairing code …"]]);
-        Object.assign(agent, { installed: true, running: true, version: "1.3.0", updateAvailable: true, provider: args.setup.provider, model: args.setup.model || (args.setup.provider === "openai" ? "gpt-5" : "claude-opus-5-5"), bot: "my_server_helper_bot", alerts: args.setup.alerts, owner: null, pairedAt: null, pairCodeActive: true });
+        Object.assign(agent, { installed: true, running: true, version: "1.4.1", updateAvailable: true, provider: args.setup.provider, model: args.setup.model || (args.setup.provider === "openai" ? "gpt-5" : "claude-opus-5-5"), bot: "my_server_helper_bot", alerts: args.setup.alerts, owner: null, pairedAt: null, pairCodeActive: true });
         agentLog.push({ time: new Date().toISOString().slice(0, 19), event: "start", version: "1.4.1" });
         return agentCode();
       }
@@ -1535,6 +1542,7 @@ export function install() {
       case "refresh_updates":
         await progress(args.progress, [[0, "step", "Asking the package mirrors for new versions …"], [400, "line", "Hit:1 http://archive.ubuntu.com/ubuntu noble InRelease"], [700, "line", "Get:2 http://security.ubuntu.com/ubuntu noble-security InRelease [126 kB]"], [900, "line", "Get:3 http://archive.ubuntu.com/ubuntu noble-updates InRelease [126 kB]"], [1200, "line", "Fetched 1,822 kB in 2s (912 kB/s)"], [500, "line", "Reading package lists..."], [400, "step", "Listing what can be upgraded …"]]);
         return updatesReport();
+      case "update_plan": return { install: [...args.packages, ...(args.packages.includes("openssl") ? ["libssl3t64"] : [])], remove: [], text: "" };
       case "install_updates": {
         const chosen = updatesReport().packages.filter((p: any) => !args.packages || args.packages.includes(p.name));
         if (args.packages?.some((n: string) => !chosen.some((p: any) => p.name === n))) throw { kind: "InvalidInput", message: "Invalid input: that package has no update waiting (it may be up to date already): check for updates again" };
@@ -1840,7 +1848,7 @@ export function install() {
         uptimeRun(c, c.target.includes("blog.example.com") ? false : c.id === "u2" ? prev?.up ?? true : true, c.target.includes("blog.example.com") ? "couldn't connect: Connection refused (os error 61)" : undefined);
         return uptimeStatus(c);
       }
-      case "audit_query": return audit.filter((e) => (!args.filter?.category || e.category === args.filter.category) && (!args.filter?.since || e.ts >= args.filter.since) && (!args.filter?.until || e.ts < args.filter.until) && (!args.filter?.search || JSON.stringify(e).toLowerCase().includes(args.filter.search.toLowerCase())));
+      case "audit_query": return audit.filter((e) => (!args.filter?.hideRoutine || !/^(watch|updates)\./.test(String(e.action))) && (!args.filter?.category || e.category === args.filter.category) && (!args.filter?.since || e.ts >= args.filter.since) && (!args.filter?.until || e.ts < args.filter.until) && (!args.filter?.search || String(args.filter.search).toLowerCase().split(/\s+/).every((w: string) => JSON.stringify(e).toLowerCase().includes(w))));
       case "audit_verify": return { ok: true, checked: 1284, firstBrokenSeq: null };
       case "snippets": return snippetList.map((s) => ({ ...s }));
       // The health dot: the first server has a failed service.
@@ -1918,13 +1926,15 @@ export function install() {
         const addresses = args.sessionId === "s-p1" ? ["203.0.113.10", "2001:db8::1"] : args.sessionId === "s-p3" ? ["198.51.100.7"] : [];
         return { addresses, checks: addresses.length ? args.names.map((n: string) => dnsCheck(n, "A", addresses.filter((a) => !a.includes(":")), true)) : [] };
       }
-      case "known_hosts": return [{ host: "203.0.113.10", port: 22, algorithm: "ssh-ed25519", fingerprint: "SHA256:Xw2pRfa9Lw0YkU0yV5mJbqzB2hD1tXcN7pGfE4sHjAo", addedAt: "2026-10-01T10:00:00Z" }];
+      case "reveal_known_hosts": return [{ host: "203.0.113.10", port: 22, algorithm: "ssh-ed25519", fingerprint: "SHA256:Xw2pRfa9Lw0YkU0yV5mJbqzB2hD1tXcN7pGfE4sHjAo", addedAt: "2026-10-01T10:00:00Z" }];
+      case "known_hosts": return [{ host: "203.0.113.10", port: 22, algorithm: "ssh-ed25519", fingerprint: "", addedAt: "2026-10-01T10:00:00Z" }];
       case "open_terminal": {
         const cb = (m: any) => args.onEvent.onmessage(m);
         termCb = cb;
         setTimeout(() => cb({ type: "data", data: b64(`Welcome to Ubuntu 24.04.1 LTS (GNU/Linux 6.8.0-45-generic x86_64)\r\n\r\n  System load:  1.42     Memory usage: 57%   Processes: 214\r\n  Usage of /:   40.1%    Swap usage:   8%     Users logged in: 1\r\n\r\n${prompt}`) }), 50);
         return "t1";
       }
+      case "terminal_record": return null;
       case "terminal_write": {
         // A far-away server: the echo comes back 250 ms later (local echo hides it).
         const d: string = args.data;
@@ -1977,6 +1987,11 @@ export function install() {
         { id: "auto-updates", name: "Automatic security updates", category: "System", hint: "Installs security updates every day on its own (unattended-upgrades or dnf-automatic)", apt: ["unattended-upgrades"], dnf: ["dnf-automatic"] },
         { id: "wireguard", name: "WireGuard", category: "Network", hint: "Fast VPN; tools installed, write /etc/wireguard/wg0.conf, then start wg-quick@wg0", apt: ["wireguard-tools"], dnf: ["wireguard-tools"] },
         { id: "node-exporter", name: "Prometheus node exporter", category: "Monitoring", hint: "Server metrics for Prometheus on port 9100; keep that port closed except to Prometheus", apt: ["prometheus-node-exporter"], dnf: ["golang-github-prometheus-node-exporter"] },
+        { id: "git", name: "Git", category: "System", hint: "Version control; the Deploy tab pulls your apps with it", apt: ["git"], dnf: ["git"] },
+        { id: "tmux", name: "tmux", category: "System", hint: "Terminals that keep running when you disconnect", apt: ["tmux"], dnf: ["tmux"] },
+        { id: "rclone", name: "rclone", category: "System", hint: "Copy backups to S3, Google Drive and other storage", apt: ["rclone"], dnf: ["rclone"] },
+        { id: "rabbitmq", name: "RabbitMQ", category: "Process manager", hint: "Message queue for apps and workers", apt: ["rabbitmq"], dnf: ["rabbitmq"] },
+        { id: "netdata", name: "Netdata", category: "Monitoring", hint: "Live charts of everything on the server", apt: ["netdata"], dnf: ["netdata"] },
       ];
       case "install_software": {
         if (args.id === "apache" && !args.force) throw { kind: "PreflightFailed", message: "port 80", data: { check: "port 80 is already in use", output: "Another program listens on port 80, so this web server would fail to start:\nLISTEN 0 511 0.0.0.0:80 users:((\"nginx\",pid=812))" } };
@@ -2044,8 +2059,25 @@ export function install() {
           model: demoAi?.model ?? "", cutShort: false, sent: demoClean(args.text).text,
         };
       }
+      case "export_data": return JSON.stringify({ kind: "orbital-backup", local: args.local }, null, 2);
+      case "import_data": return { servers: 0, snippets: 0, uptime: 0, skipped: 3, ids: {}, local: {}, problems: [] };
+      case "notes_load": return demoNotes[args.profileId] ?? null;
+      case "notes_save": demoNotes[args.profileId] = args.text; return null;
+      case "connections": return { ssh: [{ pid: 2210, user: "deploy", tty: "pts/0", secs: 5400 }, { pid: 2298, user: "deploy", tty: "notty", secs: 600 }], ports: [{ port: 443, connections: 38, peers: ["198.51.100.7", "198.51.100.9"], process: "nginx" }, { port: 22, connections: 2, peers: ["203.0.113.5"], process: "sshd" }, { port: 5432, connections: 4, peers: ["10.0.0.4"], process: "postgres" }], outgoing: 3 };
+      case "block_port": return null;
+      case "sudo_rules": case "set_sudo_rule": case "remove_sudo_rule": {
+        if (cmd === "set_sudo_rule") demoSudo.push({ file: `/etc/sudoers.d/90-orbital-${args.rule.who.replace("%", "group-")}`, who: args.rule.who, text: `${args.rule.who} ALL=(ALL:ALL) ${args.rule.noPassword ? "NOPASSWD: " : ""}${args.rule.commands.join(", ") || "ALL"}`, noPassword: args.rule.noPassword, ours: true });
+        if (cmd === "remove_sudo_rule") demoSudo.splice(demoSudo.findIndex((r) => r.file === args.file), 1);
+        return { rules: [...demoSudo], login: "deploy", loginGroups: ["deploy", "sudo", "docker"], readable: true };
+      }
+      case "end_session": return null;
+      case "docker_audit": return { checked: 5, findings: [{ container: "proxy", level: "high", title: "Has the Docker socket", detail: "Anything inside can start containers as root on the server. Give it only to tools you fully trust." }, { container: "shop-db", level: "medium", title: "Open to the network: 5432 → 5432/tcp", detail: "Docker opens these past ufw. Bind to 127.0.0.1 if only this server needs them." }, { container: "shop-worker-1", level: "low", title: "Runs as root inside", detail: "Many images do. A separate user limits what a break-in can do." }] };
+      case "auto_updates": return { manager: "apt", installed: true, enabled: true, reboot: false, rebootTime: "02:00" };
+      case "set_auto_updates": return { manager: "apt", installed: true, ...args.settings };
+      case "net_info": return { interfaces: [{ name: "lo", up: true, mac: "00:00:00:00:00:00", mtu: 65536, addresses: ["127.0.0.1/8", "::1/128"] }, { name: "eth0", up: true, mac: "96:00:02:1a:4c:11", mtu: 1500, addresses: ["203.0.113.10/24", "2001:db8::10/64"] }, { name: "docker0", up: false, mac: "02:42:5b:12:9a:01", mtu: 1500, addresses: ["172.17.0.1/16"] }], routes: [{ to: "default", via: "203.0.113.1", interface: "eth0" }, { to: "172.17.0.0/16", via: "", interface: "docker0" }], dns: ["127.0.0.53", "1.1.1.1"] };
       case "stats_state": return statsState;
-      case "set_stats": statsState = { available: true, enabled: args.enabled }; return statsState;
+      case "set_stats": statsState = { ...statsState, enabled: args.enabled }; return statsState;
+      case "set_stats_details": statsState = { ...statsState, details: args.on, name: args.name.trim() }; return statsState;
       case "stats_ping": return null;
       case "feedback_available": return true;
       case "send_feedback": await new Promise((r) => setTimeout(r, 700)); if (/fail/i.test(args.feedback.message)) throw { kind: "Other", message: "couldn't reach the feedback server (connection refused); check the internet connection and try again" }; return null;

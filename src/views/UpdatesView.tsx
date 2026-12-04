@@ -1,3 +1,4 @@
+import { AutoUpdatesPanel } from "../components/AutoUpdatesPanel";
 import { Download, Power, RefreshCw, ShieldAlert } from "lucide-react";
 import { useMemo, useState } from "react";
 import { JobProgress } from "../components/JobProgress";
@@ -36,9 +37,22 @@ export function UpdatesView({ s }: { s: SessionState }) {
 
   async function install(only: string[] | null) {
     const n = only ? only.length : r?.packages.length ?? 0;
+    // Other packages can be tied to the chosen ones: show them before installing.
+    let extra: string[] = [];
+    if (only) {
+      try {
+        const plan = await api.updatePlan(sid, only);
+        extra = plan.install.filter((p) => !only.includes(p) && !only.includes(p.split(":")[0]));
+      } catch {
+        // No dry run here: the general note below still applies.
+      }
+    }
+    const together = extra.length
+      ? `These are updated too, because the new versions require it: ${extra.slice(0, 20).join(", ")}${extra.length > 20 ? ` and ${extra.length - 20} more` : ""}. `
+      : only ? "Only what you chose is updated, plus anything the new versions require. " : "";
     const ok = await confirm({
       title: only ? `Update ${n === 1 ? only[0] : `${n} chosen packages`}?` : `Install all ${n} ${n === 1 ? "update" : "updates"}?`,
-      body: `${only ? "Packages they need are updated with them when the new versions require it. " : ""}Services whose packages are updated may restart briefly. Configuration files you changed are kept. You can keep working; Orbital tells you when it's done.`,
+      body: `${together}Services whose packages are updated may restart briefly. Configuration files you changed are kept. You can keep working; Orbital tells you when it's done.`,
       confirmLabel: "Install updates",
     });
     if (!ok) return;
@@ -83,6 +97,7 @@ export function UpdatesView({ s }: { s: SessionState }) {
         <button className="icon-btn" aria-label="Refresh" onClick={reload}><RefreshCw size={14} className={loading ? "spin" : ""} /></button>
       </div>
       {job && <div className="job-bar"><JobProgress job={job} /></div>}
+      <AutoUpdatesPanel s={s} />
       {error && <div className="empty"><div><h3>Couldn't read updates</h3><p>{error.message}</p><button className="btn" onClick={reload}>Try again</button></div></div>}
       {!r && !error && <Skeleton rows={6} />}
       {r && !r.manager && <div className="empty"><div><h3>No package manager Orbital knows</h3><p>Updates work with apt (Debian, Ubuntu) and dnf or yum (Fedora, RHEL, Rocky, Alma).</p></div></div>}

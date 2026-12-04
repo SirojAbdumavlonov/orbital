@@ -1,3 +1,4 @@
+import { PaneClose } from "../components/PaneClose";
 import { CheckCircle2, CircleDashed, FlaskConical, Globe, Lock, Plus, RefreshCw, RotateCw, Trash2, XCircle } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { confirm, Modal } from "../components/ui";
@@ -287,6 +288,7 @@ export function CertbotView({ s }: { s: SessionState }) {
             </table>
           </div>
           <aside className="drawer">
+            <PaneClose />
             {cur && (
               <>
                 <div className="drawer-head"><h3 className="mono" style={{ wordBreak: "break-all" }}>{cur.name}</h3><div className="muted">{cur.status || "—"}</div></div>

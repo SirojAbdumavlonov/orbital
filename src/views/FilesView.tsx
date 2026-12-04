@@ -1,3 +1,4 @@
+import { PaneClose } from "../components/PaneClose";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import {
   ArrowRightLeft, ArrowUp, ChevronRight, Download, Eye, EyeOff, FilePlus, FileText, Folder, FolderPlus, FolderUp, History, Link2, Lock, Pencil, RefreshCw, RotateCcw, Save,
@@ -732,6 +733,7 @@ export function EditorPane({ s }: { s: SessionState }) {
   if (!file) {
     return (
       <section className="editor">
+        <PaneClose />
         <div className="empty">
           <div>
             <FileText size={28} />

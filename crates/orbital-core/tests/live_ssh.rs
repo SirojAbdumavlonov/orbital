@@ -2384,6 +2384,7 @@ async fn server_alerts_install_check_and_remove() {
         )
         .unwrap();
     let mut setup = w::WatchSetup {
+        interval: 1,
         channel_id: ch.id.clone(),
         checks: Default::default(),
         thresholds: Default::default(),
@@ -2457,6 +2458,14 @@ async fn server_alerts_install_check_and_remove() {
     assert!(st.ignore.is_empty());
     let st = engine.watch_set_daily(&s.id, None).await.unwrap();
     assert!(st.daily.is_none());
+
+    // New limits reach the installed watcher without reinstalling it.
+    let mut limits = setup.thresholds;
+    limits.disk_warn = 70.0;
+    engine.watch_set_limits(&s.id, &limits).await.unwrap();
+    assert_eq!(engine.watch_status(&s.id).await.unwrap().thresholds.unwrap().disk_warn, 70.0);
+    limits.disk_warn = 10.0;
+    assert!(matches!(engine.watch_set_limits(&s.id, &limits).await, Err(Error::InvalidInput(_))));
 
     // Pause and resume.
     let st = engine.watch_set_active(&s.id, false).await.unwrap();
@@ -2775,10 +2784,12 @@ async fn scheduled_folder_backup_runs_and_restores() {
         schedule: Schedule {
             every: Every::Week,
             weekday: 0,
+            monthday: 1,
             hour: 3,
             minute: 30,
         },
         keep: 2,
+        dir: None,
     };
     engine.save_backup_job(&s.id, &job).await.unwrap();
     let cron = engine
@@ -3307,6 +3318,115 @@ async fn terminal_recording_writes_a_cast_file() {
     assert!(engine.read_recording(&r.name).unwrap().contains("\"120x40\""));
     engine.delete_recording(&r.name).unwrap();
     assert!(engine.recordings().unwrap().is_empty());
+    engine.disconnect(&s.id).await.unwrap();
+}
+
+/// A connection holds a limited number of terminals, leaving room for the
+/// rest; recording can be switched on and off while one runs; a dry run of
+/// chosen updates refuses bad names.
+#[tokio::test]
+async fn terminals_are_limited_and_recorded_on_request() {
+    let Some(e) = env() else { return };
+    let Some(input) = key_profile(&e) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    orbital_core::recording::set_dir(dir.path().to_path_buf());
+    let engine = engine();
+    let p = engine.create_profile(input).unwrap();
+    let s = connect(&engine, &p.id, None).await;
+    let mut open = Vec::new();
+    for _ in 0..orbital_core::terminal::MAX_TERMINALS {
+        open.push(
+            engine
+                .open_terminal(&s.id, 80, 24, None, false, Default::default(), |_| {})
+                .await
+                .unwrap(),
+        );
+    }
+    let more = engine.open_terminal(&s.id, 80, 24, None, false, Default::default(), |_| {}).await;
+    assert!(matches!(more, Err(Error::InvalidInput(_))), "{more:?}");
+    // With every terminal open, commands still run.
+    engine.run_command(&s.id, "true", false).await.unwrap();
+
+    engine.set_recording(&open[0], true).await.unwrap();
+    engine.terminal_write(&open[0], b"echo ORBITAL_$((40+2))\n").await.unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    engine.set_recording(&open[0], false).await.unwrap();
+    let list = engine.recordings().unwrap();
+    assert!(list.iter().any(|r| engine.read_recording(&r.name).unwrap().contains("ORBITAL_42")));
+    for tid in &open {
+        engine.terminal_close(tid).await.unwrap();
+    }
+    assert!(engine.update_plan(&s.id, &["x; true".to_string()]).await.is_err());
+    engine.disconnect(&s.id).await.unwrap();
+}
+
+/// Monitor's connections see our own SSH session; the SSH port can't be
+/// blocked; with ufw, another port is blocked ahead of other rules and freed.
+#[tokio::test]
+async fn connections_listed_and_ports_blocked() {
+    let Some(e) = env() else { return };
+    let engine = engine();
+    let s = sudo_session(&engine, &e).await;
+    let c = engine.connections(&s.id).await.unwrap();
+    if std::env::var("ORBITAL_IT_UFW").is_err() {
+        return; // macOS has neither sshd process titles nor ss
+    }
+    assert!(!c.ssh.is_empty(), "our own session: {c:?}");
+    let own = engine.block_port(&s.id, e.port, "tcp", true).await;
+    assert!(matches!(own, Err(Error::PreflightFailed { .. })), "{own:?}");
+    engine.block_port(&s.id, 5999, "tcp", true).await.unwrap();
+    let rules = engine.ufw_status(&s.id).await.unwrap().rules;
+    assert!(rules.first().is_some_and(|r| r.raw.contains("5999")), "{rules:?}");
+    engine.block_port(&s.id, 5999, "tcp", false).await.unwrap();
+    let rules = engine.ufw_status(&s.id).await.unwrap().rules;
+    assert!(!rules.iter().any(|r| r.raw.contains("5999")), "{rules:?}");
+    engine.disconnect(&s.id).await.unwrap();
+}
+
+/// Sudo rules are written through visudo and removed; our own access is
+/// guarded; our own SSH session can't be ended; the read-only views answer.
+#[tokio::test]
+async fn sudo_rules_sessions_and_system_views() {
+    use orbital_core::sudoers::SudoRule;
+    let Some(e) = env() else { return };
+    let engine = engine();
+    let s = sudo_session(&engine, &e).await;
+    let net = engine.net_info(&s.id).await.unwrap();
+    engine.auto_updates(&s.id).await.unwrap();
+    // The rest changes a Linux server.
+    if std::env::var("ORBITAL_IT_USERS").is_err() {
+        return;
+    }
+    assert!(net.interfaces.iter().any(|i| i.name == "lo"), "{net:?}");
+    let rule = |who: &str, no_password| SudoRule {
+        who: who.into(),
+        no_password,
+        commands: vec!["/usr/bin/true".into()],
+    };
+    let bad = engine.set_sudo_rule(&s.id, &rule("root", true), false).await;
+    assert!(matches!(bad, Err(Error::InvalidInput(_))), "{bad:?}");
+    let own = engine.set_sudo_rule(&s.id, &rule(&e.user, false), false).await;
+    assert!(matches!(own, Err(Error::PreflightFailed { .. })), "{own:?}");
+    let r = engine.set_sudo_rule(&s.id, &rule("orbital-it-nobody", true), false).await.unwrap();
+    let file = "/etc/sudoers.d/90-orbital-orbital-it-nobody";
+    assert!(r.rules.iter().any(|x| x.file == file && x.ours && x.no_password), "{r:?}");
+    let r = engine.remove_sudo_rule(&s.id, file, false).await.unwrap();
+    assert!(!r.rules.iter().any(|x| x.file == file), "{r:?}");
+    assert!(engine.remove_sudo_rule(&s.id, "/etc/sudoers", false).await.is_err());
+
+    let c = engine.connections(&s.id).await.unwrap();
+    let ours = engine
+        .run_command(&s.id, orbital_core::connections::OWN_CHAIN, false)
+        .await
+        .unwrap();
+    let chain: Vec<u32> = ours.stdout.split_whitespace().filter_map(|p| p.parse().ok()).collect();
+    for mine in c.ssh.iter().filter(|x| chain.contains(&x.pid)) {
+        assert!(engine.end_session(&s.id, mine.pid).await.is_err());
+    }
+    assert!(engine.end_session(&s.id, 1).await.is_err());
+    if s.docker_version.is_some() {
+        engine.docker_audit(&s.id).await.unwrap();
+    }
     engine.disconnect(&s.id).await.unwrap();
 }
 

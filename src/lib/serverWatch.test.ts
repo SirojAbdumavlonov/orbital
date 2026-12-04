@@ -1,10 +1,11 @@
+import { markPending } from "./watchSync";
 import { describe, expect, it } from "vitest";
 import type { WatchStatus } from "./api";
 import { deliveryView, keyLabel, watchActivity, watchedChannel } from "./serverWatch";
 
 const NOW = 1_800_000_000;
 const base: WatchStatus = {
-  installed: true, scheduler: "systemd", active: true, lastResult: null, version: "1.0.0", latestVersion: "1.0.0", updateAvailable: false,
+  installed: true, scheduler: "systemd", active: true, lastResult: null, version: "1.0.0", latestVersion: "1.0.0", interval: 1, updateAvailable: false,
   server: "web-1", channel: "Phone", channelId: "c1", checks: null, thresholds: null, ignore: [], daily: null, configError: null,
   delivery: { state: "ok", reason: null, words: null, since: null, nextTry: null },
   outbox: 0, held: 0, dropped: 0, lastRun: NOW - 30, lastSent: null, now: NOW, checkErrors: [], problems: [], recent: [], broken: null,
@@ -61,5 +62,12 @@ describe("server alerts in words", () => {
     expect(watchedChannel({ ...base, active: false })).toBeNull();
     expect(watchedChannel({ ...base, installed: false })).toBeNull();
     expect(watchedChannel({ ...base, broken: "x" })).toBeNull();
+  });
+});
+
+describe("sending new limits to watchers", () => {
+  it("marks every watched server until it has them", () => {
+    expect(markPending({ a: true }, ["b", "a"])).toEqual({ a: true, b: true });
+    expect(markPending({}, [])).toEqual({});
   });
 });

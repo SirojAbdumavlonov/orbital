@@ -43,7 +43,9 @@ describe("text contrast", () => {
     expect(contrast("#777777", "#ffffff")).toBeCloseTo(4.48, 2);
     expect(over("#ffffff80", "#000000")).toBe("#808080");
   });
-  for (const [theme, t] of [["dark", dark], ["light", light]]) {
+  const looks = ["midnight", "graphite", "nord"].map((n) => [n, { ...dark, ...block(`:root[data-dark="${n}"]:not([data-theme="light"])`) }]);
+
+  for (const [theme, t] of [["dark", dark], ["light", light], ...looks]) {
     it(`${theme}: text, states and log colours on every panel`, () => {
       const low = [];
       const check = (what, fg, bg) => { const c = contrast(fg, bg); if (c < 4.5) low.push(`${what} ${c.toFixed(2)}`); };

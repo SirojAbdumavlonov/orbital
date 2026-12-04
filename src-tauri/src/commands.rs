@@ -116,7 +116,12 @@ pub fn has_secret(engine: Eng, profile_id: String, kind: SecretKindArg) -> R<boo
 
 #[tauri::command]
 pub fn known_hosts(engine: Eng) -> R<Vec<KnownHost>> {
-    engine.known_hosts()
+    engine.known_hosts_hidden()
+}
+
+#[tauri::command]
+pub async fn reveal_known_hosts(engine: Eng<'_>) -> R<Vec<KnownHost>> {
+    engine.reveal_known_hosts().await
 }
 
 #[tauri::command]
@@ -283,6 +288,75 @@ pub async fn nginx_route_change(
         engine.nginx_route_change(&session_id, &file, line, &change, apply),
     )
     .await
+}
+
+#[tauri::command]
+pub async fn update_plan(engine: Eng<'_>, session_id: String, packages: Vec<String>) -> R<orbital_core::packages::PkgPlan> {
+    engine.update_plan(&session_id, &packages).await
+}
+
+#[tauri::command]
+pub async fn watch_set_limits(engine: Eng<'_>, session_id: String, limits: orbital_core::watch::WatchThresholds) -> R<()> {
+    engine.watch_set_limits(&session_id, &limits).await
+}
+
+#[tauri::command]
+pub async fn connections(engine: Eng<'_>, session_id: String) -> R<orbital_core::connections::Connections> {
+    engine.connections(&session_id).await
+}
+
+#[tauri::command]
+pub async fn block_port(engine: Eng<'_>, session_id: String, port: u16, protocol: String, block: bool) -> R<()> {
+    engine.block_port(&session_id, port, &protocol, block).await
+}
+
+#[tauri::command]
+pub async fn sudo_rules(engine: Eng<'_>, session_id: String) -> R<orbital_core::sudoers::SudoReport> {
+    engine.sudo_rules(&session_id).await
+}
+
+#[tauri::command]
+pub async fn set_sudo_rule(
+    engine: Eng<'_>,
+    session_id: String,
+    rule: orbital_core::sudoers::SudoRule,
+    force: bool,
+) -> R<orbital_core::sudoers::SudoReport> {
+    engine.set_sudo_rule(&session_id, &rule, force).await
+}
+
+#[tauri::command]
+pub async fn remove_sudo_rule(engine: Eng<'_>, session_id: String, file: String, force: bool) -> R<orbital_core::sudoers::SudoReport> {
+    engine.remove_sudo_rule(&session_id, &file, force).await
+}
+
+#[tauri::command]
+pub async fn end_session(engine: Eng<'_>, session_id: String, pid: u32) -> R<()> {
+    engine.end_session(&session_id, pid).await
+}
+
+#[tauri::command]
+pub async fn docker_audit(engine: Eng<'_>, session_id: String) -> R<orbital_core::dockercheck::DockerAudit> {
+    engine.docker_audit(&session_id).await
+}
+
+#[tauri::command]
+pub async fn auto_updates(engine: Eng<'_>, session_id: String) -> R<orbital_core::autoupdate::AutoUpdates> {
+    engine.auto_updates(&session_id).await
+}
+
+#[tauri::command]
+pub async fn set_auto_updates(
+    engine: Eng<'_>,
+    session_id: String,
+    settings: orbital_core::autoupdate::AutoSettings,
+) -> R<orbital_core::autoupdate::AutoUpdates> {
+    engine.set_auto_updates(&session_id, &settings).await
+}
+
+#[tauri::command]
+pub async fn net_info(engine: Eng<'_>, session_id: String) -> R<orbital_core::netinfo::NetInfo> {
+    engine.net_info(&session_id).await
 }
 
 #[tauri::command]
@@ -1030,6 +1104,36 @@ pub async fn open_terminal(
 }
 
 #[tauri::command]
+pub fn notes_load(engine: Eng, profile_id: String) -> R<Option<String>> {
+    engine.notes(&profile_id)
+}
+
+#[tauri::command]
+pub fn notes_save(engine: Eng, profile_id: String, text: String) -> R<()> {
+    engine.save_notes(&profile_id, &text)
+}
+
+#[tauri::command]
+pub fn export_data(
+    engine: Eng,
+    choice: orbital_core::bundle::Choice,
+    local: std::collections::BTreeMap<String, String>,
+    password: Option<String>,
+) -> R<String> {
+    engine.export_data(&choice, local, password.as_deref())
+}
+
+#[tauri::command]
+pub fn import_data(engine: Eng, text: String, password: Option<String>) -> R<orbital_core::bundle::Imported> {
+    engine.import_data(&text, password.as_deref())
+}
+
+#[tauri::command]
+pub async fn terminal_record(engine: Eng<'_>, terminal_id: String, on: bool) -> R<()> {
+    engine.set_recording(&terminal_id, on).await
+}
+
+#[tauri::command]
 pub async fn terminal_write(engine: Eng<'_>, terminal_id: String, data: String) -> R<()> {
     engine.terminal_write(&terminal_id, data.as_bytes()).await
 }
@@ -1073,6 +1177,11 @@ pub fn set_stats(engine: Eng, enabled: bool) -> R<orbital_core::stats::StatsStat
 }
 
 #[tauri::command]
+pub fn set_stats_details(engine: Eng, on: bool, name: String) -> R<orbital_core::stats::StatsState> {
+    engine.set_stats_details(on, &name)
+}
+
+#[tauri::command]
 pub async fn send_feedback(engine: Eng<'_>, feedback: orbital_core::stats::Feedback) -> R<()> {
     engine.send_feedback(&feedback).await
 }
@@ -1083,8 +1192,13 @@ pub fn feedback_available(engine: Eng) -> bool {
 }
 
 #[tauri::command]
-pub async fn stats_ping(engine: Eng<'_>, event: orbital_core::stats::StatsEvent) -> R<()> {
-    engine.stats_ping(event).await;
+pub async fn stats_ping(
+    engine: Eng<'_>,
+    event: orbital_core::stats::StatsEvent,
+    minutes: Option<u32>,
+    errors: Option<std::collections::BTreeMap<String, u32>>,
+) -> R<()> {
+    engine.stats_ping(event, minutes.unwrap_or(0), errors.unwrap_or_default()).await;
     Ok(())
 }
 

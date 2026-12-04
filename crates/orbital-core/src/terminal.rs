@@ -36,6 +36,11 @@ pub struct Terminal {
 }
 
 impl Terminal {
+    /// Whether the shell has ended, so its channel no longer counts against the server's limit.
+    pub fn ended(&self) -> bool {
+        self.reader_task.is_finished()
+    }
+
     pub async fn write(&self, data: &[u8]) -> Result<()> {
         // The lock is held while writing, so held keys always go out first.
         let mut gate = self.gate.lock().await;
@@ -318,6 +323,11 @@ impl PromptFilter {
         out
     }
 }
+
+/// Terminals one connection may hold. OpenSSH allows 10 channels per
+/// connection by default (`MaxSessions`); the rest stay free for files and
+/// everything else Orbital does on the server.
+pub const MAX_TERMINALS: usize = 7;
 
 impl SshSession {
     /// Whether terminals on this connection can open as root.

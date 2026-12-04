@@ -1,3 +1,4 @@
+import { PaneClose } from "../components/PaneClose";
 import { FileText, Folder, Play, RefreshCw, RotateCw, Square, Zap } from "lucide-react";
 import { useEffect, useState } from "react";
 import { confirm, StateDot } from "../components/ui";
@@ -113,6 +114,7 @@ export function ToolView({ s, toolId }: { s: SessionState; toolId: string }) {
           </dl>
         </div>
         <aside className="drawer">
+          <PaneClose />
           <div className="drawer-head"><h3>Recent log</h3><div className="muted">{unit ? `journalctl -u ${unit}` : "Only available for systemd services"}</div></div>
           {unit && <div className="vsplit-head"><span className="vsplit-title" style={{ paddingLeft: 6 }}>Logs</span><span className="spacer" />{log.extra}</div>}
           {unit ? log.body : <pre className="logs">{"This program runs without a systemd unit (for example inside a container), so Orbital can't start, stop or read logs for it here."}</pre>}

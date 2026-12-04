@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Orbital server alerts: checks this server every minute and messages you
+"""Orbital server alerts: checks this server every few minutes and messages you
 on Telegram when something needs attention, and again when it's fine.
 
 It runs on the server itself, so alerts arrive while Orbital is closed and
 your computer is off. It is one file using only Python's standard library
 (3.6 or newer): no packages, no daemon. A systemd timer (or cron) starts
-`watch.py run` once a minute; each run takes well under a second.
+`watch.py run` every 1 to 15 minutes (your choice); each run takes well under a second.
 
 Installed by Orbital:
   /opt/orbital-watch/watch.py         this file
@@ -37,7 +37,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 
 # Tests point everything at a scratch folder; the installed service never sets this.
 _BASE = os.environ.get("ORBITAL_WATCH_DIR")
@@ -172,6 +172,14 @@ def ago(seconds):
 
 class ConfigError(Exception):
     pass
+
+
+INTERVALS = (1, 2, 5, 10, 15)
+
+
+def interval_of(cfg):
+    v = cfg.get("interval")
+    return v if v in INTERVALS else 1
 
 
 def load_config():
@@ -438,7 +446,16 @@ def kind_of(key):
     return key.split(":", 1)[0]
 
 
-def step(state, problems, errors, at, server, restarted=None):
+def checks_needed(kind, every):
+    """Checks in a row before a problem is told. With longer pauses between
+    checks fewer are needed, but never just one for something that can spike."""
+    need = NEED.get(kind, 2)
+    if every <= 1 or need <= 1:
+        return need
+    return max(2, -(-need // every))
+
+
+def step(state, problems, errors, at, server, restarted=None, every=1):
     """Updates the per-problem state; returns the message to send now, or None. Pure."""
     keys = state["keys"]
     recovered = {k: t for k, t in state["recovered"].items() if at - t < FLAP_WINDOW}
@@ -448,7 +465,7 @@ def step(state, problems, errors, at, server, restarted=None):
         st["seen"] += 1
         st["gone"] = 0
         st.update(level=level, text=text, label=label)
-        need = NEED.get(kind_of(key), 2) + (FLAP_EXTRA if key in recovered else 0)
+        need = checks_needed(kind_of(key), every) + (checks_needed(kind_of(key), every) if key in recovered and every > 1 else FLAP_EXTRA if key in recovered else 0)
         if st["seen"] >= need:
             if st["alerted"] is None:
                 new.append((level, text))
@@ -465,7 +482,7 @@ def step(state, problems, errors, at, server, restarted=None):
             del keys[key]
             continue
         st["gone"] = st.get("gone", 0) + 1
-        if st["gone"] >= RECOVER_CHECKS:
+        if st["gone"] >= (RECOVER_CHECKS if every <= 1 else 2):
             fixed.append(st.get("label") or key.split(":", 1)[-1])
             recovered[key] = at
             del keys[key]
@@ -810,7 +827,7 @@ def cmd_run():
         # Kinds not looked at this time keep their state, like ones that failed.
         unchecked = dict(errors)
         unchecked.update({k: "not checked this time" for k in skip})
-        text = step(state, problems, unchecked, at, cfg["server"], restarted)
+        text = step(state, problems, unchecked, at, cfg["server"], restarted, interval_of(cfg))
         if text:
             log("alert", lines=text.count("•"))
             queue(state, text, at)
@@ -898,6 +915,17 @@ def cmd_change(args):
                     state.pop("last_daily", None)
                 save_state(state)
             log("daily_set", at=args[2])
+        elif len(args) == 8 and args[:2] == ["set", "limits"]:
+            try:
+                v = [float(x) for x in args[2:]]
+            except ValueError:
+                v = []
+            good = len(v) == 6 and all(50 <= x <= 100 for x in v[:4]) and all(0.5 <= x <= 50 for x in v[4:]) and v[0] <= v[1] and v[2] <= v[3] and v[4] <= v[5]
+            if not good:
+                print("those limits aren't valid", file=sys.stderr)
+                return 64
+            cfg["thresholds"] = dict(zip(("diskWarn", "diskBad", "memWarn", "memBad", "loadWarn", "loadBad"), v))
+            log("limits_set")
         else:
             print("unknown change: %s" % " ".join(args)[:200], file=sys.stderr)
             return 64
@@ -910,7 +938,7 @@ def cmd_status():
     out = {"version": VERSION}
     try:
         cfg = load_config()
-        out.update(server=cfg["server"], channel=cfg.get("channel"), channelId=cfg.get("channel_id"), checks=cfg["checks"], thresholds=cfg["thresholds"], ignore=cfg.get("ignore") or [], daily=cfg.get("daily"))
+        out.update(server=cfg["server"], channel=cfg.get("channel"), channelId=cfg.get("channel_id"), checks=cfg["checks"], thresholds=cfg["thresholds"], interval=interval_of(cfg), ignore=cfg.get("ignore") or [], daily=cfg.get("daily"))
     except ConfigError as e:
         out["configError"] = str(e)
     st = load_state()
@@ -995,6 +1023,17 @@ def selftest():
     step(s, d1, {}, T0, "web-1")
     assert "\U0001F7E0" in step(s, d1, {}, T0 + 60, "web-1")
     assert "Worse: Disk /data is 96% full" in step(s, {"disk:/data": ("bad", "Disk /data is 96% full", "Disk /data")}, {}, T0 + 120, "web-1")
+    # Checking less often needs fewer checks in a row, but never one for a spike.
+    assert [checks_needed(k, 1) for k in ("memory", "load", "service")] == [3, 5, 1]
+    assert [checks_needed(k, 5) for k in ("disk", "memory", "load", "service", "cert")] == [2, 2, 2, 1, 1]
+    assert checks_needed("load", 2) == 3
+    s = fresh_state()
+    busy = {"load": ("bad", "Load 9", "Load")}
+    assert step(s, busy, {}, T0, "web-1", every=5) is None
+    assert step(s, busy, {}, T0 + 300, "web-1", every=5)
+    assert step(s, {}, {}, T0 + 600, "web-1", every=5) is None
+    assert "fixed" in step(s, {}, {}, T0 + 900, "web-1", every=5)
+
     # A kind not checked this time (certificates, hourly) keeps its state.
     s = fresh_state()
     cert = {"cert:a.example.com": ("warn", "Certificate a.example.com expires in 9 days", "Certificate a.example.com")}

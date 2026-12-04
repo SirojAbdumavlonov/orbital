@@ -496,10 +496,26 @@ impl SshSession {
         self.exec_with_input(cmd, None, Duration::from_secs(120)).await
     }
 
+    /// A channel for one command. A server allows only so many at once
+    /// (`MaxSessions`), so a refusal is waited out briefly before giving up.
+    async fn open_exec_channel(&self) -> Result<russh::Channel<russh::client::Msg>> {
+        let mut tries = 0;
+        loop {
+            match self.handle.channel_open_session().await {
+                Ok(ch) => return Ok(ch),
+                Err(russh::Error::ChannelOpenFailure(_)) if tries < 10 => {
+                    tries += 1;
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+
     pub async fn exec_with_input(&self, cmd: &str, input: Option<&[u8]>, timeout: Duration) -> Result<ExecOutput> {
         let started = Instant::now();
         let run = async {
-            let mut ch = self.handle.channel_open_session().await?;
+            let mut ch = self.open_exec_channel().await?;
             ch.exec(true, cmd).await?;
             if let Some(data) = input {
                 ch.data(data).await?;

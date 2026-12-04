@@ -1,3 +1,5 @@
+import { DockerSecurity } from "./DockerSecurity";
+import { PaneClose } from "../components/PaneClose";
 import { AlertTriangle, Gauge, Truck, Cable, SquareTerminal, ArrowDownWideNarrow, ArrowUpNarrowWide, Braces, Download, FileCode2, Pause, Pencil, Play, RefreshCw, RotateCw, ScrollText, Search, Square, Trash2, Upload } from "lucide-react";
 import { ReactNode, useEffect, useMemo, useState } from "react";
 import { DockerImages } from "./DockerImages";
@@ -104,7 +106,7 @@ function ComposePane({ s, inspect }: { s: SessionState; inspect: any }) {
 }
 
 export function DockerView({ s }: { s: SessionState }) {
-  const [mode, setMode] = useKept<"containers" | "storage">(`${s.info.id}:docker:mode`, "containers");
+  const [mode, setMode] = useKept<"containers" | "storage" | "security">(`${s.info.id}:docker:mode`, "containers");
   if (!s.info.dockerVersion) {
     return <div className="empty"><div><h3>Docker isn't available on this server</h3><p>Orbital looks for the <span className="mono">docker</span> command. Install Docker Engine, or add {s.profile.username} to the <span className="mono">docker</span> group, then reconnect.</p></div></div>;
   }
@@ -112,8 +114,10 @@ export function DockerView({ s }: { s: SessionState }) {
     <div className="segmented" aria-label="Show">
       <button className={mode === "containers" ? "on" : ""} onClick={() => setMode("containers")}>Containers</button>
       <button className={mode === "storage" ? "on" : ""} onClick={() => setMode("storage")}>Images & volumes</button>
+      <button className={mode === "security" ? "on" : ""} onClick={() => setMode("security")}>Security</button>
     </div>
   );
+  if (mode === "security") return <DockerSecurity s={s} modeSwitch={modeSwitch} />;
   return mode === "storage" ? <DockerImages s={s} modeSwitch={modeSwitch} /> : <ContainersView s={s} modeSwitch={modeSwitch} />;
 }
 
@@ -292,6 +296,7 @@ function ContainersView({ s, modeSwitch }: { s: SessionState; modeSwitch: ReactN
           <p className="footnote">Docker {s.info.dockerVersion} · {counts.running} of {list.length} running</p>
         </div>
         <aside className="drawer">
+          <PaneClose />
           {!cur ? (
             <div className="empty"><p>Select a container to see its logs and controls.</p></div>
           ) : (

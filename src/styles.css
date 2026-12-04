@@ -91,6 +91,50 @@
   color-scheme: light;
 }
 
+/* Dark looks being tried out (Settings → Appearance). */
+:root[data-dark="midnight"]:not([data-theme="light"]) {
+  --slate-0: #05070b;
+  --slate-1: #0a0d13;
+  --slate-2: #0f131b;
+  --slate-3: #171c27;
+  --slate-4: #252c3a;
+  --btn-hover: #161b25;
+  --btn-hover-line: #2c3444;
+  --term-bg: #05070b;
+  --mem-free: #252c3a;
+}
+:root[data-dark="graphite"]:not([data-theme="light"]) {
+  --slate-0: #18191b;
+  --slate-1: #1d1e20;
+  --slate-2: #222326;
+  --slate-3: #2b2d31;
+  --slate-4: #3a3d42;
+  --btn-hover: #33363b;
+  --btn-hover-line: #4a4e55;
+  --term-bg: #191a1c;
+  --mem-free: #3a3d42;
+}
+:root[data-dark="nord"]:not([data-theme="light"]) {
+  --slate-0: #1f232c;
+  --slate-1: #232831;
+  --slate-2: #272d38;
+  --slate-3: #282f3a;
+  --slate-4: #434c5e;
+  --btn-hover: #3b4353;
+  --btn-hover-line: #4c566a;
+  --term-bg: #232831;
+  --mem-free: #434c5e;
+  --ink-2: #bcc5d6;
+  --ink-3: #a6afc0;
+  --ok: #6fd3a4;
+  --bad: #ff9a92;
+  --warn: #f0b457;
+  --log-error: #ff9a92;
+  --log-warn: #f0b457;
+  --log-1: #9fc0ff;
+  --log-4: #d3b0ff;
+}
+
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
 body {
@@ -325,7 +369,11 @@ textarea.input { height: auto; padding: 8px 10px; resize: vertical; }
 
 /* ---------- terminal ---------- */
 .term-wrap { flex: 1; display: flex; flex-direction: column; min-height: 0; background: var(--term-bg); }
-.term-tabs { display: flex; gap: 2px; padding: 6px 8px; border-bottom: 1px solid var(--slate-4); background: var(--slate-1); align-items: center; }
+.term-tabs { display: flex; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--slate-4); background: var(--slate-1); align-items: center; min-width: 0; }
+.term-tabs-start { display: flex; align-items: center; gap: 2px; flex: none; }
+.term-tab-list { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.term-tab-list::-webkit-scrollbar { display: none; }
+.term-tab-list .term-tab { flex: none; white-space: nowrap; }
 .term-tab { display: flex; align-items: center; gap: 6px; padding: 3px 4px 3px 10px; border-radius: var(--radius-s); color: var(--ink-2); }
 .term-tab.on { background: var(--slate-3); color: var(--ink); }
 .term-host { flex: 1; min-height: 0; position: relative; }
@@ -1083,7 +1131,7 @@ kbd { font-family: var(--mono); font-size: 11.5px; padding: 1px 6px; border: 1px
 .cmdk-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
 
 /* Split terminals and typing into several */
-.term-tabs-end { margin-left: auto; display: flex; align-items: center; gap: 2px; }
+.term-tabs-end { flex: none; display: flex; align-items: center; gap: 2px; }
 .term-pane.area-left { right: 50%; border-right: 1px solid var(--slate-4); }
 .term-pane.area-right { left: 50%; }
 .term-pane.area-top { bottom: 50%; border-bottom: 1px solid var(--slate-4); }
@@ -1217,7 +1265,9 @@ kbd { font-family: var(--mono); font-size: 11.5px; padding: 1px 6px; border: 1px
 .modal-foot .spacer, .modal footer .spacer { flex: 1; }
 
 /* ---------- Terminal recordings ---------- */
-.term-rec { position: absolute; top: 6px; right: 10px; z-index: 6; border: 0; background: var(--bad-soft); color: var(--bad); font: 600 11px var(--mono); padding: 2px 7px; border-radius: 4px; cursor: pointer; letter-spacing: .04em; }
+.term-rec { position: absolute; top: 6px; right: 18px; z-index: 6; border: 1px solid var(--slate-4); background: var(--slate-1); color: var(--ink-2); font: 600 11px var(--mono); padding: 2px 7px; border-radius: 4px; cursor: pointer; letter-spacing: .04em; opacity: .75; }
+.term-rec:hover { opacity: 1; }
+.term-rec.on { border-color: transparent; background: var(--bad-soft); color: var(--bad); opacity: 1; }
 .split:has(.recordings-drawer) { grid-template-columns: minmax(0, 1fr) max(260px, min(var(--drawer-w, 52%), calc(100% - 300px))); }
 .player { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .player-screen { flex: 1; min-height: 0; overflow: auto; padding: 8px; background: var(--term-bg, var(--slate-0)); }
@@ -1642,3 +1692,52 @@ button.group-name:hover .group-count, .group-name.folded .group-count { opacity:
 /* Settings → Appearance → fonts: the system's own instead of the built-in ones. */
 :root[data-ui-font="system"] { --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
 :root[data-code-font="system"] { --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+.closed-alerts { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.closed-alerts-row { display: grid; grid-template-columns: minmax(140px, 220px) 180px auto; align-items: center; gap: 12px; min-height: 28px; }
+.notes-body { flex: 1; min-height: 0; display: flex; gap: 10px; }
+.notes-body > .empty { flex: 1; }
+.notes-list { width: 200px; flex: none; display: flex; flex-direction: column; gap: 2px; overflow: auto; }
+.notes-list .nav-item .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notes-list .search { margin-bottom: 4px; }
+.notes-list .search .input { width: 100%; }
+.notes-edit { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.notes-title-row { display: flex; gap: 8px; align-items: center; }
+.notes-title-row .input { flex: 1; }
+.jobs-lines { margin: 0 8px 8px; padding: 6px 8px; font-size: 11.5px; color: var(--ink-2); }
+
+/* Right-hand panes: a way to hide them, in their corner. */
+.drawer, .files > .editor { position: relative; }
+.pane-close { position: absolute; top: 8px; right: 8px; z-index: 5; }
+.drawer > .pane-close { animation: none; }
+/* ⌘F */
+.find-bar { position: fixed; top: 48px; right: 20px; z-index: 80; display: flex; align-items: center; gap: 4px; padding: 6px; background: var(--slate-2); border: 1px solid var(--slate-4); border-radius: var(--radius-m); box-shadow: 0 12px 32px var(--shadow); animation: rise var(--dur) var(--ease-out); pointer-events: auto; }
+.find-bar .input { width: 220px; height: 28px; }
+.find-count { min-width: 56px; font-size: 12px; text-align: center; }
+::highlight(find) { background-color: var(--amber-soft); }
+::highlight(find-at) { background-color: var(--amber); color: var(--slate-1); }
+/* Pages, tabs and lists ease in instead of appearing in one frame. */
+@keyframes page-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.main > .view, .main > .files, .main > .split, .main > .with-dock, .main > .welcome, .main > .settings-page, .domains-main { animation: page-in .22s var(--ease-out); }
+.picker { min-height: min(420px, 50vh); }
+.picker-card, .picker-title { animation: page-in .2s var(--ease-out); }
+:root:not([data-motion="full"]) .picker-card { animation-duration: .2s; }
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) :is(.main > *, .domains-main, .picker-card, .picker-title, .find-bar) { animation: none; }
+}
+:root[data-motion="reduce"] :is(.main > *, .domains-main, .picker-card, .picker-title, .find-bar) { animation: none; }
+.stats-details { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.stats-details .input { width: 220px; }
+.transfer { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.transfer .field .input { width: 280px; }
+.agent-providers { flex-wrap: wrap; height: auto; }
+.logs-tool { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.logs-tool > .view { flex: 1; min-height: 0; }
+.logs-mode { display: flex; align-items: center; gap: 10px; padding: 8px 16px; border-bottom: 1px solid var(--slate-4); font-size: 12px; }
+/* A long button label (Russian, Uzbek) breaks onto lines instead of squeezing the text into a column. */
+.toast > [data-content] { flex: 1; min-width: 190px; }
+.toast .toast-action { flex: 0 1 auto; min-width: 0; height: auto; white-space: normal; text-align: center; line-height: 1.25; padding-top: 4px; padding-bottom: 4px; }
+.auto-updates { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; padding: 10px 16px; border-bottom: 1px solid var(--slate-4); font-size: 12.5px; }
+.network-tool { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+/* Closing a page or tab cross-fades (lib/closing.ts). */
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: .18s; }

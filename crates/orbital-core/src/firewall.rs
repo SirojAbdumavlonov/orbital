@@ -538,6 +538,20 @@ pub fn block_command(ip: &str) -> Result<String> {
     })
 }
 
+/// Block (or unblock) one port for everyone, ahead of rules that allow it.
+pub fn port_block_command(port: u16, protocol: &str, block: bool) -> Result<String> {
+    if port == 0 || !matches!(protocol, "tcp" | "udp") {
+        return Err(Error::InvalidInput("choose a TCP or UDP port".into()));
+    }
+    let rule = format!("deny proto {protocol} from any to any port {port}");
+    Ok(if block {
+        let rule = format!("{rule} comment {}", quote(BLOCK_COMMENT));
+        format!("ufw prepend {rule} 2>&1 || ufw insert 1 {rule}")
+    } else {
+        format!("ufw delete {rule}")
+    })
+}
+
 pub fn unblock_command(ip: &str) -> Result<String> {
     let ip = block_ip(ip)?;
     Ok(format!("ufw delete deny from {}", quote(&ip.to_string())))
@@ -909,5 +923,19 @@ DEFAULT_OUTPUT_POLICY=\"ACCEPT\"
         let p = preview_rule(&r).unwrap();
         assert_eq!((p.action.as_str(), p.to.as_str(), p.from.as_str()), ("DENY", "22/tcp", "Anywhere"));
         assert!(!ssh_reachable(&[p], Some("allow"), 22, None));
+    }
+
+    #[test]
+    fn port_blocks_go_first_and_come_off_by_the_same_rule() {
+        let add = port_block_command(5432, "tcp", true).unwrap();
+        assert!(
+            add.starts_with("ufw prepend deny proto tcp from any to any port 5432 comment "),
+            "{add}"
+        );
+        assert_eq!(
+            port_block_command(5432, "tcp", false).unwrap(),
+            "ufw delete deny proto tcp from any to any port 5432"
+        );
+        assert!(port_block_command(0, "tcp", true).is_err() && port_block_command(1, "icmp; true", true).is_err());
     }
 }

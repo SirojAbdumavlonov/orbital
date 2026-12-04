@@ -1,5 +1,5 @@
-import { Bell, BellOff, FileInput, Loader2, NotebookPen, Plus, FileText } from "lucide-react";
-import { useState } from "react";
+import { Bell, BellOff, FileInput, Loader2, NotebookPen, Plus, FileText, Video } from "lucide-react";
+import { useEffect, useState } from "react";
 import { isSsh, SessionState, useStore } from "../store";
 import { Profile } from "../lib/api";
 import { useHealthMute, useSessionHealth } from "../lib/health";
@@ -9,7 +9,7 @@ import { RangePicker } from "./RangePicker";
 import { CompareServers } from "./CompareChart";
 import { FleetReportDialog } from "./FleetReport";
 import { certText, updatesText, useFleet } from "../lib/fleet";
-import { noteTitle, readNote, useNotes } from "../lib/notes";
+import { noteName, useNotes } from "../lib/notes";
 import { Sparkline } from "./ui";
 import { duration, relativeTime } from "../lib/format";
 // Bundled with the code (not fetched from /logo.svg), so it shows however the page is served.
@@ -35,6 +35,7 @@ export function Welcome() {
         <div className="welcome-actions">
           <button className="btn primary" onClick={() => setEditing("new")}><Plus size={14} /> Add server</button>
           {offerImport && <button className="btn" onClick={() => setImportingSsh(true)}><FileInput size={14} /> Import from ~/.ssh/config</button>}
+          <button className="btn" title="Replay what recorded terminals showed" onClick={() => useStore.getState().setGlobalView("recordings")}><Video size={14} /> Terminal recordings</button>
         </div>
         <GettingStarted />
         {profiles.length > 0 && <Overview />}
@@ -73,7 +74,9 @@ function ServerCard({ p, s }: { p: Profile; s?: SessionState }) {
   const { connect, connecting } = useStore();
   const h = useSessionHealth(s?.info.id);
   const muted = useHealthMute((x) => x.muted.includes(p.id));
-  const note = useNotes((x) => x.byProfile[p.id]?.text) ?? readNote(p.id).text;
+  const kept = useNotes((x) => x.byProfile[p.id]);
+  useEffect(() => { void useNotes.getState().load(p.id).catch(() => {}); }, [p.id]);
+  const notes = (kept ?? []).filter((n) => n.title.trim() || n.text.trim());
   const m = s?.metrics[s.metrics.length - 1];
   const disk = m?.disks.filter((d) => d.totalBytes > 64 * 1024 * 1024 && !/^(tmpfs|devtmpfs|overlay|squashfs)$/.test(d.fsType)).sort((a, b) => b.usedPercent - a.usedPercent)[0];
   const mem = m && m.memTotal ? Math.round(((m.memTotal - m.memAvailable) / m.memTotal) * 100) : null;
@@ -92,7 +95,7 @@ function ServerCard({ p, s }: { p: Profile; s?: SessionState }) {
         <span className={`dot ${s ? `live health-${h.level}` : ""}`} />
         <b>{p.name}</b>
         {connecting[p.id] && <Loader2 size={13} className="spin faint" />}
-        {note && <span className="card-note" title={`Notes: ${noteTitle(note)}`}><NotebookPen size={12} /></span>}
+        {notes.length > 0 && <span className="card-note" title={`Notes: ${notes.slice(0, 3).map(noteName).join(", ")}`}><NotebookPen size={12} /></span>}
         <span
           role="button"
           tabIndex={0}

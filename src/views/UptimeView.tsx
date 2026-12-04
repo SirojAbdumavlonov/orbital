@@ -1,3 +1,6 @@
+import { useRemote } from "../lib/remote";
+import { openSetting } from "../lib/settingsSearch";
+import { PaneClose } from "../components/PaneClose";
 import { AlertTriangle, Globe, Loader2, Pause, Pencil, Play, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { confirm, DrawerClose, Modal, Sparkline, Rows } from "../components/ui";
@@ -43,7 +46,7 @@ function CheckDialog({ check, initial, onClose, onSaved }: { check: CheckStatus[
   const toast = useStore((x) => x.toast);
   const [f, setF] = useState<CheckInput>(
     check
-      ? { name: check.name === check.target ? "" : check.name, kind: check.kind, target: check.target, expectedStatus: check.expectedStatus || 200, contains: check.contains ?? "", intervalMinutes: check.intervalMinutes, paused: check.paused }
+      ? { name: check.name === check.target ? "" : check.name, kind: check.kind, target: check.target, expectedStatus: check.expectedStatus || 200, contains: check.contains ?? "", intervalMinutes: check.intervalMinutes, paused: check.paused, alerts: check.alerts, remindHour: check.remindHour }
       : initial ?? blank(),
   );
   const [busy, setBusy] = useState(false);
@@ -98,6 +101,15 @@ function CheckDialog({ check, initial, onClose, onSaved }: { check: CheckStatus[
           </div>
           {http && f.target.startsWith("https://") && <small className="hint">Orbital also warns when the site's certificate expires within 14 days.</small>}
         </div>
+        <label className="check">
+          <input type="checkbox" checked={f.alerts !== false} onChange={(e) => set({ alerts: e.target.checked })} />
+          <span>Send alerts for this check <span className="faint">· to your Telegram, email or agent channels (Settings → Monitoring)</span></span>
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={!!f.remindHour} disabled={f.alerts === false} onChange={(e) => set({ remindHour: e.target.checked })} />
+          <span>Alert again if it stays down for an hour</span>
+        </label>
+        <p className="faint" style={{ margin: 0, fontSize: 12 }}>Nothing is installed on a server for uptime checks: they run from this computer, so changes apply at once.</p>
       </div>
     </Modal>
   );
@@ -152,6 +164,7 @@ function Detail({ s, r, onClose, onEdit }: { s: CheckStatus; r?: UptimeRange; on
   const avg = latency.length ? Math.round(latency.reduce((a, b) => a + b, 0) / latency.length) : null;
   return (
     <aside className="drawer">
+      <PaneClose />
       <div className="drawer-head">
         <h3>{s.check.name}</h3>
         <div className="mono faint selectable" style={{ fontSize: 12, overflowWrap: "anywhere" }}>{s.check.target}</div>
@@ -225,6 +238,9 @@ export function UptimeView() {
       setRunning((r) => ({ ...r, [id]: false }));
     }
   }
+  // Whether any channel would receive an uptime alert.
+  const { data: channels } = useRemote(() => api.notifyChannels(), []);
+  const noChannel = !!channels && !channels.some((c) => c.enabled && c.events.includes("uptime"));
   async function add(url: string) {
     try {
       const c = await api.saveUptimeCheck(null, { name: "", kind: "http", target: url, expectedStatus: 200, intervalMinutes: 5 });
@@ -268,6 +284,12 @@ export function UptimeView() {
         <button className="btn" onClick={() => setEditing({ check: null, initial: blank("tcp") })}><Plus size={14} /> Port</button>
         <button className="btn primary" onClick={() => setEditing({ check: null })}><Plus size={14} /> Website</button>
       </div>
+      {list && list.length > 0 && noChannel && (
+        <div className="notice">
+          Alerts for these checks show only on this computer. To get them in Telegram or by email too, add a channel with "Uptime alerts".{" "}
+          <button className="btn" onClick={() => openSetting({ section: "Monitoring", title: "Also send alerts to", words: "" })}>Set up</button>
+        </div>
+      )}
       {suggestions.length > 0 && (
         <div className="toolbar uptime-suggest">
           <Globe size={14} className="muted" />

@@ -69,7 +69,11 @@ if command -v ip >/dev/null 2>&1; then
   kv gw "$(ip route show default 2>/dev/null | awk '{print $3; exit}')"
 fi
 [ -r /etc/resolv.conf ] && awk '/^nameserver/ {print "dns=" $2}' /etc/resolv.conf
-kv users "$(who 2>/dev/null | wc -l)"
+# utmp (`who`) is gone on newer systems: count sshd's terminal processes too.
+w=$(who 2>/dev/null | wc -l)
+p=$(ps -eo args= 2>/dev/null | grep -c -E '^sshd(-session)?: [^ ]+@pts/')
+[ "$p" -gt "$w" ] && w=$p
+kv users "$w"
 kv procs "$(ps -e 2>/dev/null | tail -n +2 | wc -l)"
 command -v systemctl >/dev/null 2>&1 && systemctl --failed --no-legend --plain 2>/dev/null | awk '{print "failed=" $1}'
 if [ -x /usr/lib/update-notifier/apt-check ]; then kv apt "$(/usr/lib/update-notifier/apt-check 2>&1)"; fi

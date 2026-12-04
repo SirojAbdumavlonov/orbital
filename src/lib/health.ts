@@ -61,7 +61,7 @@ export function assess(m: Metrics | undefined, failed: string[] | undefined, con
 /** Failed services per connected server (session id), and containers in trouble. */
 export const useFailed = create<{ bySession: Record<string, string[]>; containers: Record<string, string[]> }>(() => ({ bySession: {}, containers: {} }));
 
-const FAILED_EVERY_MS = 60_000;
+const FAILED_EVERY_MS = 120_000;
 
 /** Mounted once in App: checks failed services on every connected SSH server with systemd, every minute. */
 export function useFailedPolling() {

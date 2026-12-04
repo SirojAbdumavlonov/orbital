@@ -1,4 +1,8 @@
-import { Download, FileUp, Monitor, Moon, RefreshCw, RotateCcw, Search, Sun, Upload, X } from "lucide-react";
+import { LANGUAGES, savedLanguage } from "../i18n";
+import { DataTransfer } from "../components/DataTransfer";
+import { ClosedAlerts } from "../components/ClosedAlerts";
+import { TERM_TEXT, TERM_THEME_NAMES, themeLabel } from "../lib/termThemes";
+import { Download, Monitor, Moon, RefreshCw, RotateCcw, Search, Sun, X } from "lucide-react";
 import { isMac, isWindows, KEYS } from "../lib/platform";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AI_NAMES, AiSetup } from "../components/AiSetup";
@@ -6,7 +10,7 @@ import { AiSettings, api, asApiError } from "../lib/api";
 import { settingMatches, useSettingsSearch } from "../lib/settingsSearch";
 import { confirm, Modal } from "../components/ui";
 import { NotifyChannels } from "../components/NotifyChannels";
-import { ACCENTS, codeFont, DEFAULT_THRESHOLDS, exportSettings, parseSettingsFile, ThemePref, useResolvedTheme, useSettings } from "../lib/settings";
+import { ACCENTS, codeFont, DEFAULT_THRESHOLDS, ThemePref, useResolvedTheme, useSettings } from "../lib/settings";
 import { bytes } from "../lib/format";
 import { useUpdates } from "../lib/updates";
 import { useStore } from "../store";
@@ -97,30 +101,6 @@ export function SettingsView() {
   const resolved = useResolvedTheme();
   const { toast, setGlobalView } = useStore();
   const [version, setVersion] = useState("1.0.0");
-  const importInput = useRef<HTMLInputElement>(null);
-  const exportPrefs = async () => {
-    try {
-      const { save: saveDialog } = await import("@tauri-apps/plugin-dialog");
-      const path = await saveDialog({ defaultPath: "orbital-preferences.json", filters: [{ name: "JSON", extensions: ["json"] }] });
-      if (!path) return;
-      await api.saveText(path, exportSettings(useSettings.getState(), version));
-      toast({ kind: "success", title: "Preferences saved", body: path });
-    } catch (e) {
-      toast({ kind: "error", title: "Couldn't save the preferences", body: asApiError(e).message });
-    }
-  };
-  const importPrefs = async (file: File | undefined) => {
-    if (!file) return;
-    try {
-      const { values, skipped } = parseSettingsFile(await file.text());
-      const n = Object.keys(values).length;
-      if (!n) throw new Error("Nothing in it could be used.");
-      st.set(values);
-      toast({ kind: "success", title: `${n} preference${n === 1 ? "" : "s"} loaded`, body: skipped ? `${skipped} left out: unknown to this version or out of range.` : undefined });
-    } catch (e) {
-      toast({ kind: "error", title: "Couldn't load the preferences", body: e instanceof Error ? e.message : String(e) });
-    }
-  };
   const { q, set: setQ } = useSettingsSearch();
   const list = useRef<HTMLDivElement>(null);
   const [none, setNone] = useState(false);
@@ -138,7 +118,7 @@ export function SettingsView() {
   // Filters the rows that are really on the page, so every setting is covered,
   // then hides headings with nothing under them. Runs after every render: rows come and go.
   useLayoutEffect(() => {
-    const names = [...(list.current?.querySelectorAll<HTMLElement>(":scope > .settings-title") ?? [])].map((h) => h.textContent ?? "");
+    const names = [...(list.current?.querySelectorAll<HTMLElement>(":scope > .settings-title") ?? [])].map((h) => h.dataset.en ?? h.textContent ?? "");
     if (names.join("|") !== sections.join("|")) setSections(names);
     const shown = names.includes(section) ? section : names[0];
     let heading: HTMLElement | null = null;
@@ -152,8 +132,10 @@ export function SettingsView() {
         heading = el;
         under = 0;
       } else if (el.classList.contains("setting")) {
-        const title = heading?.textContent ?? "";
-        const show = q ? settingMatches(q, title, el.textContent ?? "") : title === shown;
+        const title = heading?.dataset.en ?? heading?.textContent ?? "";
+        // The English of translated words too, so a search finds a row in either language.
+        const english = [...el.querySelectorAll<HTMLElement>("[data-en]")].map((x) => x.dataset.en).join(" ");
+        const show = q ? settingMatches(q, title, `${el.textContent ?? ""} ${english}`) : title === shown;
         el.hidden = !show;
         if (show) { under++; found++; }
       }
@@ -214,10 +196,20 @@ export function SettingsView() {
         {none && <div className="empty" style={{ flex: "none" }}><div><p>No setting matches “{q}”.</p><button className="btn" onClick={() => setQ("")}>Show all settings</button></div></div>}
         <div className="settings" ref={list}>
           <h3 className="settings-title">Appearance</h3>
+          <Row title="Language" hint="Takes effect when Orbital restarts. Messages from your servers stay as the server wrote them.">
+            <LanguagePicker />
+          </Row>
           <Row title="Theme" hint={isMac ? "Match macOS follows System Settings, including automatic dark mode at night." : "Follows the light or dark mode set in Windows."}>
             <div className="segmented">
               {themes.map(([id, label, Icon]) => (
                 <button key={id} className={st.theme === id ? "on" : ""} onClick={() => st.set({ theme: id })}><Icon size={12} /> {label}</button>
+              ))}
+            </div>
+          </Row>
+          <Row title="Dark style" hint="Colours of the dark theme. Midnight, Graphite and Nord are on trial: tell us in Feedback which you'd keep.">
+            <div className="segmented">
+              {([["orbital", "Orbital"], ["midnight", "Midnight"], ["graphite", "Graphite"], ["nord", "Nord"]] as const).map(([id, label]) => (
+                <button key={id} className={st.darkStyle === id ? "on" : ""} onClick={() => st.set({ darkStyle: id })}>{label}</button>
               ))}
             </div>
           </Row>
@@ -289,7 +281,17 @@ export function SettingsView() {
           </Row>
 
           <h3 className="settings-title">Terminal</h3>
-          <Row title="Record terminals" hint="Saves what each new terminal shows (never what you type) to a recording on this computer, to replay later under Activity log → Terminal recordings. Passwords you type aren't shown by the server, so they aren't recorded; anything a command prints is.">
+          <Row title="Terminal theme" hint="The terminal's background and colours. Orbital follows the app's light or dark theme.">
+            <select className="input" style={{ width: 170 }} value={st.terminalTheme} onChange={(e) => st.set({ terminalTheme: e.target.value as typeof st.terminalTheme })} aria-label="Terminal theme">
+              {TERM_THEME_NAMES.map((n) => <option key={n} value={n}>{themeLabel(n)}</option>)}
+            </select>
+          </Row>
+          <Row title="Text colour" hint="The colour of ordinary terminal text on a dark background. Programs' own colours stay.">
+            <select className="input" style={{ width: 170 }} value={st.terminalText} onChange={(e) => st.set({ terminalText: e.target.value as typeof st.terminalText })} aria-label="Text colour">
+              {TERM_TEXT.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+            </select>
+          </Row>
+          <Row title="Record every new terminal" hint="Off unless you turn it on; each terminal also has its own record button. Saves what a terminal shows (never what you type) to a recording on this computer, to replay later under Terminal recordings. Passwords you type aren't shown by the server, so they aren't recorded; anything a command prints is.">
             <input type="checkbox" className="switch" checked={st.recordTerminals} onChange={(e) => st.set({ recordTerminals: e.target.checked })} />
           </Row>
           <Row title="Open as root when sudo is set up" hint="New terminals start a root shell (sudo -i) on servers whose settings allow sudo, typing a saved sudo password for you. The other kind is one click away in the Terminal tab.">
@@ -313,6 +315,11 @@ export function SettingsView() {
           </Row>
           <Row title="Copy on select" hint="Selecting text in a terminal copies it at once, as in many Linux terminals. Paste with ⌘V / Ctrl+Shift+V as usual.">
             <input type="checkbox" className="switch" checked={st.terminalCopyOnSelect} onChange={(e) => st.set({ terminalCopyOnSelect: e.target.checked })} />
+          </Row>
+          <Row title="Keep finished jobs" hint="How long the Jobs list in the sidebar remembers what ran, across restarts. Only names and outcomes are kept, not command output.">
+            <div className="segmented">
+              {[1, 3, 7].map((n) => <button key={n} className={st.jobDays === n ? "on" : ""} onClick={() => st.set({ jobDays: n })}>{n} {n === 1 ? "day" : "days"}</button>)}
+            </div>
           </Row>
           <Row title="Ask before closing with open terminals" hint="Closing Orbital's window ends its terminals and whatever runs in them. Orbital asks first; terminals in tmux keep running and aren't counted.">
             <input type="checkbox" className="switch" checked={st.confirmClose} onChange={(e) => st.set({ confirmClose: e.target.checked })} />
@@ -367,9 +374,10 @@ export function SettingsView() {
             </div>
             <NotifyChannels />
           </div>
-          <Row title="Refresh every" hint="How often CPU, memory and network are sampled for the server in view. Servers in the background refresh every 10 seconds.">
+          <ClosedAlerts />
+          <Row title="Refresh every" hint="How often CPU, memory and network are sampled for the server in view. Longer means less load on it; servers in the background refresh every 30 seconds.">
             <div className="segmented">
-              {[1, 2, 5, 10].map((n) => <button key={n} className={st.refreshSecs === n ? "on" : ""} onClick={() => st.set({ refreshSecs: n })}>{n} s</button>)}
+              {[1, 2, 5, 10, 30].map((n) => <button key={n} className={st.refreshSecs === n ? "on" : ""} onClick={() => st.set({ refreshSecs: n })}>{n} s</button>)}
             </div>
           </Row>
 
@@ -398,7 +406,15 @@ export function SettingsView() {
             <>
               <h3 className="settings-title">Privacy</h3>
               <Row title="Share anonymous usage statistics" hint={STATS_WHAT}>
-                <input type="checkbox" className="switch" checked={stats.enabled === true} onChange={(e) => void useStats.getState().set(e.target.checked)} />
+                <input type="checkbox" className="switch" checked={stats.enabled === true} onChange={(e) => { useStats.getState().acknowledge(); void useStats.getState().set(e.target.checked); }} />
+              </Row>
+              <Row title="Report every" hint="How often the statistics are sent while Orbital is open.">
+                <div className="segmented">
+                  {[1, 3, 6, 12].map((n) => <button key={n} disabled={stats.enabled !== true} className={st.statsHours === n ? "on" : ""} onClick={() => st.set({ statsHours: n })}>{n} h</button>)}
+                </div>
+              </Row>
+              <Row title="Share details" hint="Off unless you turn it on. Sends the name or contact you write here with the statistics, so the developers know who uses Orbital and can reach you about problems.">
+                <StatsDetails />
               </Row>
             </>
           )}
@@ -411,14 +427,12 @@ export function SettingsView() {
             {st.sshConfigPath ? <button className="btn" onClick={() => st.set({ sshConfigPath: "" })}>Use ~/.ssh/config</button> : <button className="btn" onClick={() => useStore.getState().setImportingSsh(true)}>Import…</button>}
           </Row>
 
+          <h3 className="settings-title">Export and import</h3>
+          <DataTransfer />
+
           <h3 className="settings-title">Reset</h3>
           <Row title="Remembered tabs" hint="Which tool tabs each server opens with.">
             <button className="btn" onClick={forgetTabs}>Forget</button>
-          </Row>
-          <Row title="Preferences file" hint="Save everything on this page to a file, to load it on another computer or after a reinstall. It holds no passwords, keys or servers.">
-            <button className="btn" onClick={() => void exportPrefs()}><Upload size={13} /> Export…</button>
-            <button className="btn" onClick={() => importInput.current?.click()}><FileUp size={13} /> Import…</button>
-            <input ref={importInput} type="file" accept=".json,application/json" hidden onChange={(e) => { void importPrefs(e.target.files?.[0]); e.target.value = ""; }} />
           </Row>
           <Row title="All preferences on this page">
             <button className="btn" onClick={() => st.reset()}><RotateCcw size={13} /> Restore defaults</button>
@@ -441,6 +455,43 @@ export function SettingsView() {
 }
 
 /** Warning and alarm levels for disk, memory and load (health dots, cards and alerts). */
+function StatsDetails() {
+  const stats = useStats((s) => s.state);
+  const [name, setName] = useState(stats?.name ?? "");
+  const on = !!stats?.details;
+  const save = (details: boolean) =>
+    api.setStatsDetails(details, name).then((state) => useStats.setState({ state })).catch((e) => useStore.getState().toast({ kind: "error", title: "Couldn't save that", body: asApiError(e).message }));
+  return (
+    <div className="stats-details">
+      <input type="checkbox" className="switch" aria-label="Share details" checked={on} disabled={stats?.enabled !== true} onChange={(e) => void save(e.target.checked)} />
+      {on && <input className="input" aria-label="Your name or contact" placeholder="Your name or contact" maxLength={80} value={name} onChange={(e) => setName(e.target.value)} onBlur={() => void save(true)} />}
+    </div>
+  );
+}
+
+/** The language chosen, with the restart that applies it. */
+function LanguagePicker() {
+  const language = useSettings((x) => x.language);
+  const [running] = useState(savedLanguage);
+  async function restart() {
+    if (!(await confirm({ title: "Restart Orbital now?", body: "Open terminals close and servers disconnect.", confirmLabel: "Restart" }))) return;
+    try {
+      const { relaunch } = await import("@tauri-apps/plugin-process");
+      await relaunch();
+    } catch {
+      window.location.reload();
+    }
+  }
+  return (
+    <div className="stats-details">
+      <div className="segmented">
+        {LANGUAGES.map((l) => <button key={l.id} className={language === l.id ? "on" : ""} onClick={() => useSettings.getState().set({ language: l.id })}>{l.name}</button>)}
+      </div>
+      {language !== running && <button className="btn primary" onClick={() => void restart()}>Restart to apply</button>}
+    </div>
+  );
+}
+
 function Thresholds() {
   const th = useSettings((x) => x.thresholds);
   const set = useSettings((x) => x.set);

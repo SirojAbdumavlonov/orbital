@@ -61,6 +61,40 @@ impl Engine {
         self.blocked_addresses(sid).await
     }
 
+    pub async fn connections(&self, sid: &str) -> Result<crate::connections::Connections> {
+        self.session(sid).await?.connections().await
+    }
+
+    /// Close a port to everyone with ufw (or open it again). The port SSH uses
+    /// is refused, with no override: it would lock everyone out.
+    pub async fn block_port(&self, sid: &str, port: u16, protocol: &str, block: bool) -> Result<()> {
+        let s = self.session(sid).await?;
+        let action = if block { "firewall.block_port" } else { "firewall.unblock_port" };
+        let target = format!("{port}/{protocol}");
+        let cmd = crate::firewall::port_block_command(port, protocol, block).map_err(|e| self.refused(&s, action, &target, e))?;
+        if block {
+            let (_, server_port) = s.ssh_connection().await;
+            if protocol == "tcp" && (port == s.profile.port || Some(port) == server_port || port == 22) {
+                let e = Error::PreflightFailed {
+                    check: "SSH access".into(),
+                    output: format!("SSH uses port {port}; blocking it would lock you out."),
+                };
+                return Err(self.refused(&s, action, &target, e));
+            }
+            let off = match s.ufw_status().await {
+                Ok(st) if st.active => None,
+                Ok(_) => Some("the firewall (ufw) is off: turn it on in the Firewall tab first"),
+                Err(Error::NotFound(_)) => Some("this needs the ufw firewall: install it from the \"+\" menu and turn it on first"),
+                Err(e) => return Err(self.refused(&s, action, &target, e)),
+            };
+            if let Some(why) = off {
+                return Err(self.refused(&s, action, &target, Error::InvalidInput(why.into())));
+            }
+        }
+        self.security_exec(&s, action, &target, &cmd).await?.check()?;
+        Ok(())
+    }
+
     // ---------- kernel tuning ----------
 
     pub async fn kernel_report(&self, sid: &str) -> Result<crate::kernel::KernelReport> {
@@ -283,30 +317,40 @@ impl Engine {
     where
         F: Fn(TermEvent) + Send + Sync + 'static,
     {
-        let s = self.session(sid).await?;
-        let title = format!("{}: {}", s.label(), cwd.as_deref().unwrap_or("~"));
-        let rec = crate::recording::Recorder::create(crate::recording::dir()?, &title, cols, rows)?;
-        let r2 = rec.clone();
-        let tid = self
-            .open_terminal(sid, cols, rows, cwd, as_root, launch, move |ev| {
-                if let TermEvent::Data(d) = &ev {
-                    r2.output(d);
-                }
-                sink(ev)
-            })
-            .await?;
-        crate::recording::register(&tid, rec.clone());
+        let tid = self.open_terminal(sid, cols, rows, cwd, as_root, launch, sink).await?;
+        if let Err(e) = self.set_recording(&tid, true).await {
+            let _ = self.terminal_close(&tid).await;
+            return Err(e);
+        }
+        Ok(tid)
+    }
+
+    /// Start or stop recording a terminal that is already open.
+    pub async fn set_recording(&self, tid: &str, on: bool) -> Result<()> {
+        let sid = self.terminal_session(tid).await?;
+        let s = self.session(&sid).await?;
+        let tap = crate::recording::tap(tid).ok_or_else(|| Error::NotFound(format!("terminal {tid}")))?;
+        let (action, name) = if on {
+            let (name, new) = tap.start(crate::recording::dir()?)?;
+            if !new {
+                return Ok(());
+            }
+            ("terminal.record", name)
+        } else {
+            let Some(name) = tap.stop() else { return Ok(()) };
+            ("terminal.record_stop", name)
+        };
         self.record(
             Some(&s),
             NewEvent {
                 category: Some(Category::Terminal),
-                action: "terminal.record".into(),
-                target: Some(rec.name.clone()),
+                action: action.into(),
+                target: Some(name),
                 outcome: Some(Outcome::Success),
                 ..Default::default()
             },
         );
-        Ok(tid)
+        Ok(())
     }
 
     pub fn recordings(&self) -> Result<Vec<crate::recording::RecordingInfo>> {

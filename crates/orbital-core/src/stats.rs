@@ -1,20 +1,28 @@
-//! Anonymous usage statistics, only after the user said yes.
+//! Anonymous usage statistics: on unless the user turns them off, announced
+//! once before anything is sent.
 //!
 //! What is sent is fixed here, not chosen by the UI: the event ("opened" or
-//! "active", the latter every 30 minutes while Orbital is open), the app
-//! version, the OS and processor type, and two numbers: servers connected now
-//! and servers saved. A random install id (made on this computer, tied to
+//! "active", every few hours while Orbital is open), the app version, the OS
+//! and processor type, the minutes open since the last report, how many
+//! servers are connected and saved, how many saved connections there are of
+//! each type (sftp, s3 …), and how often a few kinds of error happened, as
+//! "command:kind" counts. A random install id (made on this computer, tied to
 //! nothing) lets the counts say "how many people". Never host names,
-//! addresses, user names, files, commands or anything typed.
+//! addresses, user names, files, commands typed, error messages or anything
+//! else typed — except a name or contact, and only when the user turned on
+//! "Share details" and wrote one.
 //!
 //! It goes to the project's own statistics server (`stats-server/` in this
 //! repository: one Python file and SQLite, no outside service), whose
 //! address is the `ORBITAL_STATS_URL` build variable. Builds without it
-//! (development, forks) send nothing and never ask.
+//! (development, forks) send nothing and show no notice.
 
 use crate::db::Database;
 use crate::error::{Error, Result};
+use once_cell::sync::Lazy;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 /// The statistics server, set at build time by the release workflow (an
@@ -27,13 +35,16 @@ pub fn url() -> Option<&'static str> {
 }
 const SETTING: &str = "stats.enabled";
 const ID: &str = "stats.install_id";
+const DETAILS: &str = "stats.details";
+const NAME: &str = "stats.name";
+pub const MAX_NAME: usize = 80;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum StatsEvent {
     /// Orbital started.
     Opened,
-    /// Still open (sent every 30 minutes): gives how long Orbital is used.
+    /// Still open, sent every few hours.
     Active,
 }
 
@@ -42,8 +53,11 @@ pub enum StatsEvent {
 pub struct StatsState {
     /// This build can send statistics (it has a key).
     pub available: bool,
-    /// The user's answer; None until asked.
+    /// The user's choice; None until they have seen the notice (nothing is sent before that).
     pub enabled: Option<bool>,
+    /// "Share details" is on: the name below goes with the statistics.
+    pub details: bool,
+    pub name: String,
 }
 
 /// The only numbers sent besides version and OS.
@@ -57,11 +71,47 @@ pub fn state(db: &Database) -> Result<StatsState> {
     Ok(StatsState {
         available: url().is_some(),
         enabled: db.get_setting(SETTING)?.map(|v| v == "1"),
+        details: db.get_setting(DETAILS)?.as_deref() == Some("1"),
+        name: db.get_setting(NAME)?.unwrap_or_default(),
     })
 }
 
 pub fn set_enabled(db: &Database, on: bool) -> Result<()> {
     db.set_setting(SETTING, if on { "1" } else { "0" })
+}
+
+/// "Share details", off unless the user turns it on, and the name they typed.
+pub fn set_details(db: &Database, on: bool, name: &str) -> Result<()> {
+    let name = typed(name).replace(['\n', '\t'], " ");
+    if name.chars().count() > MAX_NAME {
+        return Err(Error::InvalidInput(format!("the name is too long (at most {MAX_NAME} characters)")));
+    }
+    db.set_setting(DETAILS, if on { "1" } else { "0" })?;
+    db.set_setting(NAME, &name)
+}
+
+/// What the app reports beside the counts of servers. Everything is checked
+/// here, so nothing but these shapes can leave.
+#[derive(Debug, Clone, Default)]
+pub struct Report {
+    /// Minutes open since the last report.
+    pub minutes: u32,
+    /// "command:kind" → how often.
+    pub errors: BTreeMap<String, u32>,
+    /// Connection type → how many saved.
+    pub types: BTreeMap<String, u32>,
+    pub name: Option<String>,
+}
+
+static ERROR_KEY: Lazy<Regex> = Lazy::new(|| Regex::new(r"^[a-z0-9_]{1,48}:[A-Za-z]{1,32}$").unwrap());
+static TYPE_KEY: Lazy<Regex> = Lazy::new(|| Regex::new(r"^[a-z0-9]{1,16}$").unwrap());
+
+fn checked(map: &BTreeMap<String, u32>, key: &Regex) -> BTreeMap<String, u32> {
+    map.iter()
+        .filter(|(k, n)| key.is_match(k) && **n > 0)
+        .take(50)
+        .map(|(k, n)| (k.clone(), (*n).min(100_000)))
+        .collect()
 }
 
 fn install_id(db: &Database) -> Result<String> {
@@ -80,8 +130,8 @@ fn session_id() -> &'static str {
 }
 
 /// The request body. Everything that leaves the computer is in this function.
-pub fn payload(install_id: &str, session: &str, event: StatsEvent, c: Counts) -> serde_json::Value {
-    serde_json::json!({
+pub fn payload(install_id: &str, session: &str, event: StatsEvent, c: Counts, r: &Report) -> serde_json::Value {
+    let mut body = serde_json::json!({
         "install": install_id,
         "session": session,
         "event": match event {
@@ -93,18 +143,27 @@ pub fn payload(install_id: &str, session: &str, event: StatsEvent, c: Counts) ->
         "arch": std::env::consts::ARCH,
         "connected": c.servers_connected,
         "saved": c.servers_saved,
-    })
+        "minutes": r.minutes.min(10_080),
+        "types": checked(&r.types, &TYPE_KEY),
+        "errors": checked(&r.errors, &ERROR_KEY),
+    });
+    if let Some(name) = r.name.as_deref().filter(|n| !n.trim().is_empty()) {
+        body["name"] = typed(name).chars().take(MAX_NAME).collect::<String>().into();
+    }
+    body
 }
 
-/// Send one event if this build has a key and the user said yes. Never fails
+/// Send one event if this build has a server and statistics are on. Never fails
 /// the caller: no network, an outage or a refusal are all ignored.
-pub async fn send(db: &Database, event: StatsEvent, c: Counts) {
+pub async fn send(db: &Database, event: StatsEvent, c: Counts, mut r: Report) {
     let Some(base) = url() else { return };
-    if state(db).ok().and_then(|s| s.enabled) != Some(true) {
+    let Ok(now) = state(db) else { return };
+    if now.enabled != Some(true) {
         return;
     }
+    r.name = now.details.then_some(now.name);
     let Ok(id) = install_id(db) else { return };
-    let body = payload(&id, session_id(), event, c);
+    let body = payload(&id, session_id(), event, c, &r);
     let Ok(client) = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10)).build() else {
         return;
     };
@@ -233,15 +292,49 @@ mod tests {
                 servers_connected: 2,
                 servers_saved: 7,
             },
+            &Report::default(),
         );
         let mut keys: Vec<&str> = p.as_object().unwrap().keys().map(String::as_str).collect();
         keys.sort();
-        assert_eq!(keys, ["arch", "connected", "event", "install", "os", "saved", "session", "version"]);
+        assert_eq!(
+            keys,
+            [
+                "arch",
+                "connected",
+                "errors",
+                "event",
+                "install",
+                "minutes",
+                "os",
+                "saved",
+                "session",
+                "types",
+                "version"
+            ]
+        );
         assert_eq!(
             (p["event"].as_str(), p["connected"].as_u64(), p["saved"].as_u64()),
             (Some("active"), Some(2), Some(7))
         );
-        assert_eq!(payload("i", "s", StatsEvent::Opened, Counts::default())["event"], "opened");
+        assert_eq!(
+            payload("i", "s", StatsEvent::Opened, Counts::default(), &Report::default())["event"],
+            "opened"
+        );
+        // Anything that isn't one of the fixed shapes is dropped: no messages, hosts or paths.
+        let r = Report {
+            minutes: 90,
+            errors: [
+                ("connect:AuthFailed".to_string(), 2),
+                ("could not reach db.internal".to_string(), 1),
+            ]
+            .into(),
+            types: [("sftp".to_string(), 3), ("deploy@203.0.113.5".to_string(), 1)].into(),
+            name: Some("Alex\u{7}".into()),
+        };
+        let p = payload("i", "s", StatsEvent::Active, Counts::default(), &r);
+        assert_eq!(p["errors"], serde_json::json!({ "connect:AuthFailed": 2 }));
+        assert_eq!(p["types"], serde_json::json!({ "sftp": 3 }));
+        assert_eq!((p["name"].as_str(), p["minutes"].as_u64()), (Some("Alex"), Some(90)));
     }
 
     /// The server in stats-server/ accepts exactly what `payload` sends (its own selftest, then this payload).
@@ -262,10 +355,16 @@ mod tests {
                 servers_connected: 1,
                 servers_saved: 4,
             },
+            &Report {
+                minutes: 180,
+                errors: [("connect:AuthFailed".to_string(), 1)].into(),
+                types: [("s3".to_string(), 2)].into(),
+                name: Some("Alex".into()),
+            },
         )
         .to_string();
         let check = format!(
-            "import sys; sys.path.insert(0, {dir:?}); import orbital_stats as s; e = s.clean({body:?}.encode()); assert e and e['saved'] == 4, e",
+            "import sys; sys.path.insert(0, {dir:?}); import orbital_stats as s; e = s.clean({body:?}.encode()); assert e and e['saved'] == 4 and e['minutes'] == 180 and e['name'] == 'Alex' and e['types'] == {{'s3': 2}} and e['errors'] == {{'connect:AuthFailed': 1}}, e",
             dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../stats-server"),
         );
         let out = std::process::Command::new("python3").arg("-c").arg(check).output().unwrap();
@@ -281,6 +380,10 @@ mod tests {
         assert_eq!(state(&db).unwrap().enabled, Some(true));
         set_enabled(&db, false).unwrap();
         assert_eq!(state(&db).unwrap().enabled, Some(false));
+        assert!(!state(&db).unwrap().details, "details are off unless turned on");
+        set_details(&db, true, "  Alex\n").unwrap();
+        assert_eq!(state(&db).unwrap().name, "Alex");
+        assert!(set_details(&db, true, &"x".repeat(MAX_NAME + 1)).is_err());
         let a = install_id(&db).unwrap();
         assert_eq!(a, install_id(&db).unwrap());
         assert_eq!(a.len(), 36);
@@ -289,7 +392,7 @@ mod tests {
         set_enabled(&db, true).unwrap();
         tokio::runtime::Runtime::new()
             .unwrap()
-            .block_on(send(&db, StatsEvent::Opened, Counts::default()));
+            .block_on(send(&db, StatsEvent::Opened, Counts::default(), Report::default()));
     }
 
     fn fb(kind: &str, message: &str) -> Feedback {

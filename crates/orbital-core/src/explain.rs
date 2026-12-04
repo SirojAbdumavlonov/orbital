@@ -104,7 +104,7 @@ pub struct AiSettings {
 pub fn default_model(p: Provider) -> &'static str {
     match p {
         Provider::Claude => DEFAULT_CLAUDE,
-        Provider::Openai => DEFAULT_OPENAI,
+        _ => DEFAULT_OPENAI,
     }
 }
 
@@ -124,6 +124,9 @@ pub fn check_model(m: &str) -> Result<&str> {
 pub fn check_key(p: Provider, key: &str) -> Result<&str> {
     let key = key.trim();
     let claude = key.starts_with("sk-ant-");
+    if !matches!(p, Provider::Claude | Provider::Openai) {
+        return Err(Error::InvalidInput("\"Explain this\" works with Claude or ChatGPT".into()));
+    }
     let wrong = match p {
         Provider::Claude if key.starts_with("sk-ant-oat") => {
             Some("this is a Claude subscription token, not an API key: create an API key in the Claude Console (it starts with sk-ant-api)")
@@ -515,7 +518,7 @@ pub fn body(s: &AiSettings, text: &str) -> serde_json::Value {
             }
             b
         }
-        Provider::Openai => json!({
+        _ => json!({
             "model": s.model,
             "messages": [
                 { "role": "system", "content": INSTRUCTIONS },
@@ -550,7 +553,7 @@ pub fn parse_answer(p: Provider, reply: &str) -> Result<(String, String, bool)> 
                 .collect();
             (parts.concat(), stop == "max_tokens" || stop == "model_context_window_exceeded")
         }
-        Provider::Openai => {
+        _ => {
             let c = &v["choices"][0];
             let stop = c["finish_reason"].as_str().unwrap_or_default();
             if stop == "content_filter" || c["message"]["refusal"].as_str().is_some_and(|r| !r.is_empty()) {
@@ -569,7 +572,7 @@ pub fn parse_answer(p: Provider, reply: &str) -> Result<(String, String, bool)> 
 fn with_key(r: reqwest::RequestBuilder, p: Provider, key: &str) -> reqwest::RequestBuilder {
     match p {
         Provider::Claude => r.header("x-api-key", key).header("anthropic-version", "2026-10-21"),
-        Provider::Openai => r.bearer_auth(key),
+        _ => r.bearer_auth(key),
     }
 }
 
@@ -603,7 +606,7 @@ pub async fn models(bases: &Bases, p: Provider, key: &str) -> Result<Vec<AiModel
     let c = client(Duration::from_secs(20))?;
     let url = match p {
         Provider::Claude => format!("{}/v1/models?limit=100", bases.claude),
-        Provider::Openai => format!("{}/v1/models", bases.openai),
+        _ => format!("{}/v1/models", bases.openai),
     };
     let (_, body) = send(with_key(c.get(url), p, key)).await?;
     let found = crate::agent::parse_models(p, &body);
@@ -619,7 +622,7 @@ pub async fn ask(bases: &Bases, s: &AiSettings, key: &str, text: &str) -> Result
     let b = body(s, text);
     let mut r = match s.provider {
         Provider::Claude => c.post(format!("{}/v1/messages", bases.claude)),
-        Provider::Openai => c.post(format!("{}/v1/chat/completions", bases.openai)),
+        _ => c.post(format!("{}/v1/chat/completions", bases.openai)),
     };
     if b.get("fallbacks").is_some() {
         r = r.header("anthropic-beta", "server-side-fallback-2026-07-01");

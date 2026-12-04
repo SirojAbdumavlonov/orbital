@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { KEYS, mod } from "../lib/platform";
+import { isMac, KEYS, mod } from "../lib/platform";
 import { Modal } from "./ui";
 
 /** Every keyboard shortcut, as this platform writes them (Help page and the ⌘/ sheet). */
@@ -8,6 +8,7 @@ export function ShortcutTable() {
     <table className="help-keys">
       <tbody>
         <tr><td><kbd>{KEYS.commandMenu}</kbd></td><td>Command menu: jump to any server, tab or page</td></tr>
+        <tr><td><kbd>{isMac ? "⌘F" : "Ctrl+F"}</kbd></td><td>Find on this page (in a terminal on Windows and Linux: Ctrl+Shift+F)</td></tr>
         <tr><td><kbd>{KEYS.newServer}</kbd></td><td>Add a server</td></tr>
         <tr><td><kbd>{KEYS.back}</kbd> <kbd>{KEYS.forward}</kbd></td><td>Back and forward between places</td></tr>
         <tr><td><kbd>{KEYS.sidebar}</kbd></td><td>Show or hide the sidebar</td></tr>

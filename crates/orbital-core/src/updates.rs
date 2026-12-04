@@ -76,6 +76,17 @@ pub fn selected_upgrade_command(pm: PackageManager, packages: &[String]) -> crat
     })
 }
 
+/// A dry run of [`selected_upgrade_command`]: what would really change. Read-only.
+pub fn selected_plan_command(pm: PackageManager, packages: &[String]) -> crate::error::Result<String> {
+    let real = selected_upgrade_command(pm, packages)?;
+    let names = real.split(" -- ").nth(1).unwrap_or_default();
+    Ok(match pm {
+        PackageManager::Apt => format!("LC_ALL=C apt-get -s install --only-upgrade -- {names} 2>&1"),
+        PackageManager::Dnf => format!("LC_ALL=C dnf --assumeno upgrade -- {names} 2>&1; true"),
+        PackageManager::Yum => format!("LC_ALL=C yum --assumeno update -- {names} 2>&1; true"),
+    })
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Upgradable {
@@ -268,5 +279,7 @@ mod tests {
             assert!(selected_upgrade_command(PackageManager::Apt, &[bad.to_string()]).is_err(), "{bad}");
         }
         assert!(selected_upgrade_command(PackageManager::Apt, &[]).is_err());
+        let plan = selected_plan_command(PackageManager::Apt, &pkgs).unwrap();
+        assert!(plan.contains("apt-get -s install --only-upgrade -- openssl "), "{plan}");
     }
 }

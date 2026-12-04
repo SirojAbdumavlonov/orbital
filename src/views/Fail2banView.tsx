@@ -1,3 +1,4 @@
+import { PaneClose } from "../components/PaneClose";
 import { Ban, FileText, Lock, FolderOpen, Layers, Play, RefreshCw, ShieldCheck, ShieldOff } from "lucide-react";
 import { useEffect, useState } from "react";
 import { confirm, Modal, Rows, Skeleton } from "../components/ui";
@@ -195,6 +196,7 @@ export function Fail2banView({ s }: { s: SessionState }) {
             <p className="footnote">A jail watches a log for failed logins. After <i>max retry</i> failures within <i>find time</i>, the address is banned for <i>ban time</i>, then let in again.{st.clientIp && <> This connection comes from <span className="mono">{st.clientIp}</span>.</>}</p>
           </div>
           <aside className="drawer">
+            <PaneClose />
             {!jail ? <div className="empty"><p>Select a jail.</p></div> : (
               <>
                 <div className="drawer-head"><h3 className="mono">{jail.name}</h3><div className="muted">{jail.currentlyBanned} banned now, {jail.totalBanned} since fail2ban started</div></div>

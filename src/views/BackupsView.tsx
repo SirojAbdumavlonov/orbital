@@ -46,6 +46,8 @@ export function dbChoices(tools: { id: string; onHost: boolean; containers: stri
 
 export function scheduleText(j: BackupJob): string {
   const t = `${pad(j.schedule.hour)}:${pad(j.schedule.minute)}`;
+  if (j.schedule.every === "hour") return `Every hour at :${pad(j.schedule.minute)}`;
+  if (j.schedule.every === "month") return `Day ${j.schedule.monthday ?? 1} of each month at ${t}`;
   return j.schedule.every === "day" ? `Every day at ${t}` : `${DAYS[j.schedule.weekday]}s at ${t}`;
 }
 
@@ -83,7 +85,7 @@ export function BackupsView({ s }: { s: SessionState }) {
   async function remove(j: BackupJob) {
     const ok = await confirm({
       title: `Delete the backup job “${j.name}”?`,
-      body: <>It stops running. Its backups in <span className="mono">/var/backups/orbital/{j.id}</span> are kept; delete that folder yourself if you don't need them.</>,
+      body: <>It stops running. Its backups in <span className="mono">{j.dir ?? `/var/backups/orbital/${j.id}`}</span> are kept; delete that folder yourself if you don't need them.</>,
       confirmLabel: "Delete job",
       danger: true,
     });
@@ -112,7 +114,7 @@ export function BackupsView({ s }: { s: SessionState }) {
   return (
     <div className="view">
       <div className="toolbar view-toolbar">
-        <span className="faint" style={{ fontSize: 12.5 }}>Runs on the server on schedule, even when Orbital is closed. Backups are kept in <span className="mono">/var/backups/orbital</span>.</span>
+        <span className="faint" style={{ fontSize: 12.5 }}>Runs on the server on schedule, even when Orbital is closed. Backups are kept in <span className="mono">/var/backups/orbital</span> unless a job names another folder.</span>
         <span className="spacer" />
         <button className="btn primary" onClick={() => setEditing("new")}><Plus size={13} /> New backup</button>
       </div>
@@ -208,10 +210,12 @@ function JobDialog({ s, job, taken, onClose, onSaved }: { s: SessionState; job: 
   const [db, setDb] = useState(job?.source.kind === "database" ? job.source.name : "");
   const [dbs, setDbs] = useState<string[] | null>(null);
   const [dbError, setDbError] = useState<string | null>(null);
-  const [every, setEvery] = useState<"day" | "week">(job?.schedule.every ?? "day");
+  const [every, setEvery] = useState<BackupJob["schedule"]["every"]>(job?.schedule.every ?? "day");
   const [weekday, setWeekday] = useState(job?.schedule.weekday ?? 0);
   const [time, setTime] = useState(job ? `${pad(job.schedule.hour)}:${pad(job.schedule.minute)}` : "03:30");
   const [keep, setKeep] = useState(String(job?.keep ?? 7));
+  const [monthday, setMonthday] = useState(job?.schedule.monthday ?? 1);
+  const [dir, setDir] = useState(job?.dir ?? "");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   // The choice must be one found on the server; otherwise take the first that is.
@@ -234,13 +238,16 @@ function JobDialog({ s, job, taken, onClose, onSaved }: { s: SessionState; job: 
     );
   }, [kind, placeValue, sid, places.length]);
   const [hh, mm] = time.split(":").map((x) => Number(x));
+  const defaultName = (kind === "folder" ? path.split("/").filter(Boolean).pop() : db) || "Backup";
+  const defaultDir = `/var/backups/orbital/${job?.id ?? newId(name.trim() || defaultName, taken)}`;
   const save = async () => {
     const j: BackupJob = {
-      id: job?.id ?? newId(name, taken),
-      name: name.trim() || (kind === "folder" ? path.split("/").filter(Boolean).pop() ?? "Folder" : db),
+      id: job?.id ?? newId(name.trim() || defaultName, taken),
+      name: name.trim() || defaultName,
       source: kind === "folder" ? { kind, path: path.trim() } : { kind, engine, name: db.trim(), container },
-      schedule: { every, weekday, hour: hh || 0, minute: mm || 0 },
+      schedule: { every, weekday, monthday, hour: hh || 0, minute: mm || 0 },
       keep: Number(keep) || 0,
+      dir: dir.trim() || null,
     };
     setBusy(true);
     setProblem(null);
@@ -262,7 +269,7 @@ function JobDialog({ s, job, taken, onClose, onSaved }: { s: SessionState; job: 
       footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy || (kind === "database" && !db.trim()) || (kind === "folder" && !path.trim())} onClick={save}>{busy ? "Saving…" : job ? "Save" : "Schedule backup"}</button></>}
     >
       <div className="route-form">
-        <label className="field"><span>Name</span><input className="input" value={name} placeholder="Shop uploads" onChange={(e) => setName(e.target.value)} autoFocus /></label>
+        <label className="field"><span>Name <span className="faint">(optional)</span></span><input className="input" value={name} placeholder={defaultName} onChange={(e) => setName(e.target.value)} autoFocus /></label>
         <div className="field">
           <span>What to back up</span>
           <div className="segmented" style={{ alignSelf: "flex-start" }}>
@@ -301,12 +308,26 @@ function JobDialog({ s, job, taken, onClose, onSaved }: { s: SessionState; job: 
             </label>
           </div>
         )}
+        <label className="field">
+          <span>Keep the backups in <span className="faint">(optional)</span></span>
+          <input className="input mono" value={dir} onChange={(e) => setDir(e.target.value)} placeholder={defaultDir} />
+          <span className="hint">A folder on the server, for example on another disk. The files are readable by the administrator only.</span>
+        </label>
+        {every === "month" && (
+          <label className="field"><span>Day of the month</span>
+            <select className="input" style={{ width: 100 }} value={monthday} onChange={(e) => setMonthday(Number(e.target.value))}>
+              {Array.from({ length: 28 }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}</option>)}
+            </select>
+          </label>
+        )}
         <div className="grid2">
           <div className="field">
             <span>When</span>
             <div className="input-suffix">
-              <select className="input" value={every === "day" ? "day" : String(weekday)} onChange={(e) => { if (e.target.value === "day") setEvery("day"); else { setEvery("week"); setWeekday(Number(e.target.value)); } }}>
+              <select className="input" value={every !== "week" ? every : String(weekday)} onChange={(e) => { const v = e.target.value; if (v === "hour" || v === "day" || v === "month") setEvery(v); else { setEvery("week"); setWeekday(Number(v)); } }}>
+                <option value="hour">Every hour</option>
                 <option value="day">Every day</option>
+                <option value="month">Every month</option>
                 {DAYS.map((d, i) => <option key={d} value={i}>Every {d}</option>)}
               </select>
               <span>at</span>

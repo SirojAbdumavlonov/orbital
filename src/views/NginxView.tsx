@@ -1,3 +1,4 @@
+import { PaneClose } from "../components/PaneClose";
 import { FileText, FlaskConical, FolderOpen, Lock, Pencil, Plus, RefreshCw, Search, ShieldAlert, ShieldCheck, Trash2, Zap } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { DrawerClose, Modal } from "../components/ui";
@@ -136,6 +137,7 @@ export function NginxView({ s }: { s: SessionState }) {
             </table>
           </div>
           <aside className="drawer">
+            <PaneClose />
             {!cur ? (
               <div className="empty"><p>Select a site to see where it points. Double-click to edit its configuration.</p></div>
             ) : (

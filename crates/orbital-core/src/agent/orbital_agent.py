@@ -34,7 +34,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
-VERSION = "1.4.1"
+VERSION = "1.5.0"
 CONFIG = "/etc/orbital-agent/config.json"
 STATE_DIR = "/var/lib/orbital-agent"
 STATE = STATE_DIR + "/state.json"
@@ -406,15 +406,28 @@ class Claude:
         ]
 
 
-class ChatGPT:
-    """ChatGPT through the official OpenAI SDK (Chat Completions with function calling)."""
+# Services that speak OpenAI's API, function calls included: (address, default model, name).
+COMPATIBLE = {
+    "deepseek": ("https://api.deepseek.com/v1", "deepseek-chat", "DeepSeek"),
+    "grok": ("https://api.x.ai/v1", "grok-4", "Grok"),
+    "mistral": ("https://api.mistral.ai/v1", "mistral-large-latest", "Mistral"),
+    "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash", "Gemini"),
+    "openrouter": ("https://openrouter.ai/api/v1", "openai/gpt-5", "OpenRouter"),
+}
 
-    def __init__(self, key, model):
+
+class ChatGPT:
+    """ChatGPT, or a compatible service, through the official OpenAI SDK
+    (Chat Completions with function calling)."""
+
+    def __init__(self, key, model, provider="openai"):
         import openai
 
+        base, default, name = COMPATIBLE.get(provider, (None, "gpt-5", "OpenAI"))
         self.openai = openai
-        self.client = openai.OpenAI(api_key=key)
-        self.model = model or "gpt-5"
+        self.name = name
+        self.client = openai.OpenAI(api_key=key, base_url=base)
+        self.model = model or default
         self.tools = [{"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": t["schema"]}} for t in tool_schemas()]
 
     def user(self, text):
@@ -424,13 +437,13 @@ class ChatGPT:
         try:
             r = self.client.chat.completions.create(model=self.model, messages=[{"role": "system", "content": system}, *messages], tools=self.tools)
         except self.openai.AuthenticationError:
-            raise ProviderError("the OpenAI API key was refused; set a new one in Orbital")
+            raise ProviderError(f"the {self.name} API key was refused; set a new one in Orbital")
         except self.openai.RateLimitError:
-            raise ProviderError("OpenAI is rate-limiting this key (or it has no credit left)")
+            raise ProviderError(f"{self.name} is rate-limiting this key (or it has no credit left)")
         except self.openai.APIStatusError as e:
-            raise ProviderError(f"OpenAI API error {e.status_code}: {e.message}")
+            raise ProviderError(f"{self.name} API error {e.status_code}: {e.message}")
         except self.openai.APIConnectionError:
-            raise ProviderError("couldn't reach the OpenAI API from this server")
+            raise ProviderError(f"couldn't reach the {self.name} API from this server")
         m = r.choices[0].message
         calls = []
         for c in m.tool_calls or []:
@@ -453,8 +466,9 @@ class ProviderError(Exception):
 
 
 def make_provider(cfg):
-    if cfg.get("provider") == "openai":
-        return ChatGPT(cfg["api_key"], cfg.get("model"))
+    provider = cfg.get("provider")
+    if provider == "openai" or provider in COMPATIBLE:
+        return ChatGPT(cfg["api_key"], cfg.get("model"), provider)
     return Claude(cfg["api_key"], cfg.get("model"))
 
 
@@ -1014,7 +1028,7 @@ def status():
     print(json.dumps({
         "version": VERSION,
         "provider": cfg.get("provider"),
-        "model": cfg.get("model") or (CLAUDE_MODEL if cfg.get("provider") != "openai" else "gpt-5"),
+        "model": cfg.get("model") or default_model(cfg.get("provider")),
         "bot": cfg.get("bot_username"),
         "alerts": cfg.get("alerts", True),
         "pairCodeActive": bool(cfg.get("pair_code")) and time.time() < float(cfg.get("pair_expires", 0)) and cfg.get("pair_code") != st.get("paired_code"),
@@ -1051,7 +1065,15 @@ MODEL_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,80}$")
 NOT_CHAT = ("embedding", "audio", "realtime", "transcribe", "tts", "image", "dall-e", "whisper", "moderation", "search", "instruct", "codex")
 
 
+def default_model(provider):
+    if provider in COMPATIBLE:
+        return COMPATIBLE[provider][1]
+    return "gpt-5" if provider == "openai" else CLAUDE_MODEL
+
+
 def chat_model(provider, model_id):
+    if provider in COMPATIBLE:
+        return not any(w in model_id for w in ("embed", "tts", "image", "moderation", "whisper", "ocr", "rerank"))
     if provider != "openai":
         return True
     is_chat = model_id.startswith(("gpt-", "chatgpt-")) or (model_id[:1] == "o" and model_id[1:2].isdigit())
@@ -1087,11 +1109,13 @@ def list_models():
     cfg = load_json(CONFIG, {})
     provider = cfg.get("provider")
     try:
-        if provider == "openai":
+        if provider == "openai" or provider in COMPATIBLE:
             import openai
 
-            items = sorted(openai.OpenAI(api_key=cfg["api_key"]).models.list(), key=lambda m: getattr(m, "created", 0), reverse=True)
-            out = [{"id": m.id, "name": m.id} for m in items if chat_model("openai", m.id)]
+            client = openai.OpenAI(api_key=cfg["api_key"], base_url=COMPATIBLE.get(provider, (None,))[0])
+            items = sorted(client.models.list(), key=lambda m: getattr(m, "created", 0) or 0, reverse=True)
+            ids = [m.id[7:] if m.id.startswith("models/") else m.id for m in items]
+            out = [{"id": i, "name": i} for i in ids if chat_model(provider, i)]
         else:
             import anthropic
 

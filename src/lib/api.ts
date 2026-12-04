@@ -1,4 +1,5 @@
 // Typed bridge to the Rust engine. Types mirror orbital-core's serde output.
+import { countError } from "./errorCounts";
 import { invoke as tauriInvoke, Channel } from "@tauri-apps/api/core";
 
 /** Told about every call that found its server's connection gone and couldn't reconnect (the store marks it lost). */
@@ -44,6 +45,16 @@ const isNotConnected = (e: unknown) => !!e && typeof e === "object" && (e as { k
  * fails is the server marked as disconnected (its header offers Reconnect).
  */
 async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  try {
+    return await invokeReconnecting<T>(cmd, args);
+  } catch (e) {
+    // For the anonymous statistics: only the command's name and the kind of error.
+    countError(cmd, (e as { kind?: unknown } | null)?.kind);
+    throw e;
+  }
+}
+
+async function invokeReconnecting<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   // A call made with the id of a session that was already replaced goes to its replacement.
   let sid = sessionOf(args);
   if (sid && replacedBy.has(sid) && args) {
@@ -500,6 +511,10 @@ export interface CheckInput {
   contains?: string | null;
   intervalMinutes: 1 | 5 | 15;
   paused?: boolean;
+  /** Send its alerts to notification channels (default yes). */
+  alerts?: boolean;
+  /** One more alert when it has been down for an hour. */
+  remindHour?: boolean;
 }
 
 export interface Check {
@@ -512,6 +527,8 @@ export interface Check {
   intervalMinutes: 1 | 5 | 15;
   paused: boolean;
   createdAt: string;
+  alerts?: boolean;
+  remindHour?: boolean;
 }
 
 export interface CheckResult {
@@ -650,8 +667,8 @@ export interface ServiceSpec { name: string; description: string; command: strin
 
 // ---------- scheduled backups ----------
 export type BackupSource = { kind: "folder"; path: string } | { kind: "database"; engine: DbKind; name: string; container?: string | null };
-export interface BackupSchedule { every: "day" | "week"; weekday: number; hour: number; minute: number }
-export interface BackupJob { id: string; name: string; source: BackupSource; schedule: BackupSchedule; keep: number }
+export interface BackupSchedule { every: "hour" | "day" | "week" | "month"; weekday: number; hour: number; minute: number; monthday?: number }
+export interface BackupJob { id: string; name: string; source: BackupSource; schedule: BackupSchedule; keep: number; /** Where backups go; none: /var/backups/orbital/<id>. */ dir?: string | null }
 export interface BackupFile { path: string; bytes: number; at: number }
 export interface BackupStatus { job: BackupJob; files: BackupFile[]; lastRun: number | null; lastError: string | null; scheduled: boolean }
 export type RestoreTo = "copy" | "original";
@@ -670,7 +687,18 @@ export interface RouteChangeReport { file: string; before: string; after: string
 export type FeedbackKind = "problem" | "idea" | "praise" | "other";
 export interface FeedbackInput { kind: FeedbackKind; about: string; message: string; contact: string }
 
-export interface StatsState { available: boolean; enabled: boolean | null }
+export interface ExportChoice { servers: boolean; snippets: boolean; uptime: boolean }
+export interface Imported { servers: number; snippets: number; uptime: number; skipped: number; ids: Record<string, string>; local: Record<string, string>; problems: string[] }
+export interface SshLogin { pid: number; user: string; tty: string; secs: number | null }
+export interface PortUse { port: number; connections: number; peers: string[]; process: string | null }
+export interface Connections { ssh: SshLogin[]; ports: PortUse[]; outgoing: number }
+export interface SudoLine { file: string; who: string; text: string; noPassword: boolean; ours: boolean }
+export interface SudoReport { rules: SudoLine[]; login: string; loginGroups: string[]; readable: boolean }
+export interface DockerFinding { container: string; level: "high" | "medium" | "low"; title: string; detail: string }
+export interface AutoUpdates { manager: string; installed: boolean; enabled: boolean; reboot: boolean; rebootTime: string }
+export interface NetInterface { name: string; up: boolean; mac: string; mtu: number; addresses: string[] }
+export interface NetInfo { interfaces: NetInterface[]; routes: { to: string; via: string; interface: string }[]; dns: string[] }
+export interface StatsState { available: boolean; enabled: boolean | null; details: boolean; name: string }
 
 export type NetCheck = "ping" | "dns" | "port" | "http" | "trace";
 export interface NetResult { ok: boolean; summary: string; output: string; command: string }
@@ -1191,7 +1219,7 @@ export interface UpdatesReport {
 export interface WatchChecks { disk: boolean; memory: boolean; load: boolean; services: boolean; containers: boolean; restart: boolean; certificates: boolean }
 export interface WatchThresholds { diskWarn: number; diskBad: number; memWarn: number; memBad: number; loadWarn: number; loadBad: number }
 /** The bot token comes from the Telegram channel (Settings → Notifications); it goes to the server only. */
-export interface WatchSetup { channelId: string; checks: WatchChecks; thresholds: WatchThresholds }
+export interface WatchSetup { channelId: string; checks: WatchChecks; thresholds: WatchThresholds ; interval: number }
 export interface WatchDelivery {
   /** "ok", "retrying" or "stopped". */
   state: string;
@@ -1204,6 +1232,8 @@ export interface WatchDelivery {
 }
 export interface WatchProblem { key: string; level: string; text: string; alerted: boolean }
 export interface WatchStatus {
+  /** Minutes between checks. */
+  interval: number;
   installed: boolean;
   scheduler: string | null;
   /** The timer or cron line is on (false = paused). */
@@ -1242,11 +1272,13 @@ export interface WatchInstalled { status: WatchStatus; testError: string | null 
 // ---------- AI agent (Telegram bot on the server) ----------
 
 export type AiProvider = "claude" | "openai";
+/** The Telegram agent also takes services that speak OpenAI's API. */
+export type AgentProvider = AiProvider | "deepseek" | "grok" | "mistral" | "gemini" | "openrouter";
 
 /** Typed once; the token and key go to the server only (root-only file), never kept in Orbital. */
 export interface AgentSetup {
   telegramToken: string;
-  provider: AiProvider;
+  provider: AgentProvider;
   apiKey: string;
   model: string | null;
   alerts: boolean;
@@ -1371,6 +1403,8 @@ export const api = {
   watchInstall: (sessionId: string, setup: WatchSetup, onProgress?: OnProgress) => invoke<WatchInstalled>("watch_install", { sessionId, setup, progress: progressChannel(onProgress) }),
   /** A test message from the server; true when sending had stopped and starts again. */
   watchTest: (sessionId: string) => invoke<boolean>("watch_test", { sessionId }),
+  /** New warning limits for an installed watcher, without reinstalling it. */
+  watchSetLimits: (sessionId: string, limits: WatchThresholds) => invoke<void>("watch_set_limits", { sessionId, limits }),
   watchSetActive: (sessionId: string, on: boolean) => invoke<WatchStatus>("watch_set_active", { sessionId, on }),
   watchUpdate: (sessionId: string, onProgress?: OnProgress) => invoke<WatchStatus>("watch_update", { sessionId, progress: progressChannel(onProgress) }),
   watchRemove: (sessionId: string) => invoke<void>("watch_remove", { sessionId }),
@@ -1402,6 +1436,8 @@ export const api = {
   refreshUpdates: (sessionId: string, onProgress?: OnProgress) => invoke<UpdatesReport>("refresh_updates", { sessionId, progress: progressChannel(onProgress) }),
   /** Every update (`packages` null), or only these packages. */
   installUpdates: (sessionId: string, packages: string[] | null, onProgress?: OnProgress) => invoke<ExecOutput>("install_updates", { sessionId, packages, progress: progressChannel(onProgress) }),
+  /** What updating just these would really change (nothing is installed). */
+  updatePlan: (sessionId: string, packages: string[]) => invoke<{ install: string[]; remove: string[]; text: string }>("update_plan", { sessionId, packages }),
   /** Reboots the server; the connection drops a few seconds later. */
   rebootServer: (sessionId: string) => invoke<void>("reboot_server", { sessionId }),
   /** Stop a running job (see OnProgress.jobId). False when it already finished. */
@@ -1418,6 +1454,7 @@ export const api = {
   setSecret: (profileId: string, kind: SecretKind, value: string | null) =>
     invoke<void>("set_secret", { profileId, kind, value }),
   hasSecret: (profileId: string, kind: SecretKind) => invoke<boolean>("has_secret", { profileId, kind }),
+  revealKnownHosts: () => invoke<KnownHost[]>("reveal_known_hosts"),
   knownHosts: () => invoke<KnownHost[]>("known_hosts"),
   forgetHost: (host: string, port: number) => invoke<void>("forget_host", { host, port }),
 
@@ -1629,6 +1666,8 @@ export const api = {
     ch.onmessage = onEvent;
     return invoke<string>("open_terminal", { sessionId, cols, rows, cwd, asRoot, launch, record, onEvent: ch });
   },
+  /** Start or stop recording an open terminal (output only). */
+  terminalRecord: (terminalId: string, on: boolean) => invoke<void>("terminal_record", { terminalId, on }),
   /** tmux sessions on the server, to reattach (root's for root terminals). */
   tmuxSessions: (sessionId: string, root: boolean) => invoke<TmuxSession[]>("tmux_sessions", { sessionId, root }),
   terminalWrite: (terminalId: string, data: string) => invoke<void>("terminal_write", { terminalId, data }),
@@ -1734,12 +1773,28 @@ export const api = {
   /** Do these names resolve to this server? */
   dnsPointsHere: (sessionId: string, names: string[]) => invoke<{ addresses: string[]; checks: DnsCheck[] }>("dns_points_here", { sessionId, names }),
 
-  auditQuery: (filter: { profileId?: string; category?: AuditCategory; search?: string; limit?: number; beforeSeq?: number; since?: string; until?: string }) =>
+  auditQuery: (filter: { profileId?: string; category?: AuditCategory; search?: string; limit?: number; beforeSeq?: number; since?: string; until?: string; hideRoutine?: boolean }) =>
     invoke<AuditEvent[]>("audit_query", { filter }),
   auditVerify: () => invoke<{ ok: boolean; checked: number; firstBrokenSeq: number | null }>("audit_verify"),
   statsState: () => invoke<StatsState>("stats_state"),
   setStats: (enabled: boolean) => invoke<StatsState>("set_stats", { enabled }),
-  statsPing: (event: "opened" | "active") => invoke<void>("stats_ping", { event }),
+  exportData: (choice: ExportChoice, local: Record<string, string>, password: string | null) => invoke<string>("export_data", { choice, local, password }),
+  importData: (text: string, password: string | null) => invoke<Imported>("import_data", { text, password }),
+  /** A server's notes, kept encrypted on this computer. */
+  notesLoad: (profileId: string) => invoke<string | null>("notes_load", { profileId }),
+  notesSave: (profileId: string, text: string) => invoke<void>("notes_save", { profileId, text }),
+  connections: (sessionId: string) => invoke<Connections>("connections", { sessionId }),
+  blockPort: (sessionId: string, port: number, protocol: string, block: boolean) => invoke<void>("block_port", { sessionId, port, protocol, block }),
+  sudoRules: (sessionId: string) => invoke<SudoReport>("sudo_rules", { sessionId }),
+  setSudoRule: (sessionId: string, rule: { who: string; noPassword: boolean; commands: string[] }, force = false) => invoke<SudoReport>("set_sudo_rule", { sessionId, rule, force }),
+  removeSudoRule: (sessionId: string, file: string, force = false) => invoke<SudoReport>("remove_sudo_rule", { sessionId, file, force }),
+  endSession: (sessionId: string, pid: number) => invoke<void>("end_session", { sessionId, pid }),
+  dockerAudit: (sessionId: string) => invoke<{ checked: number; findings: DockerFinding[] }>("docker_audit", { sessionId }),
+  autoUpdates: (sessionId: string) => invoke<AutoUpdates>("auto_updates", { sessionId }),
+  setAutoUpdates: (sessionId: string, settings: { enabled: boolean; reboot: boolean; rebootTime: string }) => invoke<AutoUpdates>("set_auto_updates", { sessionId, settings }),
+  netInfo: (sessionId: string) => invoke<NetInfo>("net_info", { sessionId }),
+  setStatsDetails: (on: boolean, name: string) => invoke<StatsState>("set_stats_details", { on, name }),
+  statsPing: (event: "opened" | "active", minutes = 0, errors: Record<string, number> = {}) => invoke<void>("stats_ping", { event, minutes, errors }),
   /** Sent to the project's feedback server; only what was typed, plus version and OS. */
   sendFeedback: (feedback: FeedbackInput) => invoke<void>("send_feedback", { feedback }),
   /** Whether this build has a feedback server (release builds); otherwise feedback goes to GitHub issues. */

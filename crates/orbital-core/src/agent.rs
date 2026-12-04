@@ -17,13 +17,47 @@ use serde::{Deserialize, Serialize};
 /// The agent itself, uploaded to `/opt/orbital-agent/agent.py`.
 pub const AGENT_PY: &str = include_str!("agent/orbital_agent.py");
 /// Its version, as the agent reports it (kept equal to `VERSION` in the script).
-pub const VERSION: &str = "1.4.1";
+pub const VERSION: &str = "1.5.0";
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum Provider {
     Claude,
     Openai,
+    // Services that speak OpenAI's API (including the function calls the agent needs).
+    Deepseek,
+    Grok,
+    Mistral,
+    Gemini,
+    Openrouter,
+}
+
+impl Provider {
+    /// As written in the agent's config.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Openai => "openai",
+            Self::Deepseek => "deepseek",
+            Self::Grok => "grok",
+            Self::Mistral => "mistral",
+            Self::Gemini => "gemini",
+            Self::Openrouter => "openrouter",
+        }
+    }
+
+    /// The API root for the OpenAI-style providers (the same as in the agent).
+    pub fn base(self) -> &'static str {
+        match self {
+            Self::Claude => "https://api.anthropic.com/v1",
+            Self::Openai => "https://api.openai.com/v1",
+            Self::Deepseek => "https://api.deepseek.com/v1",
+            Self::Grok => "https://api.x.ai/v1",
+            Self::Mistral => "https://api.mistral.ai/v1",
+            Self::Gemini => "https://generativelanguage.googleapis.com/v1beta/openai",
+            Self::Openrouter => "https://openrouter.ai/api/v1",
+        }
+    }
 }
 
 /// What the user typed to set the agent up. The token and the key go to the
@@ -244,7 +278,7 @@ pub fn config_json(setup: &AgentSetup, bot_username: &str, server_name: &str) ->
     validate_setup(setup)?;
     Ok(serde_json::json!({
         "telegram_token": setup.telegram_token.trim(),
-        "provider": match setup.provider { Provider::Claude => "claude", Provider::Openai => "openai" },
+        "provider": setup.provider.id(),
         "api_key": setup.api_key.trim(),
         "model": setup.model.as_deref().map(str::trim).filter(|m| !m.is_empty()),
         "bot_username": bot_username,
@@ -419,6 +453,14 @@ pub fn parse_models(provider: Provider, body: &str) -> Vec<AiModel> {
         .filter_map(|m| {
             let id = m.get("id")?.as_str()?.to_string();
             match provider {
+                Provider::Deepseek | Provider::Grok | Provider::Mistral | Provider::Gemini | Provider::Openrouter => {
+                    let id = id.strip_prefix("models/").unwrap_or(&id).to_string();
+                    let not_chat = ["embed", "tts", "image", "moderation", "whisper", "ocr", "rerank"]
+                        .iter()
+                        .any(|w| id.contains(w));
+                    let when = m.get("created").and_then(|x| x.as_i64()).unwrap_or(0);
+                    (!not_chat).then(|| (format!("{when:020}"), AiModel { name: id.clone(), id }))
+                }
                 Provider::Claude => {
                     let name = m.get("display_name").and_then(|x| x.as_str()).unwrap_or(&id).to_string();
                     let when = m.get("created_at").and_then(|x| x.as_str()).unwrap_or("").to_string();
@@ -462,7 +504,7 @@ pub async fn check_ai_key(provider: Provider, key: &str) -> Result<Vec<AiModel>>
             .get("https://api.anthropic.com/v1/models?limit=100")
             .header("x-api-key", key.trim())
             .header("anthropic-version", "2026-10-21"),
-        Provider::Openai => c.get("https://api.openai.com/v1/models").bearer_auth(key.trim()),
+        other => c.get(format!("{}/models", other.base())).bearer_auth(key.trim()),
     };
     let r = req
         .send()
@@ -692,5 +734,23 @@ mod tests {
             Err(_) => eprintln!("python3 isn't installed here; skipped"),
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn openai_style_providers_match_the_agent() {
+        for p in [
+            Provider::Deepseek,
+            Provider::Grok,
+            Provider::Mistral,
+            Provider::Gemini,
+            Provider::Openrouter,
+        ] {
+            let line = format!("\"{}\": (\"{}\"", p.id(), p.base());
+            assert!(AGENT_PY.contains(&line), "the agent lacks {line}");
+        }
+        let body =
+            r#"{"data":[{"id":"models/gemini-x","created":2},{"id":"mistral-embed","created":3},{"id":"deepseek-chat","created":1}]}"#;
+        let ids: Vec<String> = parse_models(Provider::Gemini, body).into_iter().map(|m| m.id).collect();
+        assert_eq!(ids, ["gemini-x", "deepseek-chat"]);
     }
 }

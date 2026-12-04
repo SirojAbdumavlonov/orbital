@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 static DIR: OnceLock<PathBuf> = OnceLock::new();
-static LIVE: Lazy<Mutex<HashMap<String, Arc<Recorder>>>> = Lazy::new(Default::default);
+static LIVE: Lazy<Mutex<HashMap<String, Tap>>> = Lazy::new(Default::default);
 static NAME: Lazy<Regex> = Lazy::new(|| Regex::new(r"^\d{8}T\d{6}-[0-9a-f]{8}\.cast$").unwrap());
 
 /// Where recordings go (the app's data folder). Set once at startup.
@@ -127,24 +127,85 @@ pub fn complete_utf8(b: &[u8]) -> usize {
     n
 }
 
-/// Keep `r` as the recording of terminal `tid` (for resizes and the end).
-pub fn register(tid: &str, r: Arc<Recorder>) {
-    LIVE.lock().unwrap_or_else(|p| p.into_inner()).insert(tid.to_string(), r);
+/// Where one terminal's output goes while it is being recorded. Every
+/// terminal has one, so recording can be switched on and off while it runs.
+#[derive(Clone, Default)]
+pub struct Tap(Arc<Mutex<TapState>>);
+
+#[derive(Default)]
+struct TapState {
+    recorder: Option<Arc<Recorder>>,
+    title: String,
+    size: (u32, u32),
 }
 
-pub fn resized(tid: &str, cols: u32, rows: u32) {
-    if let Some(r) = LIVE.lock().unwrap_or_else(|p| p.into_inner()).get(tid) {
-        r.resize(cols, rows);
+impl Tap {
+    pub fn new(title: String, cols: u32, rows: u32) -> Self {
+        Self(Arc::new(Mutex::new(TapState {
+            recorder: None,
+            title,
+            size: (cols, rows),
+        })))
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, TapState> {
+        self.0.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    pub fn output(&self, data: &[u8]) {
+        let r = self.state().recorder.clone();
+        if let Some(r) = r {
+            r.output(data);
+        }
+    }
+
+    pub fn set(&self, recorder: Arc<Recorder>) {
+        self.state().recorder = Some(recorder);
+    }
+
+    /// Start recording into `dir`, or keep the recording already running.
+    /// Returns the file's name and whether it is new.
+    pub fn start(&self, dir: &Path) -> Result<(String, bool)> {
+        let mut g = self.state();
+        if let Some(r) = &g.recorder {
+            return Ok((r.name.clone(), false));
+        }
+        let r = Recorder::create(dir, &g.title, g.size.0, g.size.1)?;
+        g.recorder = Some(r.clone());
+        Ok((r.name.clone(), true))
+    }
+
+    pub fn stop(&self) -> Option<String> {
+        self.state().recorder.take().map(|r| r.name.clone())
     }
 }
 
-/// The terminal closed: stop keeping its recording.
+pub fn register(tid: &str, tap: Tap) {
+    LIVE.lock().unwrap_or_else(|p| p.into_inner()).insert(tid.to_string(), tap);
+}
+
+pub fn tap(tid: &str) -> Option<Tap> {
+    LIVE.lock().unwrap_or_else(|p| p.into_inner()).get(tid).cloned()
+}
+
+pub fn resized(tid: &str, cols: u32, rows: u32) {
+    if let Some(t) = tap(tid) {
+        let mut g = t.state();
+        g.size = (cols, rows);
+        if let Some(r) = &g.recorder {
+            r.resize(cols, rows);
+        }
+    }
+}
+
+/// The terminal closed: forget it.
 pub fn finish(tid: &str) -> Option<String> {
-    LIVE.lock().unwrap_or_else(|p| p.into_inner()).remove(tid).map(|r| r.name.clone())
+    let t = LIVE.lock().unwrap_or_else(|p| p.into_inner()).remove(tid);
+    t.and_then(|t| t.stop())
 }
 
 pub fn is_recording(tid: &str) -> bool {
-    LIVE.lock().unwrap_or_else(|p| p.into_inner()).contains_key(tid)
+    tap(tid).is_some_and(|t| t.state().recorder.is_some())
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -249,11 +310,31 @@ mod tests {
     fn registry_follows_the_terminal() {
         let d = tempfile::tempdir().unwrap();
         let r = Recorder::create(d.path(), "t", 80, 24).unwrap();
-        register("tid-1", r.clone());
+        let tap = Tap::new("t".into(), 80, 24);
+        tap.set(r.clone());
+        register("tid-1", tap);
         assert!(is_recording("tid-1"));
         resized("tid-1", 90, 20);
         assert_eq!(finish("tid-1").as_deref(), Some(r.name.as_str()));
         assert!(!is_recording("tid-1"));
         assert!(std::fs::read_to_string(&r.path).unwrap().contains("\"90x20\""));
+    }
+
+    #[test]
+    fn recording_switches_on_and_off_while_the_terminal_runs() {
+        let d = tempfile::tempdir().unwrap();
+        let t = Tap::new("deploy@203.0.113.10: ~".into(), 100, 30);
+        t.output(b"before");
+        let (name, new) = t.start(d.path()).unwrap();
+        assert!(new);
+        assert_eq!(t.start(d.path()).unwrap(), (name.clone(), false));
+        t.output(b"during");
+        assert_eq!(t.stop(), Some(name.clone()));
+        t.output(b"after");
+        let text = std::fs::read_to_string(d.path().join(&name)).unwrap();
+        assert!(
+            text.contains("during") && !text.contains("before") && !text.contains("after"),
+            "{text}"
+        );
     }
 }

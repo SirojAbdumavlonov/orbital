@@ -73,6 +73,12 @@ pub struct CheckInput {
     pub interval_minutes: u32,
     #[serde(default)]
     pub paused: bool,
+    /// Send this check's alerts to notification channels (default yes).
+    #[serde(default = "yes")]
+    pub alerts: bool,
+    /// One more alert when it has been down for an hour.
+    #[serde(default)]
+    pub remind_hour: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -87,6 +93,29 @@ pub struct Check {
     pub interval_minutes: u32,
     pub paused: bool,
     pub created_at: String,
+    pub alerts: bool,
+    pub remind_hour: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Check {
+    /// What would make this check again.
+    pub fn input(&self) -> CheckInput {
+        CheckInput {
+            name: self.name.clone(),
+            kind: self.kind,
+            target: self.target.clone(),
+            expected_status: (self.expected_status != 0).then_some(self.expected_status),
+            contains: self.contains.clone(),
+            interval_minutes: self.interval_minutes,
+            paused: self.paused,
+            alerts: self.alerts,
+            remind_hour: self.remind_hour,
+        }
+    }
 }
 
 /// One run of a check.
@@ -133,6 +162,26 @@ pub fn transition(prev: CheckState, up: bool) -> (CheckState, Option<Change>) {
         (_, true) => (CheckState::Up, None),
         (CheckState::Down, false) => (CheckState::Down, None),
     }
+}
+
+/// When the check last went down, if it hasn't recovered since.
+pub fn down_since(db: &Database, check_id: &str) -> Result<Option<String>> {
+    use rusqlite::OptionalExtension;
+    let last: Option<(String, bool)> = db
+        .conn()
+        .query_row(
+            "SELECT at, up FROM uptime_changes WHERE check_id = ?1 ORDER BY at DESC LIMIT 1",
+            [check_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    Ok(last.and_then(|(at, up)| (!up).then_some(at)))
+}
+
+/// Whether something down since `since` has been down for an hour at `now`. Pure; tested.
+pub fn down_an_hour(since: &str, now: &str) -> bool {
+    let at = |t: &str| chrono::DateTime::parse_from_rfc3339(t).ok();
+    matches!((at(since), at(now)), (Some(a), Some(b)) if (b - a).num_seconds() >= 3600)
 }
 
 /// A recorded up/down change.
@@ -191,6 +240,7 @@ pub struct Runtime {
     pub states: HashMap<String, CheckState>,
     pub last_run: HashMap<String, Instant>,
     pub running: HashSet<String>,
+    pub reminded: std::collections::HashSet<String>,
     pub cert_warned: HashSet<String>,
     pub last_prune: Option<Instant>,
 }
@@ -569,6 +619,8 @@ fn check_row(r: &Row) -> rusqlite::Result<Check> {
         interval_minutes: r.get("interval_minutes")?,
         paused: r.get("paused")?,
         created_at: r.get("created_at")?,
+        alerts: r.get("alerts")?,
+        remind_hour: r.get("remind_hour")?,
     })
 }
 
@@ -605,8 +657,8 @@ pub fn save_check(db: &Database, id: Option<&str>, input: &CheckInput) -> Result
     let id = match id {
         Some(id) => {
             let n = conn.execute(
-                "UPDATE uptime_checks SET name=?2, kind=?3, target=?4, expected_status=?5, contains=?6, interval_minutes=?7, paused=?8 WHERE id=?1",
-                params![id, v.name, v.kind.as_str(), v.target, v.expected_status.unwrap_or(0), v.contains, v.interval_minutes, v.paused],
+                "UPDATE uptime_checks SET name=?2, kind=?3, target=?4, expected_status=?5, contains=?6, interval_minutes=?7, paused=?8, alerts=?9, remind_hour=?10 WHERE id=?1",
+                params![id, v.name, v.kind.as_str(), v.target, v.expected_status.unwrap_or(0), v.contains, v.interval_minutes, v.paused, v.alerts, v.remind_hour],
             )?;
             if n == 0 {
                 return Err(Error::NotFound("that uptime check no longer exists".into()));
@@ -616,8 +668,8 @@ pub fn save_check(db: &Database, id: Option<&str>, input: &CheckInput) -> Result
         None => {
             let id = uuid::Uuid::new_v4().to_string();
             conn.execute(
-                "INSERT INTO uptime_checks(id, name, kind, target, expected_status, contains, interval_minutes, paused, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-                params![id, v.name, v.kind.as_str(), v.target, v.expected_status.unwrap_or(0), v.contains, v.interval_minutes, v.paused, Utc::now().to_rfc3339()],
+                "INSERT INTO uptime_checks(id, name, kind, target, expected_status, contains, interval_minutes, paused, created_at, alerts, remind_hour) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+                params![id, v.name, v.kind.as_str(), v.target, v.expected_status.unwrap_or(0), v.contains, v.interval_minutes, v.paused, Utc::now().to_rfc3339(), v.alerts, v.remind_hour],
             )?;
             id
         }
@@ -821,6 +873,8 @@ mod tests {
             contains: None,
             interval_minutes: 5,
             paused: false,
+            alerts: true,
+            remind_hour: false,
             created_at: "2026-11-16T00:00:00Z".into(),
         }
     }
@@ -838,6 +892,8 @@ mod tests {
             contains: None,
             interval_minutes: 5,
             paused: false,
+            alerts: true,
+            remind_hour: false,
         }
     }
 
@@ -1114,6 +1170,8 @@ mod tests {
                 contains: None,
                 interval_minutes: 1,
                 paused: false,
+                alerts: true,
+                remind_hour: false,
             },
         )
         .unwrap();
@@ -1135,5 +1193,12 @@ mod tests {
         assert_eq!(s.points[2].down, 1);
         let out = range_summary(&db, &c.id, 0, 1000, 720).unwrap();
         assert!(out.checks == 0 && out.up_percent.is_none());
+    }
+
+    #[test]
+    fn an_hour_down_is_noticed() {
+        assert!(down_an_hour("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z"));
+        assert!(!down_an_hour("2026-12-01T10:00:00Z", "2026-12-01T10:59:00Z"));
+        assert!(!down_an_hour("nonsense", "2026-12-01T10:59:00Z"));
     }
 }

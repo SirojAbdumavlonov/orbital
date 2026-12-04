@@ -1,7 +1,9 @@
-import { Cable, RefreshCw, Search } from "lucide-react";
+import { Ban, Cable, RefreshCw, Search, Undo2 } from "lucide-react";
+import { confirm } from "../components/ui";
+import { useStore } from "../store";
 import { forward } from "./TunnelsView";
 import { useEffect, useMemo, useState } from "react";
-import { api, Container, ListeningPort } from "../lib/api";
+import { api, asApiError, Container, ListeningPort } from "../lib/api";
 import { useRemote } from "../lib/remote";
 import { SessionState } from "../store";
 import { useKept } from "../lib/kept";
@@ -51,6 +53,18 @@ export function PortsView({ s }: { s: SessionState }) {
     });
   }, [data, filter, q]);
 
+  const toast = useStore((x) => x.toast);
+  async function setBlocked(p: ListeningPort, block: boolean) {
+    if (block && !(await confirm({ title: `Block port ${p.port}/${p.protocol}?`, body: `The firewall (ufw) will refuse every new connection to it${p.process ? `, which ${p.process} is listening on` : ""}. You can unblock it here.`, confirmLabel: "Block port", danger: true }))) return;
+    try {
+      await api.blockPort(sid, p.port, p.protocol, block);
+      toast({ kind: "success", title: `Port ${p.port} ${block ? "blocked" : "no longer blocked by Orbital"}` });
+      reload();
+    } catch (e) {
+      toast({ kind: "error", title: block ? "Couldn't block the port" : "Couldn't unblock it", body: asApiError(e).message });
+    }
+  }
+
   const exposed = (data?.ports ?? []).filter((p) => p.scope !== "local");
   const unguarded = data && !data.firewallActive ? exposed.length : exposed.filter((p) => p.firewall === "open" || p.firewall === "docker").length;
 
@@ -86,14 +100,21 @@ export function PortsView({ s }: { s: SessionState }) {
                   </td>
                   <td className="mono muted">{p.unit ?? "—"}</td>
                   <td><FirewallBadge p={p} firewallActive={data.firewallActive} /></td>
-                  <td style={{ textAlign: "right" }}>{p.protocol === "tcp" && p.port !== 22 && <button className="icon-btn" aria-label={`Open port ${p.port} on this computer`} title="Open on this computer (tunnel)" onClick={() => forward(s, p.port, p.scope === "address" ? p.address : "localhost")}><Cable size={13} /></button>}</td>
+                  <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                    {data.firewallActive && p.scope !== "local" && p.firewall !== "docker" && p.port !== 22 && p.port !== s.profile.port && (
+                      p.firewall === "blocked"
+                        ? <button className="icon-btn" aria-label={`Unblock port ${p.port}`} title="Remove Orbital's block (other rules stay)" onClick={() => void setBlocked(p, false)}><Undo2 size={13} /></button>
+                        : <button className="icon-btn" aria-label={`Block port ${p.port}`} title="Block with the firewall (ufw)" onClick={() => void setBlocked(p, true)}><Ban size={13} /></button>
+                    )}
+                    {p.protocol === "tcp" && p.port !== 22 && <button className="icon-btn" aria-label={`Open port ${p.port} on this computer`} title="Open on this computer (tunnel)" onClick={() => forward(s, p.port, p.scope === "address" ? p.address : "localhost")}><Cable size={13} /></button>}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
           {rows.length === 0 && <div className="empty" style={{ flex: "none" }}><p>{q || filter !== "all" ? "No ports match." : "Nothing is listening."}</p></div>}
           <p className="footnote">
-            “All interfaces” (0.0.0.0, ::, *) means anyone who can reach the server can try this port, unless the firewall blocks it. “This server only” (127.0.0.1, ::1) is safe from outside. Read with <span className="mono">{data.source}</span>.
+            “All interfaces” (0.0.0.0, ::, *) means anyone who can reach the server can try this port, unless the firewall blocks it. “This server only” (127.0.0.1, ::1) is safe from outside. {data.firewallActive ? "Block a port with the button on its row." : "ufw isn't on here, so ports can't be blocked from this page: set it up in the Firewall tab."} Read with <span className="mono">{data.source}</span>.
           </p>
         </div>
       )}

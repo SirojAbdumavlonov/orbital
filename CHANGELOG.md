@@ -4,6 +4,49 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+### Added
+- **Russian and Uzbek** (Settings → Appearance → Language): the interface in your language, applied after a restart. Messages from your servers and some technical text stay in English.
+- **Sudo rules**: see who may run what as root, and add or remove rules; each is checked by visudo, and one that could cost you your own sudo asks first.
+- **End SSH sessions** (Logins): see every open session and end one; the one Orbital uses can't be ended.
+- **Docker security check** (Docker → Security): privileged containers, the Docker socket, server folders and ports open to the network.
+- **Automatic updates settings** (Updates): turn them on or off and, on Debian and Ubuntu, choose a restart time.
+- **Interfaces and routes** (Network check): addresses, routes and DNS servers at a glance.
+- **Setup reminders**: Uptime and new Telegram channels say what else is needed for alerts while Orbital is closed.
+- **Export and import** (Settings): servers, notes, bookmarks, snippets, uptime checks and preferences in one file, with an optional password. Passwords, keys and tokens are never in it.
+- **Connections** (Monitor): who is signed in over SSH and what is connected to each port.
+- **Block a port** (Open ports): close a port with ufw from its row.
+- **More AI services for the agent**: Gemini, Grok, DeepSeek, Mistral and OpenRouter besides Claude and ChatGPT.
+- **More to install**: Git, tmux, htop, rclone, restic, RabbitMQ, Mosquitto, Varnish, Squid and Netdata.
+- **Dark styles to try** (Settings → Appearance): Midnight, Graphite and Nord.
+- **Backup options**: every hour or month as well, and a folder of your choice for the files.
+- **Uptime alert choices**: turn a check's alerts off, or be told again if it stays down for an hour.
+- **Record a terminal when you want to**: each terminal has a record button, off until you click it; Terminal recordings are a click away in the Terminal tab and on Home.
+- **Terminal themes** (Settings → Terminal): Orbital, Dark, Black, Bilibili Dark, One Dark, Nord, Solarized and Gruvbox, with a choice of text colour.
+- **How often server alerts check** (Server alerts tab): every 1, 2, 5, 10 or 15 minutes; 5 is the default for new setups.
+- **Alerts while Orbital is closed** (Settings → Monitoring): shows which servers have server alerts, and sets them up on connected ones after you confirm.
+- **Changed limits reach your servers**: new warning limits are sent to installed watchers without reinstalling them.
+- **Find on the page**: ⌘F (Ctrl+F) searches the page in view and a terminal's scrollback.
+- **Several notes per server**, each with a title, and a search over them.
+- **Hide any side panel**: every right-hand panel has a hide button.
+- **Updates show what comes with them**: before updating chosen packages, the others that must be updated too are listed.
+
+### Changed
+- **Less load on your servers**: the server in view is sampled every 5 seconds instead of 2, others every 30, and failed services are checked every 2 minutes.
+- **Jobs are remembered**: finished jobs stay for 7 days (or 1 or 3) after a restart.
+- **Activity log is quieter**: server alert and package update entries show only with "Show every activity".
+- **Terminal buttons stay put**: with many terminals, only the list of them scrolls.
+- **One Logs tool**: following and searching logs are two views of the same tab.
+- **Tools only where they work**: Compose stacks needs Docker Compose, Deploy needs Git.
+- **Notes are encrypted** on this computer; existing ones move over by themselves.
+- **Host key fingerprints are hidden** until you ask for them (with Touch ID on a Mac).
+- **Smoother pages**: pages, tabs and the "Add a tab" window ease in.
+
+### Fixed
+- **Too many terminals**: a server now holds up to 7 per connection, so the next one no longer fails and files and other pages keep working.
+- **"Logged in: 0"**: sessions are counted on systems that no longer keep the old login records.
+- **Activity search**: every word is looked for in any field, and a slower answer no longer replaces a newer one.
+- **Unfinished snippets**: switching away keeps what you typed, listed as a draft.
+
 ## 1.19.0 (2026-12-03)
 
 ### Added

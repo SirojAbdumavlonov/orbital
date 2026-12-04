@@ -170,6 +170,38 @@ function DiskByFolder({ s, mounts }: { s: SessionState; mounts: string[] }) {
   );
 }
 
+/** Who is signed in over SSH and what is connected to each port; read once per visit. */
+function ConnectionsPanel({ s }: { s: SessionState }) {
+  const { data: c, error, loading, reload } = useRemote(() => api.connections(s.info.id), [s.info.id]);
+  const since = (secs: number | null) => (secs == null ? "" : secs < 60 ? "just now" : secs < 3600 ? `${Math.floor(secs / 60)} min` : secs < 86400 ? `${Math.floor(secs / 3600)} h` : `${Math.floor(secs / 86400)} d`);
+  const terminals = c?.ssh.filter((x) => x.tty !== "notty").length ?? 0;
+  return (
+    <section className="panel span-12">
+      <h4>Connections
+        <button className="icon-btn" style={{ width: 22, height: 22, marginLeft: "auto" }} aria-label="Read connections again" onClick={reload}><RefreshCw size={12} className={loading ? "spin" : ""} /></button>
+      </h4>
+      {error && <p className="faint">{error.message}</p>}
+      {c && (
+        <div className="details">
+          <div className="panel-table">
+            <p className="faint" style={{ margin: "0 0 6px" }}>SSH: {c.ssh.length} open ({terminals} with a terminal; the rest run commands or move files, Orbital among them)</p>
+            <table className="table"><thead><tr><th>User</th><th>Kind</th><th>Open for</th></tr></thead>
+              <tbody>{c.ssh.map((x, n) => <tr key={n}><td className="mono">{x.user}</td><td>{x.tty === "notty" ? <span className="faint">no terminal</span> : x.tty}</td><td className="faint">{since(x.secs)}</td></tr>)}</tbody>
+            </table>
+          </div>
+          <div className="panel-table">
+            <p className="faint" style={{ margin: "0 0 6px" }}>Incoming connections by port · {c.outgoing} outgoing</p>
+            <table className="table"><thead><tr><th>Port</th><th>Program</th><th className="num">Connections</th><th>From</th></tr></thead>
+              <tbody>{c.ports.slice(0, 15).map((p) => <tr key={p.port}><td className="mono">{p.port}</td><td className="mono muted">{p.process ?? "—"}</td><td className="num">{p.connections}</td><td className="mono faint">{p.peers.join(", ")}</td></tr>)}</tbody>
+            </table>
+            {c.ports.length === 0 && <p className="faint">Nothing connected right now.</p>}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
 /** Identity, network and housekeeping: things that change rarely, read once per visit. */
 function ServerDetails({ s }: { s: SessionState }) {
   const setTab = useStore((x) => x.setTab);
@@ -208,7 +240,7 @@ function ServerDetails({ s }: { s: SessionState }) {
             <dt>Failed services</dt>
             <dd>{i.failedUnits.length === 0 ? <span className="ok-text"><CheckCircle2 size={12} /> None</span>
               : <a className="link bad-text" onClick={() => setTab(s.info.id, "services")}>{i.failedUnits.join(", ")}</a>}</dd>
-            <dt>Logged in</dt><dd>{dash(i.usersLoggedIn)} sessions</dd>
+            <dt>Logged in</dt><dd>{dash(i.usersLoggedIn)} terminal sessions <span className="faint">· all under Connections below</span></dd>
             <dt>Processes</dt><dd>{dash(i.processes)}</dd>
             <dt>Protection</dt><dd>{dash(i.securityModule)}</dd>
           </dl>
@@ -428,7 +460,8 @@ export function MonitorView({ s }: { s: SessionState }) {
 
       <MemoryDetails m={m} />
 
-      <ServerDetails s={s} />
+      <ConnectionsPanel s={s} />
+        <ServerDetails s={s} />
 
       <UsageByProgram sid={s.info.id} memTotal={m.memTotal} />
       <DiskByFolder s={s} mounts={m.disks.map((d) => d.mount)} />

@@ -1,8 +1,9 @@
 import { save } from "@tauri-apps/plugin-dialog";
 import { Download, RefreshCw, Search, ShieldAlert, ShieldCheck, Video } from "lucide-react";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { api, asApiError, AuditCategory, AuditEvent } from "../lib/api";
 import { useStore } from "../store";
+import { useKept } from "../lib/kept";
 import { activityBounds, ActivityWhen, WHEN_LABEL } from "../lib/activityRange";
 
 const CATS: (AuditCategory | "all")[] = ["all", "config", "file", "service", "docker", "command", "terminal", "connection", "security", "dns", "uptime", "notify"];
@@ -22,9 +23,17 @@ export function ActivityView({ profileId }: { profileId?: string }) {
   const [open, setOpen] = useState<number | null>(null);
   const [verify, setVerify] = useState<{ ok: boolean; checked: number; firstBrokenSeq: number | null } | null>(null);
 
-  const load = () =>
-    api.auditQuery({ profileId, category: cat === "all" ? undefined : cat, search: q || undefined, limit: 500, ...activityBounds(when, from, to) }).then(setEvents).catch(() => {});
-  useEffect(() => { load(); }, [cat, q, profileId, when, from, to]);
+  const [all, setAll] = useKept("activity:all", false);
+  // Only the newest question's answer is shown, however fast the typing.
+  const asked = useRef(0);
+  const load = () => {
+    const n = ++asked.current;
+    api
+      .auditQuery({ profileId, category: cat === "all" ? undefined : cat, search: q.trim() || undefined, limit: 500, hideRoutine: !all, ...activityBounds(when, from, to) })
+      .then((r) => { if (n === asked.current) setEvents(r); })
+      .catch(() => {});
+  };
+  useEffect(() => { load(); }, [cat, q, profileId, when, from, to, all]);
   useEffect(() => { api.auditVerify().then(setVerify).catch(() => {}); }, []);
 
   async function exportLog(format: "csv" | "json") {
@@ -54,8 +63,9 @@ export function ActivityView({ profileId }: { profileId?: string }) {
             <input className="input" type="datetime-local" style={{ height: 28, width: 190 }} value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} aria-label="To" title="To (this computer's time); leave empty for now" />
           </>
         )}
-        <div className="search"><Search size={14} /><input className="input" placeholder="Search actions, files, commands" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+        <div className="search"><Search size={14} /><input className="input" placeholder="Search servers, users, actions, files" autoCapitalize="off" autoCorrect="off" spellCheck={false} value={q} onChange={(e) => setQ(e.target.value)} /></div>
         <span className="spacer" />
+        <label className="check" title="Also list server alert and package update entries"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Show every activity</label>
         {verify && (verify.ok
           ? <span className="badge ok" title="Every entry's SHA-256 chain was re-computed and matches"><ShieldCheck size={12} /> {verify.checked} entries verified</span>
           : <span className="badge bad"><ShieldAlert size={12} /> Log altered at entry #{verify.firstBrokenSeq}</span>)}

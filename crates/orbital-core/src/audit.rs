@@ -87,6 +87,9 @@ pub struct AuditFilter {
     /// Only entries before this moment.
     #[serde(default)]
     pub until: Option<String>,
+    /// Leave out the routine entries of server alerts and package updates.
+    #[serde(default)]
+    pub hide_routine: bool,
 }
 
 /// A moment as the log stores it (UTC, milliseconds, `Z`), so text order is time order.
@@ -234,12 +237,17 @@ pub fn query(db: &Database, f: &AuditFilter) -> Result<Vec<AuditEvent>> {
         args.push(Box::new(enum_str(c)));
         sql.push_str(&format!(" AND category = ?{}", args.len()));
     }
-    if let Some(s) = f.search.as_ref().filter(|s| !s.trim().is_empty()) {
-        args.push(Box::new(format!("%{}%", s.trim())));
+    // Every word must appear somewhere in the entry, in any of its fields.
+    for word in f.search.as_deref().unwrap_or_default().split_whitespace() {
+        let escaped = word.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+        args.push(Box::new(format!("%{escaped}%")));
         let n = args.len();
-        sql.push_str(&format!(
-            " AND (action LIKE ?{n} OR target LIKE ?{n} OR command LIKE ?{n} OR server LIKE ?{n})"
-        ));
+        let fields = ["action", "target", "command", "server", "details", "actor", "category"];
+        let any: Vec<String> = fields.iter().map(|c| format!("{c} LIKE ?{n} ESCAPE '\\'")).collect();
+        sql.push_str(&format!(" AND ({})", any.join(" OR ")));
+    }
+    if f.hide_routine {
+        sql.push_str(" AND action NOT LIKE 'watch.%' AND action NOT LIKE 'updates.%'");
     }
     if let Some(t) = f.since.as_deref().filter(|t| !t.trim().is_empty()) {
         args.push(Box::new(stored_moment(t)?));
@@ -449,5 +457,40 @@ mod tests {
         .is_err());
         assert!(export_csv(&db).unwrap().lines().count() == 3);
         assert!(export_json(&db).unwrap().contains("service.restart"));
+    }
+
+    #[test]
+    fn search_takes_every_word_from_any_field_and_routine_entries_can_be_hidden() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("t.db")).unwrap();
+        for (action, server, target) in [
+            ("session.open", "deploy@203.0.113.5", "deploy@203.0.113.5:22"),
+            ("terminal.open", "deploy@203.0.113.5", "~ (as root)"),
+            ("updates.refresh", "deploy@203.0.113.5", "apt"),
+            ("watch.test", "deploy@203.0.113.5", "telegram"),
+        ] {
+            let e = NewEvent {
+                category: Some(Category::Connection),
+                action: action.into(),
+                server: Some(server.into()),
+                target: Some(target.into()),
+                ..Default::default()
+            };
+            record(&db, e).unwrap();
+        }
+        let find = |search: &str, hide_routine| {
+            let f = AuditFilter {
+                search: Some(search.into()),
+                hide_routine,
+                ..Default::default()
+            };
+            query(&db, &f).unwrap().into_iter().map(|e| e.action).collect::<Vec<_>>()
+        };
+        assert_eq!(find("deploy session", false), ["session.open"]);
+        assert_eq!(find("203.0.113.5:22", false), ["session.open"]);
+        // "_" and "%" are ordinary characters, not wildcards.
+        assert!(find("sess_on", false).is_empty());
+        assert_eq!(find("deploy", true), ["terminal.open", "session.open"]);
+        assert_eq!(find("", false).len(), 4);
     }
 }

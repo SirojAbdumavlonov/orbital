@@ -1,5 +1,6 @@
+import { closing } from "./lib/closing";
 import { ShortcutSheet } from "./components/Shortcuts";
-import { PanelRightClose } from "lucide-react";
+import { ArrowLeft, PanelRightClose } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Modal } from "./components/ui";
 import { useNavigationGestures } from "./lib/navigation";
@@ -23,7 +24,10 @@ import { StatsPrompt } from "./components/StatsPrompt";
 import { ChangesView, useWhatsNewAnnounce, WhatsNewDialog } from "./components/WhatsNew";
 import { isMac, isSidebarKey, mod } from "./lib/platform";
 import { isPaneKey, usePanes } from "./lib/panes";
+import { PaneKey, PaneShow } from "./components/PaneClose";
+import { FindBar } from "./components/FindBar";
 import { useFailedPolling } from "./lib/health";
+import { useWatchSync } from "./lib/watchSync";
 import { useHistoryMigration } from "./lib/metricHistory";
 import { useRememberFolders } from "./lib/startFolder";
 import { ContextMenuHost } from "./components/ContextMenu";
@@ -46,6 +50,8 @@ import { useGuideTracking } from "./lib/guide";
 
 // Pages load the first time they're shown. Import a page here only like this:
 // one static import anywhere puts it back into what every launch loads.
+const SudoView = lazyView(() => import("./views/SudoView").then((m) => m.SudoView));
+const LogsTool = lazyView(() => import("./views/LogsTool").then((m) => m.LogsTool));
 const ActivityView = lazyView(() => import("./views/ActivityView").then((m) => m.ActivityView));
 const AgentView = lazyView(() => import("./views/AgentView").then((m) => m.AgentView));
 const ServerAlertsView = lazyView(() => import("./views/ServerAlertsView").then((m) => m.ServerAlertsView));
@@ -68,9 +74,7 @@ const HaproxyView = lazyView(() => import("./views/WebServerViews").then((m) => 
 const HelpView = lazyView(() => import("./views/HelpView").then((m) => m.HelpView));
 const KernelView = lazyView(() => import("./views/KernelView").then((m) => m.KernelView));
 const KnownHostsView = lazyView(() => import("./views/KnownHostsView").then((m) => m.KnownHostsView));
-const LogSearchView = lazyView(() => import("./views/LogSearchView").then((m) => m.LogSearchView));
 const LoginsView = lazyView(() => import("./views/LoginsView").then((m) => m.LoginsView));
-const LogsView = lazyView(() => import("./views/LogsView").then((m) => m.LogsView));
 const MonitorView = lazyView(() => import("./views/MonitorView").then((m) => m.MonitorView));
 const NetworkView = lazyView(() => import("./views/NetworkView").then((m) => m.NetworkView));
 const NewWebsiteDialog = lazyView(() => import("./views/NewWebsite").then((m) => m.NewWebsiteDialog), null);
@@ -132,6 +136,7 @@ const TOOL_VIEWS: Record<string, (p: { s: SessionState }) => JSX.Element> = {
   apache: ApacheView,
   haproxy: HaproxyView,
   users: UsersView,
+  sudo: SudoView,
   sshkeys: SshKeysView,
   secaudit: SecurityAuditView,
   kernel: KernelView,
@@ -141,14 +146,13 @@ const TOOL_VIEWS: Record<string, (p: { s: SessionState }) => JSX.Element> = {
   packages: PackagesView,
   cron: CronView,
   deploy: DeployView,
-  logs: LogsView,
+  logs: LogsTool,
   tunnels: TunnelsView,
   network: NetworkView,
   backups: BackupsView,
   notes: NotesView,
   stacks: StacksView,
   logins: LoginsView,
-  logsearch: LogSearchView,
 };
 
 const EDITS_KEPT = "Files you have open keep their unsaved edits.";
@@ -223,7 +227,14 @@ function Workspace({ s, visible }: { s: SessionState; visible: boolean }) {
     return () => { mo.disconnect(); cancelAnimationFrame(frame); };
   }, [visible, s.tab]);
   return (
-    <div ref={ref} className={`main ${paneHidden ? "pane-hidden" : ""}`} style={{ display: visible ? "flex" : "none" }}>
+    <PaneKey.Provider value={s.tab}>
+    <div
+      ref={ref}
+      className={`main ${paneHidden ? "pane-hidden" : ""}`}
+      style={{ display: visible ? "flex" : "none" }}
+      // Picking a row brings a hidden panel back, to show what was picked.
+      onClickCapture={(e) => { if ((e.target as Element).closest?.("tr.click")) usePanes.getState().show(s.tab); }}
+    >
       <CrashGuard name="Server header" wrap={(m) => m}><ServerHeader s={s} hasPane={hasPane} /></CrashGuard>
       <div className="view" style={{ display: s.tab === "files" ? "flex" : "none" }}><CrashGuard name="Files" note={EDITS_KEPT}><FilesView s={s} /></CrashGuard></div>
       {/* On its own, so no other page's crash can close the shells. */}
@@ -233,6 +244,7 @@ function Workspace({ s, visible }: { s: SessionState; visible: boolean }) {
       {visible && s.tab === "monitor" && <CrashGuard name="Monitor"><MonitorView s={s} /></CrashGuard>}
       {visible && s.tab === "activity" && <CrashGuard name="Activity"><ActivityView profileId={s.profile.id} /></CrashGuard>}
     </div>
+    </PaneKey.Provider>
   );
 }
 
@@ -245,6 +257,7 @@ function MainWindowJobs() {
   useUptimeAlerts();
   useHistoryMigration();
   useGuideTracking();
+  useWatchSync();
   const profilesLoaded = useStore((x) => x.profilesLoaded);
   useSessionRestore(profilesLoaded);
   return null;
@@ -297,6 +310,7 @@ export default function App() {
     return () => window.removeEventListener("keydown", keys);
   }, []);
 
+  const pagePaneHidden = usePanes((p) => !!globalView && p.hidden.includes(`page:${globalView}`));
   const explaining = useExplain((x) => !!x.subject);
   const showWorkspace = !globalView && active;
   return (
@@ -305,23 +319,34 @@ export default function App() {
       <CrashGuard name="Sidebar" wrap={(m) => <aside className="sidebar crashed-side">{m}</aside>}><Sidebar /></CrashGuard>
       <CrashGuard name="Back and forward buttons" layer><NavButtons /></CrashGuard>
       {globalView && (
-        <div className="main">
+        <PaneKey.Provider value={`page:${globalView}`}>
+        <div
+          className={`main ${pagePaneHidden ? "pane-hidden" : ""}`}
+          onClickCapture={(e) => { if ((e.target as Element).closest?.("tr.click")) usePanes.getState().show(`page:${globalView}`); }}
+        >
           <header className="header">
             <div className="header-top drag" data-tauri-drag-region>
               <div className="header-title" data-tauri-drag-region>
                 <strong>{GLOBAL_TITLES[globalView][0]}</strong>
                 <small>{GLOBAL_TITLES[globalView][1]}</small>
               </div>
-              <button className="btn" style={{ marginLeft: "auto" }} onClick={() => setGlobalView(null)}>Close</button>
+              <span style={{ marginLeft: "auto", marginRight: 8 }}><PaneShow tab={`page:${globalView}`} /></span>
+              {globalView === "recordings" ? (
+                <button className="btn" onClick={() => { const before = useStore.getState().globalView; useStore.getState().goBack(); if (useStore.getState().globalView === before) setGlobalView(null); }}><ArrowLeft size={13} /> Back</button>
+              ) : (
+                <button className="btn" onClick={() => closing(() => setGlobalView(null))}>Close</button>
+              )}
             </div>
           </header>
           <CrashGuard key={globalView} name={GLOBAL_TITLES[globalView][0]} note="Text you were typing on this page may be lost.">
             {globalView === "activity" ? <ActivityView /> : globalView === "uptime" ? <UptimeView /> : globalView === "snippets" ? <SnippetsView /> : globalView === "settings" ? <SettingsView /> : globalView === "domains" ? <DomainsView /> : globalView === "changes" ? <ChangesView /> : globalView === "help" ? <HelpView /> : globalView === "recordings" ? <RecordingsView /> : globalView === "tls" ? <TlsView /> : globalView === "feedback" ? <FeedbackView /> : <KnownHostsView />}
           </CrashGuard>
         </div>
+        </PaneKey.Provider>
       )}
       {order.map((id) => <Workspace key={id} s={sessions[id]} visible={!!showWorkspace && id === active} />)}
       {!globalView && !active && <div className="main"><CrashGuard name="Home"><Welcome /></CrashGuard></div>}
+      <CrashGuard name="Search on page" layer><FindBar /></CrashGuard>
       <CrashGuard name="Server settings" layer onDismiss={() => setEditing(null)}><ProfileDialog /></CrashGuard>
       <CrashGuard name="SSH config import" layer><SshImportDialog /></CrashGuard>
       <CrashGuard name="Sign-in questions" layer><Prompts /></CrashGuard>

@@ -67,7 +67,7 @@ impl Engine {
         };
         let config = w::config_json(setup, token.as_str(), &chat_id, &channel, &s.profile.name, &base, &keep).map_err(refuse)?;
         let short = std::time::Duration::from_secs(60);
-        progress::step("Preparing the server (Python, folders) …");
+        progress::step("Preparing the server …");
         self.system_exec_quiet(&s, "watch.prepare", &target, w::PREPARE_SCRIPT, std::time::Duration::from_secs(600))
             .await?
             .check()?;
@@ -79,8 +79,8 @@ impl Engine {
         self.system_exec_with(&s, "watch.configure", &target, w::WRITE_CONFIG, Some(config.as_bytes()), short)
             .await?
             .check()?;
-        progress::step("Starting the checks (every minute) …");
-        self.system_exec(&s, "watch.schedule", &target, w::SCHEDULE_SCRIPT, short)
+        progress::step("Starting the checks …");
+        self.system_exec_quiet(&s, "watch.schedule", &target, &w::schedule_script(setup.interval), short)
             .await?
             .check()?;
         progress::step("Sending a test message from the server …");
@@ -145,11 +145,23 @@ impl Engine {
         .check()?;
         let st = s.watch_status().await?;
         if st.active || st.scheduler.as_deref() == Some("none") {
-            self.system_exec(&s, "watch.schedule", "server alerts", w::SCHEDULE_SCRIPT, short)
+            // Keep the chosen interval; watchers from before the choice ran every minute.
+            let every = if st.interval == 0 { 1 } else { st.interval };
+            self.system_exec_quiet(&s, "watch.schedule", "server alerts", &w::schedule_script(every), short)
                 .await?
                 .check()?;
         }
         s.watch_status().await
+    }
+
+    /// New warning limits for an installed watcher (no reinstall).
+    pub async fn watch_set_limits(&self, sid: &str, limits: &w::WatchThresholds) -> Result<()> {
+        let s = self.session(sid).await?;
+        let cmd = w::limits_command(limits).map_err(|e| self.refused_as(&s, Category::Command, "watch.limits", "server alerts", e))?;
+        self.system_exec_quiet(&s, "watch.limits", "server alerts", &cmd, std::time::Duration::from_secs(60))
+            .await?
+            .check()?;
+        Ok(())
     }
 
     /// Stop (or start again) messages about one problem, e.g. a certificate no longer used.
