@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 1.21.0 (2026-12-04)
+
 ### Added
 - **Add a tab by keyboard**: arrow keys move between tools, and the one Enter opens is highlighted while you search.
 - **Everyone's SSH keys** (SSH keys → All accounts): every account's authorized keys in one list, with weak and shared ones marked, and remove from there.
