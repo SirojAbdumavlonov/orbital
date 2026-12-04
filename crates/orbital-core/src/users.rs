@@ -37,6 +37,8 @@ pub struct UserAccount {
     pub ssh_keys: Option<u32>,
     /// The shell lets the user log in (not nologin/false).
     pub can_login: bool,
+    /// YYYY-MM-DD after which the account can't sign in (needs root to read).
+    pub expires: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
@@ -67,6 +69,8 @@ echo @@passwd; getent passwd 2>/dev/null || cat /etc/passwd
 echo @@group; getent group 2>/dev/null || cat /etc/group
 echo @@shells; grep -v '^[[:space:]]*#' /etc/shells 2>/dev/null
 echo "@@uidmin $(awk '$1 == "UID_MIN" {print $2}' /etc/login.defs 2>/dev/null)"
+echo @@expires
+awk -F: '$8 != "" {print $1, $8}' /etc/shadow 2>/dev/null
 echo @@status
 (getent passwd 2>/dev/null || cat /etc/passwd) | while IFS=: read -r n _ uid _ _ home _; do
   [ "$uid" -ge 1000 ] 2>/dev/null || [ "$uid" -eq 0 ] 2>/dev/null || continue
@@ -90,6 +94,7 @@ pub fn parse_list(out: &str) -> UsersReport {
     let mut section = "";
     let mut status: HashMap<String, (String, Option<String>)> = HashMap::new();
     let mut keys: HashMap<String, u32> = HashMap::new();
+    let mut expires: HashMap<String, String> = HashMap::new();
     let mut raw_users: Vec<Vec<String>> = Vec::new();
     for line in out.lines() {
         if let Some(v) = line.strip_prefix("@@uidmin") {
@@ -104,7 +109,7 @@ pub fn parse_list(out: &str) -> UsersReport {
         }
         if let Some(s) = line.strip_prefix("@@") {
             section = match s.trim() {
-                "passwd" | "group" | "shells" | "status" => s.trim(),
+                "passwd" | "group" | "shells" | "status" | "expires" => s.trim(),
                 _ => "",
             };
             continue;
@@ -124,6 +129,19 @@ pub fn parse_list(out: &str) -> UsersReport {
                         gid: f[2].parse().unwrap_or(0),
                         members: f[3].split(',').filter(|m| !m.is_empty()).map(String::from).collect(),
                     });
+                }
+            }
+            "expires" => {
+                // Days since 1970-01-01.
+                if let Some((n, days)) = line.split_once(' ') {
+                    let date = days
+                        .trim()
+                        .parse::<u32>()
+                        .ok()
+                        .and_then(|d| chrono::DateTime::from_timestamp(i64::from(d) * 86_400, 0));
+                    if let Some(date) = date {
+                        expires.insert(n.to_string(), date.format("%Y-%m-%d").to_string());
+                    }
                 }
             }
             "shells" => {
@@ -172,6 +190,7 @@ pub fn parse_list(out: &str) -> UsersReport {
             full_name: f[4].split(',').next().unwrap_or("").to_string(),
             home: f[5].clone(),
             ssh_keys: keys.get(&name).copied(),
+            expires: expires.get(&name).cloned(),
             password_status,
             password_changed,
             groups,
@@ -371,6 +390,12 @@ pub enum UserChange {
     Delete {
         remove_home: bool,
     },
+    /// The last day the account can sign in; `None` never expires.
+    Expire {
+        date: Option<String>,
+    },
+    /// Ask for a new password at the next sign-in.
+    ForcePasswordChange,
 }
 
 impl UserChange {
@@ -384,6 +409,8 @@ impl UserChange {
             UserChange::Password { .. } => "password",
             UserChange::AddKey { .. } => "add_key",
             UserChange::Delete { .. } => "delete",
+            UserChange::Expire { .. } => "expire",
+            UserChange::ForcePasswordChange => "force_password_change",
         }
     }
 }
@@ -409,6 +436,14 @@ pub fn change_script(user: &str, c: &UserChange) -> Result<String> {
         }
         UserChange::AddKey { key } => format!("set -e\n{}echo ok", add_keys_snippet(user, &[validate_key(key)?])),
         UserChange::Delete { remove_home } => format!("userdel {}-- {n}", if *remove_home { "-r " } else { "" }),
+        UserChange::Expire { date: Some(d) } => {
+            if !DATE_RE.is_match(d) || chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").is_err() {
+                return Err(Error::InvalidInput("expiry date must be YYYY-MM-DD".into()));
+            }
+            format!("usermod -e {d} -- {n}")
+        }
+        UserChange::Expire { date: None } => format!("usermod -e '' -- {n}"),
+        UserChange::ForcePasswordChange => format!("chage -d 0 -- {n}"),
     })
 }
 
@@ -419,6 +454,15 @@ pub fn lockout_reason(target: &str, login_user: &str, c: &UserChange, admin_grou
     match c {
         UserChange::Delete { .. } if me => Some(format!("{target} is the account this connection uses.")),
         UserChange::Delete { .. } | UserChange::Lock if target == "root" => Some("root can't be deleted or locked from here.".into()),
+        UserChange::Expire { date: Some(_) } | UserChange::ForcePasswordChange if target == "root" => {
+            Some("root can't be given an expiry or a forced password change from here.".into())
+        }
+        UserChange::Expire { date: Some(d) } if me => Some(format!(
+            "After {d}, {target} couldn't sign in any more, and that is the account Orbital uses."
+        )),
+        UserChange::ForcePasswordChange if me => Some(format!(
+            "{target} would have to change the password before any command runs, which Orbital can't do."
+        )),
         UserChange::Lock if me => Some(format!(
             "Locking {target} would end every way back into this server through this account."
         )),

@@ -1,6 +1,7 @@
 import { closing } from "../lib/closing";
 import { AppWindow, Archive, BellRing, X as CloseIcon, Unplug, Bot, Layers, LogIn, NotebookPen, HardDrive, PackageCheck, Stethoscope, ArrowLeftRight, Rocket, ScrollText, Users as UsersIcon, KeyRound, Radar, Download, ListTree, PackageSearch, Settings2, ShieldHalf } from "lucide-react";
 import { AREAS, Area, areaOfCategory, suggestTools, TOOL_AREA } from "../lib/toolAreas";
+import { moveInGrid } from "../lib/gridKeys";
 import { useFailed } from "../lib/health";
 import { metricsDelay } from "../lib/polling";
 import { Activity, Boxes, Cable, Clock, Cpu, Database, FolderTree, Gauge, Globe, ListChecks, LockKeyhole, Network, PanelRightClose, PanelRightOpen, Plus, RefreshCw, ShieldCheck, SquareTerminal, X } from "lucide-react";
@@ -18,7 +19,7 @@ import { Point, useTearOff } from "../lib/tearOff";
 import { openContextMenu, TearGhost } from "./ContextMenu";
 import { ALWAYS_TOOLS, DEDICATED_TOOLS, isSsh, SessionState, Tab, useStore } from "../store";
 import { PROTOCOL_NAMES } from "./ProfileDialog";
-import { confirm, LiveNumber, Modal, Sparkline, StateDot } from "./ui";
+import { Animated, confirm, LiveNumber, Modal, Sparkline, StateDot } from "./ui";
 
 const TABS: { id: Tab; label: string; icon: typeof Gauge }[] = [
   { id: "files", label: "Files", icon: FolderTree },
@@ -61,6 +62,10 @@ const BUILTIN: Record<string, { name: string; hint: string; icon: typeof Gauge }
   kernel: { name: "Kernel tuning", hint: "sysctl settings with recommendations for servers; apply in one step", icon: Cpu },
 };
 export const tabName = (id: string, t?: DetectedTool) => t?.name ?? BUILTIN[id]?.name ?? (id === "docker" ? "Docker" : id);
+
+/** The tools that can be chosen: not those still fading out (auto-animate takes them out of the flow). */
+const liveCards = (root: Element | null) =>
+  [...(root?.querySelectorAll<HTMLButtonElement>("button.picker-card:not(:disabled)") ?? [])].filter((c) => !c.closest('[style*="position: absolute"]'));
 
 /**
  * The "+" at the end of the tab strip: a window listing everything that can
@@ -154,13 +159,24 @@ function AddToolMenu({ s }: { s: SessionState }) {
   const foundInArea = foundShown.filter((t) => inArea(areaOfCategory(t.category)) && !suggestions.some((x) => x.id === t.id));
   const builtinByArea = AREAS.map((a) => ({ ...a, ids: builtinShown.filter((id) => (TOOL_AREA[id] ?? "more") === a.id && inArea(a.id) && !suggestions.some((x) => x.id === id)) })).filter((a) => a.ids.length);
   const first = suggestions[0]?.id ?? foundInArea[0]?.id ?? builtinByArea[0]?.ids[0];
+  /** Arrow keys move between the tools; up from the first row goes back to the search. */
+  const moveFocus = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!e.key.startsWith("Arrow")) return;
+    const cards = liveCards(e.currentTarget);
+    const at = cards.indexOf(document.activeElement as HTMLButtonElement);
+    if (at < 0) return;
+    e.preventDefault();
+    const to = moveInGrid(cards.map((c) => c.getBoundingClientRect()), at, e.key);
+    if (to !== null) cards[to].focus();
+    else if (e.key === "ArrowUp") e.currentTarget.closest(".modal")?.querySelector<HTMLInputElement>(".picker-search input")?.focus();
+  };
   const card = (id: string, why?: string) => {
     const t = (s.tools ?? []).find((x) => x.id === id);
     const b = BUILTIN[id];
     const Icon = t ? toolIcon(t) : b.icon;
     return (
-      <button key={id} className={`picker-card ${why ? "suggested" : ""}`} onClick={() => pick(id)}>
-        <Icon size={17} />
+      <button key={id} className={`picker-card ${why ? "suggested" : ""} ${q && id === first ? "first" : ""}`} data-area={t ? areaOfCategory(t.category) : TOOL_AREA[id] ?? "more"} onClick={() => pick(id)}>
+        <span className="picker-icon"><Icon size={16} /></span>
         <span className="picker-text"><b>{t?.name ?? b.name}</b><small>{why ?? t?.category ?? b.hint}</small></span>
         {t && <StateDot state={t.running ? "running" : "inactive"} label={t.running ? "running" : "stopped"} />}
       </button>
@@ -174,44 +190,51 @@ function AddToolMenu({ s }: { s: SessionState }) {
       {open && (
         <Modal title="Add a tab" subtitle={<>Tools for <b>{s.profile.name}</b>: what Orbital found on it, and what every server has.</>} wide onClose={() => { setOpen(false); setQ(""); }}>
           <div className="picker-search">
-            <input className="input" autoFocus placeholder="Search: docker, logs, firewall, database…" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && first && pick(first)} />
+            <input
+              className="input" autoFocus placeholder="Search: docker, logs, firewall, database…" value={q} onChange={(e) => setQ(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && first) return pick(first);
+                if (e.key !== "ArrowDown") return;
+                e.preventDefault();
+                liveCards(e.currentTarget.closest(".modal"))[0]?.focus();
+              }}
+            />
             <button className="icon-btn" aria-label="Look again" title="Look for software again" onClick={refresh}><RefreshCw size={14} className={refreshing ? "spin" : ""} /></button>
           </div>
           <div className="segmented picker-areas" aria-label="Show tools for">
             <button className={area === "all" ? "on" : ""} onClick={() => setArea("all")}>All</button>
-            {AREAS.map((x) => <button key={x.id} className={area === x.id ? "on" : ""} onClick={() => setArea(x.id)}>{x.label}</button>)}
+            {AREAS.map((x) => <button key={x.id} className={area === x.id ? "on" : ""} onClick={() => setArea(x.id)}><i className="area-dot" data-area={x.id} />{x.label}</button>)}
           </div>
-          <div className="picker">
-            {suggestions.length > 0 && <>
-              <div className="picker-title">Suggested for {s.profile.name}</div>
-              <div className="picker-grid">{suggestions.map((x) => card(x.id, x.why))}</div>
-            </>}
-            <div className="picker-title">Found on this server{s.tools === null ? " · looking…" : ""}</div>
+          <div className="picker-keys" onKeyDown={moveFocus}>
+          <Animated className="picker">
+            {suggestions.length > 0 && <div key="suggested-title" className="picker-title">Suggested for {s.profile.name}</div>}
+            {suggestions.length > 0 && <Animated key="suggested" className="picker-grid">{suggestions.map((x) => card(x.id, x.why))}</Animated>}
+            <div key="found-title" className="picker-title">Found on this server{s.tools === null ? " · looking…" : ""}</div>
             {s.tools !== null && foundInArea.length === 0 && (
-              <div className="faint picker-empty">{q || area !== "all" ? "Nothing found on this server matches." : s.tools.length === 0 ? "Nothing Orbital recognises yet." : "Everything found is already open."}</div>
+              <div key="found-none" className="faint picker-empty">{q || area !== "all" ? "Nothing found on this server matches." : s.tools.length === 0 ? "Nothing Orbital recognises yet." : "Everything found is already open."}</div>
             )}
-            <div className="picker-grid">{foundInArea.map((t) => card(t.id))}</div>
+            <Animated key="found" className="picker-grid">{foundInArea.map((t) => card(t.id))}</Animated>
+            {tryShown.length > 0 && area === "all" && <div key="try-title" className="picker-title">You may try <span className="faint">· not on this server yet; Orbital installs and starts it</span></div>}
             {tryShown.length > 0 && area === "all" && (
-              <>
-                <div className="picker-title">You may try <span className="faint">· not on this server yet; Orbital installs and starts it</span></div>
-                <div className="picker-grid">
-                  {tryShown.map((o) => (
-                    <InstallCard key={o.id} sid={s.info.id} o={o} busy={!!installing} onInstall={() => install(o)} />
-                  ))}
-                </div>
-              </>
+              <Animated key="try" className="picker-grid">
+                {tryShown.map((o) => (
+                  <InstallCard key={o.id} sid={s.info.id} o={o} busy={!!installing} onInstall={() => install(o)} />
+                ))}
+              </Animated>
             )}
             {hasDocker && compose === false && area === "all" && !q && (
-              <div className="notice">Compose stacks and Apps need Docker Compose. <button className="btn" disabled={!!installing} onClick={() => void addCompose()}>Install Docker Compose</button></div>
+              <div key="compose" className="notice">Compose stacks and Apps need Docker Compose. <button className="btn" disabled={!!installing} onClick={() => void addCompose()}>Install Docker Compose</button></div>
             )}
             {builtinByArea.map((a) => (
               <div key={a.id}>
                 <div className="picker-title">{a.label}</div>
-                <div className="picker-grid">{a.ids.map((id) => card(id))}</div>
+                <Animated className="picker-grid">{a.ids.map((id) => card(id))}</Animated>
               </div>
             ))}
-            {builtinByArea.length === 0 && foundInArea.length === 0 && suggestions.length === 0 && <div className="faint picker-empty">{q ? `Nothing matches "${q}".` : "All of these are open."}</div>}
+            {builtinByArea.length === 0 && foundInArea.length === 0 && suggestions.length === 0 && <div key="none" className="faint picker-empty">{q ? `Nothing matches "${q}".` : "All of these are open."}</div>}
+          </Animated>
           </div>
+          <p className="picker-hint faint"><kbd>↓</kbd> <kbd>↑</kbd> <kbd>←</kbd> <kbd>→</kbd> <span>to choose</span> <kbd>Enter</kbd> <span>to open</span></p>
         </Modal>
       )}
     </>

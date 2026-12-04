@@ -4,6 +4,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { ReactNode, useEffect, useState } from "react";
 import { useAutoAnimate } from "@formkit/auto-animate/react";
 import { create } from "zustand";
+import { reducedMotion, useSettings } from "../lib/settings";
 
 /**
  * A dialog, built on Radix Dialog: focus stays inside while it is open, Esc and
@@ -144,13 +145,21 @@ export function LiveNumber({ value, decimals = 0, suffix }: { value: number | nu
   return <NumberFlow value={value} format={{ minimumFractionDigits: decimals, maximumFractionDigits: decimals }} suffix={suffix} willChange />;
 }
 
+/** auto-animate for one list, off when Settings or the system ask for less motion. */
+function useListMotion<T extends HTMLElement>() {
+  const [ref, enable] = useAutoAnimate<T>({ duration: 220, easing: "cubic-bezier(.2,.8,.2,1)" });
+  const motion = useSettings((x) => x.motion);
+  useEffect(() => { enable(!reducedMotion()); }, [motion, enable]);
+  return ref;
+}
+
 /**
  * A table body whose rows slide in, out and into their new place instead of
  * jumping (auto-animate; off when the system asks for reduced motion).
  * For lists that change a row at a time, not ones that reshuffle every second.
  */
 export function Rows({ children }: { children: ReactNode }) {
-  const [ref] = useAutoAnimate<HTMLTableSectionElement>({ duration: 180, easing: "cubic-bezier(.2,.8,.2,1)" });
+  const ref = useListMotion<HTMLTableSectionElement>();
   return <tbody ref={ref}>{children}</tbody>;
 }
 
@@ -171,7 +180,7 @@ export function Skeleton({ rows = 5, className = "" }: { rows?: number; classNam
 
 /** A plain block whose children animate in, out and when they move (auto-animate). */
 export function Animated({ children, className, as = "div" }: { children: ReactNode; className?: string; as?: "div" | "ul" }) {
-  const [ref] = useAutoAnimate<HTMLElement>({ duration: 180, easing: "cubic-bezier(.2,.8,.2,1)" });
+  const ref = useListMotion<HTMLElement>();
   const Tag = as as "div";
   return <Tag ref={ref as React.Ref<HTMLDivElement>} className={className}>{children}</Tag>;
 }

@@ -3333,8 +3333,11 @@ async fn terminals_are_limited_and_recorded_on_request() {
     let engine = engine();
     let p = engine.create_profile(input).unwrap();
     let s = connect(&engine, &p.id, None).await;
+    // A key sign-in without sudo may not read sshd's settings: then the default.
+    let limit = engine.terminal_limit(&s.id).await.unwrap();
+    assert!((1..=orbital_core::terminal::MOST_TERMINALS).contains(&limit), "{limit}");
     let mut open = Vec::new();
-    for _ in 0..orbital_core::terminal::MAX_TERMINALS {
+    for _ in 0..limit {
         open.push(
             engine
                 .open_terminal(&s.id, 80, 24, None, false, Default::default(), |_| {})
@@ -4182,4 +4185,79 @@ fn uuid_like() -> String {
             .unwrap()
             .as_nanos()
     )
+}
+
+/// Everyone's keys, account expiry, held packages, /etc/hosts and boot time.
+/// Changing things needs a disposable machine (ORBITAL_IT_USERS=1, set in CI).
+#[tokio::test]
+async fn keys_overview_expiry_holds_and_hosts() {
+    use orbital_core::users::{NewUser, UserChange};
+    let Some(e) = env() else { return };
+    let engine = engine();
+    let s = sudo_session(&engine, &e).await;
+    engine.boot_time(&s.id).await.unwrap();
+    engine.key_audit(&s.id).await.unwrap();
+    engine.package_holds(&s.id).await.unwrap();
+    assert!(!engine.host_entries(&s.id).await.unwrap().is_empty());
+    assert!(engine.add_host_entry(&s.id, "not-an-address", "x").await.is_err());
+    assert!(engine.hold_package(&s.id, "a; reboot", true).await.is_err());
+    if std::env::var("ORBITAL_IT_USERS").is_err() {
+        return;
+    }
+
+    let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ orbital-it";
+    let name = "orbital-it-keys";
+    let new = NewUser {
+        name: name.into(),
+        create_home: true,
+        shell: Some("/bin/bash".into()),
+        ssh_keys: vec![key.into()],
+        ..Default::default()
+    };
+    engine.create_user(&s.id, new, None).await.unwrap();
+
+    let audit = engine.key_audit(&s.id).await.unwrap();
+    assert!(audit.keys.iter().any(|k| k.user == name && k.line == key), "{audit:?}");
+    let gone = engine.remove_user_key(&s.id, name, "ssh-ed25519 nothing", false).await;
+    assert!(gone.is_err());
+    let audit = engine.remove_user_key(&s.id, name, key, false).await.unwrap();
+    assert!(!audit.keys.iter().any(|k| k.user == name), "{audit:?}");
+
+    let date = Some("2099-01-31".to_string());
+    let r = engine
+        .change_user(&s.id, name, UserChange::Expire { date: date.clone() }, None, false)
+        .await
+        .unwrap();
+    assert_eq!(r.users.iter().find(|u| u.name == name).unwrap().expires, date);
+    let r = engine
+        .change_user(&s.id, name, UserChange::Expire { date: None }, None, false)
+        .await
+        .unwrap();
+    assert_eq!(r.users.iter().find(|u| u.name == name).unwrap().expires, None);
+    // Our own account can't be forced to a new password, whatever we answer.
+    let own = engine
+        .change_user(&s.id, &e.user, UserChange::ForcePasswordChange, None, true)
+        .await;
+    assert!(matches!(own, Err(Error::PreflightFailed { .. })), "{own:?}");
+    engine
+        .change_user(&s.id, name, UserChange::Delete { remove_home: true }, None, false)
+        .await
+        .unwrap();
+
+    if engine.package_holds(&s.id).await.unwrap().supported {
+        let h = engine.hold_package(&s.id, "coreutils", true).await.unwrap();
+        assert!(h.names.iter().any(|n| n == "coreutils"), "{h:?}");
+        let h = engine.hold_package(&s.id, "coreutils", false).await.unwrap();
+        assert!(!h.names.iter().any(|n| n == "coreutils"), "{h:?}");
+    }
+
+    let hosts = engine
+        .add_host_entry(&s.id, "203.0.113.77", "orbital-it.example.com")
+        .await
+        .unwrap();
+    let added = hosts.iter().find(|h| h.address == "203.0.113.77").expect("added").line.clone();
+    let hosts = engine.remove_host_entry(&s.id, &added).await.unwrap();
+    assert!(!hosts.iter().any(|h| h.address == "203.0.113.77"), "{hosts:?}");
+    assert!(engine.remove_host_entry(&s.id, "127.0.0.1 localhost").await.is_err());
+    engine.disconnect(&s.id).await.unwrap();
 }

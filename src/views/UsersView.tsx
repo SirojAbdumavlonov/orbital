@@ -159,6 +159,18 @@ function AddUserDialog({ s, report, onClose, onDone }: { s: SessionState; report
   );
 }
 
+/** The last day an account can sign in. */
+function Expiry({ user, busy, onSet }: { user: UserAccount; busy: boolean; onSet: (date: string | null) => void }) {
+  const [date, setDate] = useState(user.expires ?? "");
+  return (
+    <div className="expiry">
+      <input className="input" type="date" aria-label={`Last day ${user.name} can sign in`} value={date} onChange={(e) => setDate(e.target.value)} />
+      {date !== (user.expires ?? "") && /^2\d{3}-\d\d-\d\d$/.test(date) && <button className="btn" disabled={busy} onClick={() => onSet(date)}>Set</button>}
+      {user.expires ? <button className="btn ghost" disabled={busy} onClick={() => onSet(null)}>Never expire</button> : <span className="faint">Never</span>}
+    </div>
+  );
+}
+
 /** Accounts on the server: who can sign in, how, and with which rights. */
 export function UsersView({ s }: { s: SessionState }) {
   const toast = useStore((x) => x.toast);
@@ -266,6 +278,7 @@ export function UsersView({ s }: { s: SessionState }) {
                   {cur.passwordStatus === "L" && !cur.sshKeys
                     ? <button className="btn" disabled={busy} onClick={() => change({ type: "unlock" }, `${cur.name} unlocked`)}><LockOpen size={13} /> Unlock</button>
                     : <button className="btn" disabled={busy || cur.name === me || cur.name === "root"} title={cur.name === me ? "That's the account you are connected as" : "Blocks every sign-in, password and keys"} onClick={async () => { if (await confirm({ title: `Lock ${cur.name}?`, body: "Every sign-in is blocked, by password and by SSH key. Nothing is deleted; unlock to allow it again.", confirmLabel: "Lock account", danger: true })) change({ type: "lock" }, `${cur.name} locked`); }}><Lock size={13} /> Lock</button>}
+                  {cur.passwordStatus === "P" && cur.name !== me && cur.name !== "root" && <button className="btn" disabled={busy} title="The next sign-in asks for a new password" onClick={() => void change({ type: "forcePasswordChange" }, `${cur.name} must choose a new password`)}><KeyRound size={13} /> Ask for new password</button>}
                   <button className="btn danger" disabled={busy || cur.name === me || cur.name === "root"} onClick={remove}><Trash2 size={13} /> Delete</button>
                 </div>
                 {pwFor && (
@@ -289,6 +302,12 @@ export function UsersView({ s }: { s: SessionState }) {
                     </select>
                   </dd>
                   <dt>Primary group</dt><dd className="mono">{cur.primaryGroup ?? cur.gid}</dd>
+                  {cur.name !== "root" && !cur.expires?.startsWith("1970") && (
+                    <>
+                      <dt>Expires</dt>
+                      <dd><Expiry key={`${cur.name}:${cur.expires}`} user={cur} busy={busy} onSet={(date) => void change({ type: "expire", date }, date ? `${cur.name} can sign in until ${date}` : `${cur.name} never expires`)} /></dd>
+                    </>
+                  )}
                   <dt>Password</dt><dd>{{ P: "Set", L: "Locked", NP: "None (no password needed!)" }[cur.passwordStatus ?? ""] ?? "—"}{cur.passwordChanged && <span className="faint"> · changed {cur.passwordChanged}</span>}</dd>
                   <dt>SSH keys</dt><dd>{cur.sshKeys ?? "—"}</dd>
                 </dl>

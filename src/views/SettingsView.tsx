@@ -291,6 +291,15 @@ export function SettingsView() {
               {TERM_TEXT.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
             </select>
           </Row>
+          <Row title="Terminal background" hint="In a dark app, the app's own background (Midnight stays midnight) or the terminal theme's.">
+            <select className="input" style={{ width: 170 }} value={st.terminalBackground} onChange={(e) => st.set({ terminalBackground: e.target.value as typeof st.terminalBackground })} aria-label="Terminal background">
+              <option value="app">Same as the app</option>
+              <option value="theme">The theme's own</option>
+            </select>
+          </Row>
+          <Row title="Colour the command you type" hint="Commands, options and arguments get the terminal theme's colours. Only on screen; shells that colour their own line are left alone.">
+            <input type="checkbox" className="switch" checked={st.terminalHighlight} onChange={(e) => st.set({ terminalHighlight: e.target.checked })} />
+          </Row>
           <Row title="Record every new terminal" hint="Off unless you turn it on; each terminal also has its own record button. Saves what a terminal shows (never what you type) to a recording on this computer, to replay later under Terminal recordings. Passwords you type aren't shown by the server, so they aren't recorded; anything a command prints is.">
             <input type="checkbox" className="switch" checked={st.recordTerminals} onChange={(e) => st.set({ recordTerminals: e.target.checked })} />
           </Row>

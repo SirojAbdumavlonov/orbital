@@ -788,7 +788,38 @@ export interface ProcessReport {
 
 // ---------- user accounts ----------
 
+export interface UserKey {
+  user: string;
+  line: string;
+  algorithm: string;
+  comment: string;
+  fingerprint: string | null;
+  options: string | null;
+  weak: string | null;
+  also: string[];
+}
+export interface KeyAudit {
+  keys: UserKey[];
+  complete: boolean;
+}
+export interface Holds {
+  supported: boolean;
+  names: string[];
+}
+export interface HostEntry {
+  line: string;
+  address: string;
+  names: string[];
+  fixed: boolean;
+}
+export interface BootTime {
+  summary: string | null;
+  slowest: { unit: string; time: string }[];
+}
+
 export interface UserAccount {
+  /** YYYY-MM-DD after which the account can't sign in. */
+  expires?: string | null;
   name: string;
   uid: number;
   gid: number;
@@ -833,6 +864,8 @@ export type UserChange =
   | { type: "groups"; groups: string[] }
   | { type: "shell"; shell: string }
   | { type: "fullName"; fullName: string }
+  | { type: "expire"; date: string | null }
+  | { type: "forcePasswordChange" }
   | { type: "lock" }
   | { type: "unlock" }
   | { type: "password"; mustChange: boolean }
@@ -1669,6 +1702,7 @@ export const api = {
   /** Start or stop recording an open terminal (output only). */
   terminalRecord: (terminalId: string, on: boolean) => invoke<void>("terminal_record", { terminalId, on }),
   /** tmux sessions on the server, to reattach (root's for root terminals). */
+  terminalLimit: (sessionId: string) => invoke<number>("terminal_limit", { sessionId }),
   tmuxSessions: (sessionId: string, root: boolean) => invoke<TmuxSession[]>("tmux_sessions", { sessionId, root }),
   terminalWrite: (terminalId: string, data: string) => invoke<void>("terminal_write", { terminalId, data }),
   terminalResize: (terminalId: string, cols: number, rows: number) => invoke<void>("terminal_resize", { terminalId, cols, rows }),
@@ -1785,6 +1819,14 @@ export const api = {
   notesSave: (profileId: string, text: string) => invoke<void>("notes_save", { profileId, text }),
   connections: (sessionId: string) => invoke<Connections>("connections", { sessionId }),
   blockPort: (sessionId: string, port: number, protocol: string, block: boolean) => invoke<void>("block_port", { sessionId, port, protocol, block }),
+  keyAudit: (sessionId: string) => invoke<KeyAudit>("key_audit", { sessionId }),
+  removeUserKey: (sessionId: string, user: string, line: string, force = false) => invoke<KeyAudit>("remove_user_key", { sessionId, user, line, force }),
+  packageHolds: (sessionId: string) => invoke<Holds>("package_holds", { sessionId }),
+  holdPackage: (sessionId: string, name: string, hold: boolean) => invoke<Holds>("hold_package", { sessionId, name, hold }),
+  hostEntries: (sessionId: string) => invoke<HostEntry[]>("host_entries", { sessionId }),
+  addHostEntry: (sessionId: string, address: string, names: string) => invoke<HostEntry[]>("add_host_entry", { sessionId, address, names }),
+  removeHostEntry: (sessionId: string, line: string) => invoke<HostEntry[]>("remove_host_entry", { sessionId, line }),
+  bootTime: (sessionId: string) => invoke<BootTime>("boot_time", { sessionId }),
   sudoRules: (sessionId: string) => invoke<SudoReport>("sudo_rules", { sessionId }),
   setSudoRule: (sessionId: string, rule: { who: string; noPassword: boolean; commands: string[] }, force = false) => invoke<SudoReport>("set_sudo_rule", { sessionId, rule, force }),
   removeSudoRule: (sessionId: string, file: string, force = false) => invoke<SudoReport>("remove_sudo_rule", { sessionId, file, force }),

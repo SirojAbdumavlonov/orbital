@@ -1606,6 +1606,11 @@ pub async fn reboot_server(engine: Eng<'_>, session_id: String) -> R<()> {
 }
 
 #[tauri::command]
+pub async fn terminal_limit(engine: Eng<'_>, session_id: String) -> R<usize> {
+    engine.terminal_limit(&session_id).await
+}
+
+#[tauri::command]
 pub async fn tmux_sessions(engine: Eng<'_>, session_id: String, root: bool) -> R<Vec<orbital_core::terminal::TmuxSession>> {
     engine.tmux_sessions(&session_id, root).await
 }
@@ -2177,4 +2182,55 @@ pub async fn explain_preview(engine: Eng<'_>, subject: orbital_core::explain::Su
 #[tauri::command]
 pub async fn explain(engine: Eng<'_>, text: String, progress: Channel<ProgressEvent>) -> R<orbital_core::explain::Explanation> {
     progress::run_job(progress.id(), sink(progress), engine.explain(&text)).await
+}
+
+#[tauri::command]
+pub async fn key_audit(engine: Eng<'_>, session_id: String) -> R<orbital_core::keyaudit::KeyAudit> {
+    engine.key_audit(&session_id).await
+}
+
+#[tauri::command]
+pub async fn remove_user_key(
+    engine: Eng<'_>,
+    session_id: String,
+    user: String,
+    line: String,
+    force: bool,
+) -> R<orbital_core::keyaudit::KeyAudit> {
+    engine.remove_user_key(&session_id, &user, &line, force).await
+}
+
+#[tauri::command]
+pub async fn package_holds(engine: Eng<'_>, session_id: String) -> R<orbital_core::packages::Holds> {
+    engine.package_holds(&session_id).await
+}
+
+#[tauri::command]
+pub async fn hold_package(engine: Eng<'_>, session_id: String, name: String, hold: bool) -> R<orbital_core::packages::Holds> {
+    engine.hold_package(&session_id, &name, hold).await
+}
+
+#[tauri::command]
+pub async fn host_entries(engine: Eng<'_>, session_id: String) -> R<Vec<orbital_core::system::HostEntry>> {
+    engine.host_entries(&session_id).await
+}
+
+#[tauri::command]
+pub async fn add_host_entry(
+    engine: Eng<'_>,
+    session_id: String,
+    address: String,
+    names: String,
+) -> R<Vec<orbital_core::system::HostEntry>> {
+    engine.add_host_entry(&session_id, &address, &names).await
+}
+
+#[tauri::command]
+pub async fn remove_host_entry(engine: Eng<'_>, session_id: String, line: String) -> R<Vec<orbital_core::system::HostEntry>> {
+    engine.remove_host_entry(&session_id, &line).await
+}
+
+#[tauri::command]
+pub async fn boot_time(engine: Eng<'_>, session_id: String) -> R<orbital_core::system::BootTime> {
+    engine.boot_time(&session_id).await
 }

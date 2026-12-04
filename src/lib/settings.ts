@@ -70,6 +70,9 @@ export interface Settings {
   terminalCursorBlink: boolean;
   terminalTheme: TermThemeName;
   terminalText: TermText;
+  /** In a dark app, draw on the app's background rather than the theme's. */
+  terminalBackground: "app" | "theme";
+  terminalHighlight: boolean;
   /** Lines a terminal keeps to scroll back through. */
   terminalScrollback: number;
   /** Spaces a tab stands for in the editor, when the file doesn't say. */
@@ -126,6 +129,8 @@ const DEFAULTS: Settings = {
   terminalCursorBlink: true,
   terminalTheme: "orbital",
   terminalText: "theme",
+  terminalBackground: "app",
+  terminalHighlight: true,
   terminalScrollback: 10000,
   editorTabSize: 4,
   editorWhitespace: "boundary",
@@ -150,6 +155,7 @@ const CHOICES: Partial<Record<keyof Settings, readonly unknown[]>> = {
   terminalCursor: ["block", "bar", "underline"],
   terminalTheme: TERM_THEME_NAMES,
   terminalText: TERM_TEXT.map((t) => t.id),
+  terminalBackground: ["app", "theme"],
   editorWhitespace: ["all", "trailing", "boundary", "none"],
   clock: ["system", "12", "24"],
   uiFont: ["plex", "system"],

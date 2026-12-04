@@ -2547,7 +2547,11 @@ impl Engine {
             return Err(self.refused(&s, &action, name, Error::NotFound(format!("no user {name:?} on this server"))));
         }
         if let Some(reason) = users::lockout_reason(name, &s.profile.username, &change, report.admin_group.as_deref()) {
-            let hard = matches!(change, UserChange::Delete { .. } | UserChange::Lock);
+            let hard = matches!(
+                change,
+                UserChange::Delete { .. } | UserChange::Lock | UserChange::ForcePasswordChange
+            ) || matches!(&change, UserChange::Expire { date: Some(d) } if *d <= chrono::Local::now().format("%Y-%m-%d").to_string())
+                || name == "root";
             if hard || !force {
                 let e = Error::PreflightFailed {
                     check: "your access".into(),
@@ -4055,6 +4059,7 @@ impl Engine {
         F: Fn(TermEvent) + Send + Sync + 'static,
     {
         let s = self.session(sid).await?;
+        let limit = s.terminal_limit().await;
         let open = self
             .terminals
             .lock()
@@ -4062,10 +4067,9 @@ impl Engine {
             .values()
             .filter(|(on, t)| on == sid && !t.ended())
             .count();
-        if open >= crate::terminal::MAX_TERMINALS {
+        if open >= limit {
             return Err(Error::InvalidInput(format!(
-                "{} terminals are already open on this server, the most one connection can carry. Close one, or use tmux windows inside a terminal.",
-                crate::terminal::MAX_TERMINALS
+                "{limit} terminals are already open on this server, the most its MaxSessions setting leaves room for. Close one, or use tmux windows inside a terminal."
             )));
         }
         let root = as_root && s.terminal_root_available();
@@ -4097,6 +4101,11 @@ impl Engine {
         crate::recording::register(&id, tap);
         self.terminals.lock().await.insert(id.clone(), (sid.to_string(), Arc::new(t)));
         Ok(id)
+    }
+
+    /// How many terminals this connection may hold. Read-only.
+    pub async fn terminal_limit(&self, sid: &str) -> Result<usize> {
+        Ok(self.session(sid).await?.terminal_limit().await)
     }
 
     /// tmux sessions on the server, to reattach (root's for root terminals). Read-only.

@@ -1,4 +1,4 @@
-import { Bell, BellOff, FileInput, Loader2, NotebookPen, Plus, FileText, Video } from "lucide-react";
+import { Bell, BellOff, FileInput, Loader2, NotebookPen, Plus, FileText } from "lucide-react";
 import { useEffect, useState } from "react";
 import { isSsh, SessionState, useStore } from "../store";
 import { Profile } from "../lib/api";
@@ -10,13 +10,15 @@ import { CompareServers } from "./CompareChart";
 import { FleetReportDialog } from "./FleetReport";
 import { certText, updatesText, useFleet } from "../lib/fleet";
 import { noteName, useNotes } from "../lib/notes";
-import { Sparkline } from "./ui";
+import { Animated, Sparkline } from "./ui";
+import { useSettings } from "../lib/settings";
 import { duration, relativeTime } from "../lib/format";
 // Bundled with the code (not fetched from /logo.svg), so it shows however the page is served.
 import logo from "../assets/logo.svg";
 import { useOfferSshImport } from "../lib/sshImportable";
 import logoLight from "../assets/logo-light.svg";
 import { WhatsNewCard } from "./WhatsNew";
+import { HomeSummary } from "./HomeSummary";
 import { GettingStarted } from "./GettingStarted";
 
 export function Welcome() {
@@ -25,17 +27,21 @@ export function Welcome() {
   return (
     <div className="welcome drag" data-tauri-drag-region>
       <div className={`welcome-inner ${profiles.length ? "with-overview" : ""}`} style={{ WebkitAppRegion: "no-drag" } as any}>
-        <img className="welcome-logo logo-dark" src={logo} width={56} height={56} alt="Orbital" />
-        <img className="welcome-logo logo-light" src={logoLight} width={56} height={56} alt="Orbital" />
-        <h1>{profiles.length ? "Pick a server to open" : "Add your first server"}</h1>
-        <p>
-          Browse and edit files, restart services, manage containers and open a shell — over one SSH connection,
-          with every change written to a tamper-evident activity log.
-        </p>
-        <div className="welcome-actions">
-          <button className="btn primary" onClick={() => setEditing("new")}><Plus size={14} /> Add server</button>
-          {offerImport && <button className="btn" onClick={() => setImportingSsh(true)}><FileInput size={14} /> Import from ~/.ssh/config</button>}
-          <button className="btn" title="Replay what recorded terminals showed" onClick={() => useStore.getState().setGlobalView("recordings")}><Video size={14} /> Terminal recordings</button>
+        <div className="welcome-head">
+          <img className="welcome-logo logo-dark" src={logo} width={56} height={56} alt="Orbital" />
+          <img className="welcome-logo logo-light" src={logoLight} width={56} height={56} alt="Orbital" />
+          <h1>{profiles.length ? "Pick a server to open" : "Add your first server"}</h1>
+          {/* What Orbital does is for a first visit; later the servers come first. */}
+          {!profiles.length && (
+            <p>
+              Browse and edit files, restart services, manage containers and open a shell — over one SSH connection,
+              with every change written to a tamper-evident activity log.
+            </p>
+          )}
+          <div className="welcome-actions">
+            <button className="btn primary" onClick={() => setEditing("new")}><Plus size={14} /> Add server</button>
+            {offerImport && <button className="btn" onClick={() => setImportingSsh(true)}><FileInput size={14} /> Import from ~/.ssh/config</button>}
+          </div>
         </div>
         <GettingStarted />
         {profiles.length > 0 && <Overview />}
@@ -61,9 +67,10 @@ function Overview() {
         <button className="btn ghost" title="All servers in one table, to save as CSV or Markdown" onClick={() => setReport(true)}><FileText size={13} /> Report…</button>
         <RangePicker />
       </div>
-      <div className="overview-grid">
+      <HomeSummary list={list} live={live} />
+      <Animated className="overview-grid">
         {list.map((p) => <ServerCard key={p.id} p={p} s={live[p.id]} />)}
-      </div>
+      </Animated>
       <CompareServers profiles={list} />
       {report && <FleetReportDialog onClose={() => setReport(false)} />}
     </div>
@@ -78,6 +85,7 @@ function ServerCard({ p, s }: { p: Profile; s?: SessionState }) {
   useEffect(() => { void useNotes.getState().load(p.id).catch(() => {}); }, [p.id]);
   const notes = (kept ?? []).filter((n) => n.title.trim() || n.text.trim());
   const m = s?.metrics[s.metrics.length - 1];
+  const th = useSettings((x) => x.thresholds);
   const disk = m?.disks.filter((d) => d.totalBytes > 64 * 1024 * 1024 && !/^(tmpfs|devtmpfs|overlay|squashfs)$/.test(d.fsType)).sort((a, b) => b.usedPercent - a.usedPercent)[0];
   const mem = m && m.memTotal ? Math.round(((m.memTotal - m.memAvailable) / m.memTotal) * 100) : null;
   const level = s ? h.level : "off";
@@ -111,9 +119,9 @@ function ServerCard({ p, s }: { p: Profile; s?: SessionState }) {
       <span className="mono faint server-card-addr">{p.protocol === "s3" ? p.host : `${p.username}@${p.host}`}</span>
       {s && isSsh(s) && m ? (
         <div className="server-card-stats">
-          <span><small>CPU</small>{m.cpuPercent === null ? "…" : `${Math.round(m.cpuPercent)}%`}</span>
-          <span><small>Memory</small>{mem === null ? "…" : `${mem}%`}</span>
-          <span><small>Disk{disk ? ` ${disk.mount}` : ""}</small>{disk ? `${Math.round(disk.usedPercent)}%` : "…"}</span>
+          <span><small>CPU</small>{m.cpuPercent === null ? "…" : `${Math.round(m.cpuPercent)}%`}<Meter value={m.cpuPercent} /></span>
+          <span><small>Memory</small>{mem === null ? "…" : `${mem}%`}<Meter value={mem} warn={th.memWarn} bad={th.memBad} /></span>
+          <span><small>Disk{disk ? ` ${disk.mount}` : ""}</small>{disk ? `${Math.round(disk.usedPercent)}%` : "…"}<Meter value={disk?.usedPercent ?? null} warn={th.diskWarn} bad={th.diskBad} /></span>
           <span><small>Up</small>{duration(m.uptimeSecs)}</span>
         </div>
       ) : (
@@ -154,6 +162,13 @@ function ServerCard({ p, s }: { p: Profile; s?: SessionState }) {
       )}
     </button>
   );
+}
+
+/** A thin bar under a number, in the health colours once it passes your thresholds. */
+function Meter({ value, warn, bad }: { value: number | null; warn?: number; bad?: number }) {
+  const v = Math.min(100, Math.max(0, value ?? 0));
+  const tone = bad !== undefined && v >= bad ? "bad" : warn !== undefined && v >= warn ? "warn" : "";
+  return <i className={`meter ${tone}`} aria-hidden="true"><i style={{ transform: `scaleX(${v / 100})` }} /></i>;
 }
 
 const when = (p: Profile) => (p.lastConnectedAt ? Date.parse(p.lastConnectedAt) : 0);

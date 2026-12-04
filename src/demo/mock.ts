@@ -601,6 +601,15 @@ const haproxy = () => ({ configFile: "/etc/haproxy/haproxy.cfg", testOk: true, t
     { kind: "backend", name: "api", line: 33, binds: [], mode: "http", balance: "leastconn", defaultBackend: null, useBackends: [], status: "UP", servers: ["api1", "api2"].map((n, i) => ({ name: n, address: `10.0.0.2${i + 1}:8081`, options: "check inter 2s", status: haState[`api/${n}`], sessions: haState[`api/${n}`] === "UP" ? 7 : 0, check: haState[`api/${n}`] === "UP" ? "L7OK" : "L4CON" })) },
   ] });
 const groups = [["sudo", 27, ["deploy"]], ["docker", 998, ["deploy", "anna"]], ["www-data", 33, ["deploy"]], ["adm", 4, ["syslog"]], ["systemd-journal", 101, []], ["deploy", 1000, []], ["anna", 1001, []], ["ci", 1002, []], ["users", 100, []], ["plugdev", 46, []]].map(([name, gid, members]) => ({ name, gid, members }));
+const demoKey = (user: string, comment: string, extra: { weak?: string; also?: string[]; options?: string } = {}) => ({ user, line: `ssh-ed25519 AAAA${user}${comment} ${comment}`, algorithm: "ssh-ed25519", comment, fingerprint: `SHA256:${btoa(user + comment).replace(/=/g, "").padEnd(43, "q").slice(0, 43)}`, options: extra.options ?? null, weak: extra.weak ?? null, also: extra.also ?? [] });
+let demoUserKeys = [demoKey("root", "alex@laptop", { also: ["deploy"] }), demoKey("deploy", "alex@laptop", { also: ["root"] }), demoKey("deploy", "ci-runner", { options: "no-pty" }), demoKey("anna", "anna@old-pc", { weak: "only 1024 bits" })];
+const demoHolds = new Set<string>();
+let demoHosts = [
+  { line: "127.0.0.1 localhost", address: "127.0.0.1", names: ["localhost"], fixed: true },
+  { line: "127.0.1.1 prod-web-01", address: "127.0.1.1", names: ["prod-web-01"], fixed: true },
+  { line: "10.0.4.21 db db.internal", address: "10.0.4.21", names: ["db", "db.internal"], fixed: false },
+];
+
 let users: any[] = [
   { name: "root", uid: 0, gid: 0, primaryGroup: "root", groups: [], fullName: "root", home: "/root", shell: "/bin/bash", system: false, admin: true, passwordStatus: "L", passwordChanged: "2026-10-01", sshKeys: 1, canLogin: true },
   { name: "deploy", uid: 1000, gid: 1000, primaryGroup: "deploy", groups: ["sudo", "docker", "www-data"], fullName: "Deploy", home: "/home/deploy", shell: "/bin/bash", system: false, admin: true, passwordStatus: "P", passwordChanged: "2026-11-01", sshKeys: 2, canLogin: true },
@@ -1532,6 +1541,7 @@ export function install() {
       case "agent_test": await new Promise((r) => setTimeout(r, 900)); if (!agent.owner) throw { kind: "Other", message: "not paired yet: make a pairing code and send it to the bot first" }; agentLog.push({ time: new Date().toISOString().slice(0, 19), event: "test_message" }); return agent.owner;
       case "agent_set_daily": agent.dailyReport = args.time; return null;
       case "agent_remove": Object.assign(agent, { installed: false, running: false, owner: null }); agentLog.length = 0; return null;
+      case "terminal_limit": return 7;
       case "tmux_sessions": return [{ name: "orbital-1", windows: 2, attached: false, created: Math.floor(Date.now() / 1000) - 3 * 3600 }, { name: "deploy", windows: 1, attached: false, created: Math.floor(Date.now() / 1000) - 86400 }];
       case "cleanup_scan": return cleanupItems();
       case "cleanup_run":
@@ -1562,6 +1572,22 @@ export function install() {
       case "apache_site": apacheSites = apacheSites.map((x) => (x.name === args.name ? { ...x, enabled: args.enable } : x)); return apache();
       case "haproxy_status": return haproxy();
       case "haproxy_server_state": haState[`${args.backend}/${args.server}`] = args.state === "ready" ? "UP" : args.state === "drain" ? "DRAIN" : "MAINT"; return haproxy();
+      case "key_audit": case "remove_user_key": {
+        await new Promise((r) => setTimeout(r, 300));
+        if (cmd === "remove_user_key") demoUserKeys = demoUserKeys.filter((k) => !(k.user === args.user && k.line === args.line));
+        return { complete: true, keys: demoUserKeys };
+      }
+      case "package_holds": return { supported: true, names: [...demoHolds] };
+      case "hold_package": { if (args.hold) demoHolds.add(args.name); else demoHolds.delete(args.name); return { supported: true, names: [...demoHolds] }; }
+      case "host_entries": return demoHosts;
+      case "add_host_entry": {
+        if (!/^[0-9a-f.:]+$/i.test(args.address.trim())) throw { kind: "InvalidInput", message: `"${args.address}" isn't an IP address` };
+        const names = args.names.trim().split(/\s+/);
+        demoHosts = [...demoHosts, { line: `${args.address.trim()} ${names.join(" ")}`, address: args.address.trim(), names, fixed: false }];
+        return demoHosts;
+      }
+      case "remove_host_entry": demoHosts = demoHosts.filter((h) => h.line !== args.line); return demoHosts;
+      case "boot_time": return { summary: "3.412s (kernel) + 38.204s (userspace) = 41.616s", slowest: [{ unit: "cloud-init.service", time: "14.820s" }, { unit: "docker.service", time: "6.113s" }, { unit: "postgresql@16-main.service", time: "3.902s" }, { unit: "snapd.service", time: "1.488s" }, { unit: "nginx.service", time: "412ms" }] };
       case "list_users": return usersReport();
       case "create_user": {
         const u = args.user;
@@ -1579,6 +1605,7 @@ export function install() {
           ...(c.type === "shell" ? { shell: c.shell } : {}),
           ...(c.type === "lock" ? { passwordStatus: "L", sshKeys: null } : {}),
           ...(c.type === "unlock" ? { passwordStatus: "P" } : {}),
+          ...(c.type === "expire" ? { expires: c.date } : {}),
           ...(c.type === "password" ? { passwordStatus: "P", passwordChanged: "2026-11-15" } : {}),
           ...(c.type === "addKey" ? { sshKeys: (u.sshKeys ?? 0) + 1 } : {}),
         });

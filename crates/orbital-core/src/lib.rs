@@ -34,6 +34,7 @@ pub mod history;
 pub mod images;
 pub mod install;
 pub mod kernel;
+pub mod keyaudit;
 pub mod known_hosts;
 pub mod limits;
 pub mod logins;

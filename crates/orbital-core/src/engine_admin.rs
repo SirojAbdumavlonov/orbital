@@ -4,7 +4,10 @@
 
 use super::*;
 use crate::autoupdate::{self as au, AutoSettings, AutoUpdates};
+use crate::keyaudit::{self, KeyAudit};
+use crate::packages::{self, Holds};
 use crate::sudoers::{self, SudoReport, SudoRule};
+use crate::system::{self, BootTime, HostEntry};
 
 const SHORT: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -139,5 +142,104 @@ impl Engine {
 
     pub async fn net_info(&self, sid: &str) -> Result<crate::netinfo::NetInfo> {
         self.session(sid).await?.net_info().await
+    }
+
+    // ---------- everyone's SSH keys ----------
+
+    pub async fn key_audit(&self, sid: &str) -> Result<KeyAudit> {
+        self.session(sid).await?.key_audit().await
+    }
+
+    /// Take one key out of an account's authorized_keys. For the account
+    /// Orbital signs in as, the same lock-out check as removing your own key.
+    pub async fn remove_user_key(&self, sid: &str, user: &str, line: &str, force: bool) -> Result<KeyAudit> {
+        let s = self.session(sid).await?;
+        if user == s.profile.username {
+            self.remove_authorized_key(sid, line, force).await?;
+            return s.key_audit().await;
+        }
+        const ACTION: &str = "sshkey.revoke";
+        let refuse = |e: Error| self.refused(&s, ACTION, user, e);
+        let cmd = keyaudit::remove_script(user).map_err(refuse)?;
+        let input = keyaudit::line_input(line).map_err(refuse)?;
+        let found = s.key_audit().await.map_err(refuse)?;
+        let Some(key) = found.keys.iter().find(|k| k.user == user && k.line == line) else {
+            return Err(refuse(Error::NotFound("that key isn't there any more: read the list again".into())));
+        };
+        let target = format!("{user}: {} {}", key.fingerprint.as_deref().unwrap_or("?"), key.comment);
+        let sent = s.privileged_command(&cmd);
+        match s.exec_privileged_with(&cmd, Some(&input), SHORT).await {
+            Ok(o) => {
+                self.record_exec(&s, Category::Security, ACTION, target.trim(), &sent, &o);
+                o.check()?;
+            }
+            Err(e) => {
+                self.record_error(&s, Category::Security, ACTION, target.trim(), Some(sent), &e);
+                return Err(e);
+            }
+        }
+        s.key_audit().await
+    }
+
+    // ---------- held packages ----------
+
+    pub async fn package_holds(&self, sid: &str) -> Result<Holds> {
+        let s = self.session(sid).await?;
+        if s.package_manager().await? != crate::updates::PackageManager::Apt {
+            return Ok(Holds::default());
+        }
+        let o = s.exec(packages::HOLDS_COMMAND).await?;
+        Ok(Holds {
+            supported: o.ok(),
+            names: packages::parse_holds(&o.stdout),
+        })
+    }
+
+    /// Keep a package at its version (or let it be upgraded again).
+    pub async fn hold_package(&self, sid: &str, name: &str, hold: bool) -> Result<Holds> {
+        let s = self.session(sid).await?;
+        let action = if hold { "package.hold" } else { "package.unhold" };
+        let cmd = packages::hold_command(name, hold).map_err(|e| self.refused_as(&s, Category::Command, action, name, e))?;
+        self.system_exec(&s, action, name, &cmd, SHORT).await?.check()?;
+        self.package_holds(sid).await
+    }
+
+    // ---------- /etc/hosts and boot time ----------
+
+    pub async fn host_entries(&self, sid: &str) -> Result<Vec<HostEntry>> {
+        let o = self.session(sid).await?.exec(system::HOSTS_READ).await?.check()?;
+        Ok(system::parse_hosts(&o.stdout))
+    }
+
+    pub async fn add_host_entry(&self, sid: &str, address: &str, names: &str) -> Result<Vec<HostEntry>> {
+        let s = self.session(sid).await?;
+        const ACTION: &str = "system.hosts.add";
+        let line = system::hosts_line(address, names).map_err(|e| self.refused_as(&s, Category::Config, ACTION, address, e))?;
+        let input = format!("{line}\n");
+        self.system_exec_with(&s, ACTION, &line, system::HOSTS_ADD, Some(input.as_bytes()), SHORT)
+            .await?
+            .check()?;
+        self.host_entries(sid).await
+    }
+
+    /// Remove one line. The server's own names and localhost stay.
+    pub async fn remove_host_entry(&self, sid: &str, line: &str) -> Result<Vec<HostEntry>> {
+        let s = self.session(sid).await?;
+        const ACTION: &str = "system.hosts.remove";
+        let entries = self.host_entries(sid).await?;
+        let Some(entry) = entries.iter().find(|e| e.line == line && !e.fixed) else {
+            let e = Error::InvalidInput("that line can't be removed here: the server needs it, or the file changed".into());
+            return Err(self.refused_as(&s, Category::Config, ACTION, line, e));
+        };
+        let input = format!("{}\n", entry.line);
+        self.system_exec_with(&s, ACTION, &entry.line, system::HOSTS_REMOVE, Some(input.as_bytes()), SHORT)
+            .await?
+            .check()?;
+        self.host_entries(sid).await
+    }
+
+    pub async fn boot_time(&self, sid: &str) -> Result<BootTime> {
+        let o = self.session(sid).await?.exec(system::BOOT_SCRIPT).await?;
+        Ok(system::parse_boot(&o.stdout))
     }
 }

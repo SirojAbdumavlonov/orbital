@@ -1,5 +1,5 @@
 import { save } from "@tauri-apps/plugin-dialog";
-import { Download, RefreshCw, Search, ShieldAlert, ShieldCheck, Video } from "lucide-react";
+import { ChevronDown, Download, RefreshCw, Search, ShieldAlert, ShieldCheck, Video } from "lucide-react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { api, asApiError, AuditCategory, AuditEvent } from "../lib/api";
 import { useStore } from "../store";
@@ -11,6 +11,38 @@ const CAT_LABEL: Record<string, string> = {
   all: "All", config: "Config", file: "Files", service: "Services", docker: "Docker", command: "Commands",
   terminal: "Terminal", connection: "Sessions", security: "Security", dns: "DNS", uptime: "Uptime", notify: "Alerts sent",
 };
+
+const FORMATS = [
+  { format: "csv", name: "CSV", hint: "For spreadsheets" },
+  { format: "json", name: "JSON", hint: "For scripts; keeps every field" },
+] as const;
+
+function ExportMenu({ onPick }: { onPick: (format: "csv" | "json") => void }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("mousedown", away);
+    window.addEventListener("keydown", esc);
+    return () => { window.removeEventListener("mousedown", away); window.removeEventListener("keydown", esc); };
+  }, [open]);
+  return (
+    <div className="menu-anchor" ref={box}>
+      <button className="btn" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}><Download size={13} /> Export <ChevronDown size={12} /></button>
+      {open && (
+        <div className="menu flip export-menu" role="menu">
+          {FORMATS.map((f) => (
+            <button key={f.format} role="menuitem" className="menu-item" onClick={() => { setOpen(false); onPick(f.format); }}>
+              <span className="menu-name">{f.name}<small>{f.hint}</small></span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function ActivityView({ profileId }: { profileId?: string }) {
   const toast = useStore((x) => x.toast);
@@ -71,8 +103,7 @@ export function ActivityView({ profileId }: { profileId?: string }) {
           : <span className="badge bad"><ShieldAlert size={12} /> Log altered at entry #{verify.firstBrokenSeq}</span>)}
         <button className="btn" title="Replay what recorded terminals showed" onClick={() => useStore.getState().setGlobalView("recordings")}><Video size={13} /> Terminal recordings</button>
         <button className="btn" onClick={() => api.auditVerify().then(setVerify)}>Verify</button>
-        <button className="btn" onClick={() => exportLog("csv")}><Download size={13} /> CSV</button>
-        <button className="btn" onClick={() => exportLog("json")}><Download size={13} /> JSON</button>
+        <ExportMenu onPick={exportLog} />
         <button className="icon-btn" aria-label="Refresh" onClick={load}><RefreshCw size={14} /></button>
       </div>
       <div className="scroll">

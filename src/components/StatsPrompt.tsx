@@ -1,7 +1,7 @@
 import { BarChart3 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { create } from "zustand";
-import { needsNotice, STATS_WHAT, useStats } from "../lib/stats";
+import { needsNotice, useStats } from "../lib/stats";
 import { isDemoSite } from "../lib/platform";
 import { Modal } from "./ui";
 
@@ -43,9 +43,8 @@ export function StatsPrompt() {
       <div className="stats-ask">
         <BarChart3 size={22} />
         <div>
-          <p>It helps us see how many people use Orbital and what goes wrong. Nothing about your servers leaves this computer.</p>
-          <p className="faint">{STATS_WHAT}</p>
-          <p className="faint">You can turn this off any time in Settings → Privacy. Nothing has been sent yet.</p>
+          <p>App version, OS, and usage and error counts. Never server names, addresses or anything you type.</p>
+          <p className="faint">You can turn this off in Settings → Privacy.</p>
         </div>
       </div>
     </Modal>

@@ -73,3 +73,15 @@ describe("text contrast", () => {
     expect(css.match(/(?<![-\w])color: var\(--amber\)/g)).toBeNull();
   });
 });
+
+describe("terminal backgrounds", () => {
+  it("match the app's dark styles", () => {
+    const themes = readFileSync("src/lib/termThemes.ts", "utf8");
+    const list = themes.match(/APP_TERM_BG = \{([^}]*)\}/)[1];
+    for (const [, style, colour] of list.matchAll(/(\w+): "(#\w{6})"/g)) {
+      const selector = style === "orbital" ? ":root {" : `:root[data-dark="${style}"]`;
+      const at = css.indexOf(selector);
+      expect(css.slice(at, css.indexOf("}", at)), style).toContain(`--term-bg: ${colour};`);
+    }
+  });
+});

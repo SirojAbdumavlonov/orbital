@@ -3,6 +3,8 @@ import { useEffect, useMemo, useState } from "react";
 import { confirm, Modal, Rows } from "../components/ui";
 import { api, asApiError, AuthorizedKey, AuthorizedKeys, LocalKey } from "../lib/api";
 import { useRemote, withSafetyOverride } from "../lib/remote";
+import { useKept } from "../lib/kept";
+import { KeyAuditList } from "./KeyAudit";
 import { isSsh, SessionState, useStore } from "../store";
 
 const short = (fp: string | null) => (fp ? `${fp.slice(0, 19)}…${fp.slice(-6)}` : "can't be read");
@@ -203,9 +205,25 @@ export function SshKeysView({ s }: { s: SessionState }) {
     }
   }
 
+  const [mode, setMode] = useKept<"mine" | "all">(`${sid}:keys:mode`, "mine");
+  const modes = (
+    <div className="segmented">
+      <button className={mode === "mine" ? "on" : ""} onClick={() => setMode("mine")}>This account</button>
+      <button className={mode === "all" ? "on" : ""} onClick={() => setMode("all")}>All accounts</button>
+    </div>
+  );
+
+  if (mode === "all") return (
+    <div className="view">
+      <div className="toolbar">{modes}</div>
+      <KeyAuditList s={s} />
+    </div>
+  );
+
   return (
     <div className="view">
       <div className="toolbar">
+        {modes}
         <span className="muted">Keys that can sign in as <b className="mono">{data?.user ?? s.profile.username}</b></span>
         <span className="spacer" />
         <button className="btn primary" disabled={!data} onClick={() => setAdding(true)}><Plus size={13} /> Allow a key</button>

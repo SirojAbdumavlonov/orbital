@@ -240,6 +240,143 @@ pub fn ntp_hint(out: &str) -> Option<&'static str> {
         .then_some("no time-sync program is installed: add chrony from the \"+\" menu (You may try), then turn this on")
 }
 
+// ---------- /etc/hosts ----------
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostEntry {
+    /// The line as it is in the file (used to remove it).
+    pub line: String,
+    pub address: String,
+    pub names: Vec<String>,
+    /// Needed by the server itself: localhost, IPv6 basics and its own name.
+    pub fixed: bool,
+}
+
+/// The name on the first line, then the file.
+pub const HOSTS_READ: &str = "hostname 2>/dev/null || cat /etc/hostname; cat /etc/hosts";
+
+pub fn parse_hosts(out: &str) -> Vec<HostEntry> {
+    let mut lines = out.lines();
+    let own = lines.next().unwrap_or_default().trim().to_ascii_lowercase();
+    let short = own.split('.').next().unwrap_or_default().to_string();
+    lines
+        .filter_map(|line| {
+            let mut words = line.split('#').next()?.split_whitespace();
+            let address = words.next()?.to_string();
+            let names: Vec<String> = words.map(String::from).collect();
+            if names.is_empty() {
+                return None;
+            }
+            let fixed = names.iter().any(|n| {
+                let n = n.to_ascii_lowercase();
+                n == "localhost" || n.starts_with("ip6-") || n == own || n == short
+            });
+            Some(HostEntry {
+                line: line.to_string(),
+                address,
+                names,
+                fixed,
+            })
+        })
+        .collect()
+}
+
+/// The new line for an address and its names, checked.
+pub fn hosts_line(address: &str, names: &str) -> Result<String> {
+    let address: std::net::IpAddr = address
+        .trim()
+        .parse()
+        .map_err(|_| Error::InvalidInput(format!("{:?} isn't an IP address", address.trim())))?;
+    let names: Vec<String> = names.split_whitespace().map(validate_hostname).collect::<Result<_>>()?;
+    if names.is_empty() || names.len() > 10 {
+        return Err(Error::InvalidInput("give one to ten names".into()));
+    }
+    Ok(format!("{address} {}", names.join(" ")))
+}
+
+/// Appends the line read from stdin. `cat >>` keeps a bind-mounted file working.
+pub const HOSTS_ADD: &str = r#"set -e
+IFS= read -r line
+[ -z "$(tail -c 1 /etc/hosts)" ] || echo >> /etc/hosts
+printf '%s\n' "$line" >> /etc/hosts"#;
+
+/// Removes the line read from stdin; exit 4 when it isn't there any more.
+pub const HOSTS_REMOVE: &str = r#"set -e
+IFS= read -r line
+grep -qxF -- "$line" /etc/hosts || { echo "that line is no longer in /etc/hosts: reload"; exit 4; }
+t=$(mktemp)
+grep -vxF -- "$line" /etc/hosts > "$t" || true
+cat "$t" > /etc/hosts
+rm -f "$t""#;
+
+// ---------- boot time ----------
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BootUnit {
+    pub unit: String,
+    /// As systemd writes it, e.g. `1min 2.5s`.
+    pub time: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BootTime {
+    /// "Startup finished in …"; `None` without systemd.
+    pub summary: Option<String>,
+    pub slowest: Vec<BootUnit>,
+}
+
+pub const BOOT_SCRIPT: &str = "export LC_ALL=C; systemd-analyze time 2>/dev/null | head -1; echo @@blame; systemd-analyze blame --no-pager 2>/dev/null | head -n 10; true";
+
+pub fn parse_boot(out: &str) -> BootTime {
+    let (head, blame) = out.split_once("@@blame").unwrap_or((out, ""));
+    BootTime {
+        summary: head
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("Startup finished in "))
+            .map(|l| l.trim().to_string()),
+        slowest: blame
+            .lines()
+            .filter_map(|l| {
+                let (time, unit) = l.trim().rsplit_once(' ')?;
+                Some(BootUnit {
+                    unit: unit.to_string(),
+                    time: time.trim().to_string(),
+                })
+            })
+            .collect(),
+    }
+}
+
+#[cfg(test)]
+mod hosts_tests {
+    use super::*;
+
+    #[test]
+    fn reads_hosts_and_checks_new_lines() {
+        let h = parse_hosts("web-1.example.com\n127.0.0.1 localhost\n127.0.1.1 web-1.example.com web-1\n# 1.2.3.4 off\n203.0.113.7\tdb db.internal # primary\n::1 ip6-localhost ip6-loopback\n");
+        assert_eq!(h.iter().map(|e| e.fixed).collect::<Vec<_>>(), [true, true, false, true]);
+        assert_eq!(h[2].names, ["db", "db.internal"]);
+        assert_eq!(hosts_line(" 203.0.113.7 ", "DB db.internal").unwrap(), "203.0.113.7 db db.internal");
+        for (a, n) in [("db", "x"), ("203.0.113.7", ""), ("203.0.113.7", "a;b")] {
+            assert!(hosts_line(a, n).is_err(), "{a} {n}");
+        }
+    }
+
+    #[test]
+    fn reads_boot_time() {
+        let b = parse_boot(
+            "Startup finished in 3.1s (kernel) + 40s (userspace) = 43s\n@@blame\n1min 2.5s cloud-init.service\n   812ms nginx.service\n",
+        );
+        assert!(b.summary.unwrap().starts_with("3.1s"));
+        assert_eq!(b.slowest[0].time, "1min 2.5s");
+        assert_eq!(b.slowest[1].unit, "nginx.service");
+        assert_eq!(parse_boot("@@blame\n"), BootTime::default());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

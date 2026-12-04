@@ -4,6 +4,30 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+### Added
+- **Add a tab by keyboard**: arrow keys move between tools, and the one Enter opens is highlighted while you search.
+- **Everyone's SSH keys** (SSH keys → All accounts): every account's authorized keys in one list, with weak and shared ones marked, and remove from there.
+- **Account expiry** (Users): set the last day an account can sign in, or ask for a new password at its next sign-in.
+- **Held packages** (Packages): keep a package at its version, so updates leave it alone (apt).
+- **Hosts file** (System): see, add and remove the names in /etc/hosts.
+- **Boot time** (System): how long the last start took and which services were slowest.
+- **Coloured commands** (Terminal): the command, its options and its arguments are coloured as you type, in the terminal theme's colours; Settings → Terminal turns it off.
+
+### Changed
+- **Home puts your servers first**: once you have servers, the heading is one line, so they show without scrolling.
+- **Add a tab moves smoothly**: while you search, tools slide out, in and into their new place instead of jumping.
+- **Colour and motion**: each area of Add a tab has its own colour, Home's server cards show CPU, memory and disk bars, and cards lift as you point at them.
+- **Home at a glance**: servers that need attention, waiting updates, expiring certificates, uptime checks and today's changes, each a click away; it replaces the Terminal recordings button, which stays in the Terminal tab and Activity.
+- **One Export button** (Activity): choose CSV or JSON.
+- **Hints in your theme**: the message shown on hover is dark in a dark theme and light in a light one.
+- **Terminal limit follows the server**: how many terminals one connection holds now comes from the server's `MaxSessions` setting, when Orbital can read it (it needs root), and stays 7 otherwise.
+- **Terminal background follows the app**: in a dark app the terminal sits on the same background, such as Midnight; Settings → Terminal can keep the theme's own.
+- **No hover hint on files**: rows in Files no longer pop up a note; the selected file's owner and date are still shown below the list.
+- **Shorter statistics notice**: two lines, with the details in Settings → Privacy.
+
+### Fixed
+- **Notifications no longer overlap**: stacked notifications showed their text through each other; only the front one is read now, and pointing at the stack opens it.
+
 ## 1.20.0 (2026-12-04)
 
 ### Added

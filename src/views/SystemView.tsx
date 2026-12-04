@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { confirm, Skeleton } from "../components/ui";
 import { api, asApiError, RebootWhen, SystemSettings } from "../lib/api";
 import { SessionState, useStore } from "../store";
+import { BootCard, HostsCard } from "../components/SystemExtras";
 
 /** "2 s ahead", "3 min behind", or null when the clocks agree (within 2 s). */
 export function skewText(secs: number | null | undefined): string | null {
@@ -141,6 +142,10 @@ export function SystemView({ s }: { s: SessionState }) {
             </section>
 
             <RestartCard s={s} st={st} busy={busy} change={change} />
+
+            <HostsCard s={s} />
+
+            <BootCard s={s} />
           </div>
         </div>
       )}

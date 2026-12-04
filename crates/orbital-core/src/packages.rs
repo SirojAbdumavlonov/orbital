@@ -250,9 +250,42 @@ pub fn run_command(pm: PackageManager, name: &str, a: PkgAction) -> Result<Strin
     })
 }
 
+/// Packages held at their version (apt only).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Holds {
+    pub supported: bool,
+    pub names: Vec<String>,
+}
+
+pub const HOLDS_COMMAND: &str = "apt-mark showhold 2>/dev/null";
+
+pub fn hold_command(name: &str, hold: bool) -> Result<String> {
+    let n = quote(validate_name(name)?);
+    Ok(format!("apt-mark {} -- {n} 2>&1", if hold { "hold" } else { "unhold" }))
+}
+
+pub fn parse_holds(out: &str) -> Vec<String> {
+    out.lines()
+        .map(str::trim)
+        // Another architecture is listed as name:arch.
+        .filter(|l| !l.contains(char::is_whitespace))
+        .map(|l| l.split(':').next().unwrap_or(l))
+        .filter(|l| NAME.is_match(l))
+        .map(String::from)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn holds_are_read_and_named_strictly() {
+        assert_eq!(parse_holds("nginx\nlibc6:i386\n\nE: broken line\n"), ["nginx", "libc6"]);
+        assert_eq!(hold_command("nginx", true).unwrap(), "apt-mark hold -- nginx 2>&1");
+        assert!(hold_command("nginx; rm", false).is_err());
+    }
 
     #[test]
     fn lists_installed_packages() {

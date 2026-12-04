@@ -345,7 +345,7 @@ function Browser({ s }: { s: SessionState }) {
             {found && found.files.length === 0 && <div className="empty"><p>Nothing named like “{query}” in this folder or below.</p></div>}
             {found?.files.map((f) => (
               <div key={f.path} className="entry find-hit">
-                <button className="find-open" onClick={() => (f.dir ? (closeFind(), go(f.path)) : openFile(sid, f.path))} title={f.path}>
+                <button className="find-open" onClick={() => (f.dir ? (closeFind(), go(f.path)) : openFile(sid, f.path))}>
                   {f.dir ? <Folder size={15} color="var(--amber)" /> : <FileText size={15} className="faint" />}
                   <span className="n mono">{f.path.startsWith(s.cwd === "/" ? "/" : s.cwd + "/") ? f.path.slice(s.cwd === "/" ? 1 : s.cwd.length + 1) : f.path}</span>
                 </button>
@@ -365,7 +365,6 @@ function Browser({ s }: { s: SessionState }) {
             className={`entry ${e.kind === "dir" ? "dir" : ""} ${e.hidden ? "hidden" : ""} ${sel === e.path ? "sel" : ""}`}
             onClick={() => setSel(e.path)}
             onDoubleClick={() => openEntry(e)}
-            title={`${e.name}\n${ssh ? `${e.mode}  ${e.owner ?? e.uid ?? ""}:${e.group ?? e.gid ?? ""}\n` : ""}Modified ${relativeTime(e.mtime)}`}
           >
             {e.kind === "dir" ? <Folder size={15} color="var(--amber)" /> : e.kind === "symlink" ? <Link2 size={15} className="faint" /> : <FileText size={15} className="faint" />}
             <span className="n">{e.name}</span>

@@ -324,12 +324,58 @@ impl PromptFilter {
     }
 }
 
-/// Terminals one connection may hold. OpenSSH allows 10 channels per
-/// connection by default (`MaxSessions`); the rest stay free for files and
-/// everything else Orbital does on the server.
-pub const MAX_TERMINALS: usize = 7;
+/// Channels left free for files and everything else Orbital does on the server.
+const RESERVED_CHANNELS: u32 = 3;
+/// Terminals one connection may hold when the server's `MaxSessions` can't be
+/// read: OpenSSH's default of 10, less the reserved ones.
+pub const DEFAULT_TERMINALS: usize = 7;
+/// However high `MaxSessions` is set, no more than this.
+pub const MOST_TERMINALS: usize = 32;
+
+/// Terminals one connection may hold on a server with this `MaxSessions`.
+pub fn terminals_for(max_sessions: Option<u32>) -> usize {
+    match max_sessions {
+        Some(n) => (n.saturating_sub(RESERVED_CHANNELS) as usize).clamp(1, MOST_TERMINALS),
+        None => DEFAULT_TERMINALS,
+    }
+}
+
+/// Ask sshd for its effective settings for this user and address, so `Match`
+/// blocks count. Older versions want all of `user`, `host` and `addr`.
+fn max_sessions_command(user: &str, addr: Option<std::net::IpAddr>) -> String {
+    let whole = match addr {
+        Some(a) => format!("sshd -T -C {} 2>/dev/null || ", quote(&format!("user={user},host={a},addr={a}"))),
+        None => String::new(),
+    };
+    format!("PATH=\"$PATH:/usr/sbin:/sbin\"; {whole}sshd -T 2>/dev/null")
+}
+
+fn parse_max_sessions(out: &str) -> Option<u32> {
+    out.lines().find_map(|l| {
+        let (key, value) = l.trim().split_once(' ')?;
+        key.eq_ignore_ascii_case("maxsessions").then(|| value.trim().parse().ok()).flatten()
+    })
+}
 
 impl SshSession {
+    /// How many terminals this connection may hold, from the server's
+    /// `MaxSessions`. Reading it needs root; without, the default applies.
+    /// Asked once: sshd fixes the number when a connection starts.
+    pub async fn terminal_limit(&self) -> usize {
+        let ask = async {
+            let from = self.exec("printf %s \"${SSH_CONNECTION%% *}\"").await?;
+            let addr = from.stdout.trim().parse().ok();
+            let (o, _) = self.exec_inspect(&max_sessions_command(&self.profile.username, addr)).await?;
+            Ok::<_, Error>(terminals_for(parse_max_sessions(&o.stdout)))
+        };
+        // A command that failed is asked again next time.
+        self.terminal_limit
+            .get_or_try_init(|| ask)
+            .await
+            .copied()
+            .unwrap_or(DEFAULT_TERMINALS)
+    }
+
     /// Whether terminals on this connection can open as root.
     pub fn terminal_root_available(&self) -> bool {
         self.elevation_needed()
@@ -360,7 +406,14 @@ impl SshSession {
         let root_mode = (as_root && self.elevation_needed()).then_some(self.profile.sudo_mode);
         // Logged in as root already: a plain shell is root.
         let root = root_mode.is_some() || self.profile.username == "root";
-        let ch = self.handle().channel_open_session().await?;
+        let ch = match self.handle().channel_open_session().await {
+            Err(russh::Error::ChannelOpenFailure(_)) => {
+                return Err(Error::InvalidInput(
+                    "the server refused another channel on this connection (its MaxSessions setting). Close a terminal first.".into(),
+                ))
+            }
+            other => other?,
+        };
         ch.request_pty(true, "xterm-256color", cols.max(1), rows.max(1), 0, 0, &[]).await?;
         ch.set_env(true, "COLORTERM", "truecolor").await.ok();
         match launch_command(cwd.as_deref(), root_mode, launch)? {
@@ -500,6 +553,22 @@ impl SshSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_limit_follows_max_sessions() {
+        let dump = "port 22\nmaxauthtries 6\nmaxsessions 20\nmaxstartups 10:30:100\n";
+        assert_eq!(parse_max_sessions(dump), Some(20));
+        assert_eq!(parse_max_sessions("permission denied\n"), None);
+        assert_eq!(terminals_for(Some(10)), 7);
+        assert_eq!(terminals_for(Some(20)), 17);
+        assert_eq!(terminals_for(Some(4)), 1);
+        assert_eq!(terminals_for(Some(0)), 1);
+        assert_eq!(terminals_for(Some(1000)), MOST_TERMINALS);
+        assert_eq!(terminals_for(None), DEFAULT_TERMINALS);
+        let cmd = max_sessions_command("alex", Some("203.0.113.7".parse().unwrap()));
+        assert!(cmd.contains("user=alex,host=203.0.113.7,addr=203.0.113.7"), "{cmd}");
+        assert!(!max_sessions_command("alex", None).contains("-C"));
+    }
 
     #[test]
     fn launch_commands() {

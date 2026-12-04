@@ -6,17 +6,19 @@ import { Columns2, CornerDownLeft, Layers, Plus, Radio, Rows2, ShieldAlert, Spar
 import { useEffect, useRef, useState } from "react";
 import { api, asApiError, TmuxSession } from "../lib/api";
 import { relativeTime } from "../lib/format";
+import { useRemote } from "../lib/remote";
 import { searchableTerminal } from "../lib/termFind";
-import { termColors } from "../lib/termThemes";
+import { APP_TERM_BG, termColors } from "../lib/termThemes";
+import { InputHighlighter } from "../lib/inputHighlight";
 import { codeFont, useAccentColor, useResolvedTheme, useSettings } from "../lib/settings";
 import { SessionState, TermTab, useStore } from "../store";
 import { LineTracker, suggest } from "../lib/suggest";
 import { keySender, Typeahead } from "../lib/typeahead";
 import { broadcastFrom, registerTerminal, unregisterTerminal, useBroadcast, useLiveTerminals } from "../lib/broadcast";
 
-/** The same number as `terminal::MAX_TERMINALS` in the engine. */
-const MAX_TERMINALS = 7;
-const FULL_HINT = `${MAX_TERMINALS} terminals are open, the most one connection can carry. Close one first.`;
+/** Until the server's own number is read (`terminal::DEFAULT_TERMINALS`). */
+const DEFAULT_TERMINALS = 7;
+const fullHint = (limit: number) => `${limit} terminals are open, the most this server's MaxSessions allows here. Close one first.`;
 
 export function TerminalView({ s }: { s: SessionState }) {
   const { openTerminal, closeTerminal, patch, renameTerminal } = useStore();
@@ -37,7 +39,9 @@ export function TerminalView({ s }: { s: SessionState }) {
     const added = now?.terminals[now.terminals.length - 1];
     if (added && before) patch(sid, { activeTerminal: before, termSplit: { key: added.key, dir } });
   };
-  const full = s.terminals.length >= MAX_TERMINALS;
+  const limit = useRemote(() => api.terminalLimit(sid), [sid]).data ?? DEFAULT_TERMINALS;
+  const full = s.terminals.length >= limit;
+  const fullTitle = fullHint(limit);
   if (s.terminals.length === 0) {
     return (
       <div className="empty">
@@ -65,13 +69,13 @@ export function TerminalView({ s }: { s: SessionState }) {
     <div className="term-wrap">
       <div className="term-tabs">
         <span className="term-tabs-start">
-          <button className="icon-btn" aria-label="New terminal" title={full ? FULL_HINT : canRoot ? `New terminal as ${asRoot ? "root" : user}` : "New terminal"} disabled={full} onClick={() => openTerminal(sid, null)}><Plus size={14} /></button>
+          <button className="icon-btn" aria-label="New terminal" title={full ? fullTitle : canRoot ? `New terminal as ${asRoot ? "root" : user}` : "New terminal"} disabled={full} onClick={() => openTerminal(sid, null)}><Plus size={14} /></button>
           {canRoot && (
-            <button className="icon-btn" aria-label={`New terminal as ${asRoot ? user : "root"}`} title={full ? FULL_HINT : `New terminal as ${asRoot ? user : "root"}`} disabled={full} onClick={() => openTerminal(sid, null, !asRoot)}>
+            <button className="icon-btn" aria-label={`New terminal as ${asRoot ? user : "root"}`} title={full ? fullTitle : `New terminal as ${asRoot ? user : "root"}`} disabled={full} onClick={() => openTerminal(sid, null, !asRoot)}>
               {asRoot ? <User size={14} /> : <ShieldAlert size={14} />}
             </button>
           )}
-          <TmuxMenu s={s} disabled={full} />
+          <TmuxMenu s={s} disabled={full} hint={fullTitle} />
         </span>
         <div className="term-tab-list" role="tablist">
         {s.terminals.map((t) => (
@@ -135,7 +139,7 @@ export function TerminalView({ s }: { s: SessionState }) {
  * another computer) and a new named one. A tmux session keeps running when
  * Orbital disconnects.
  */
-function TmuxMenu({ s, label, disabled }: { s: SessionState; label?: boolean; disabled?: boolean }) {
+function TmuxMenu({ s, label, disabled, hint }: { s: SessionState; label?: boolean; disabled?: boolean; hint?: string }) {
   const openTerminal = useStore((x) => x.openTerminal);
   const asRoot = useSettings((x) => x.terminalAsRoot) && s.info.elevation;
   const [open, setOpen] = useState(false);
@@ -160,7 +164,7 @@ function TmuxMenu({ s, label, disabled }: { s: SessionState; label?: boolean; di
   };
   return (
     <div className="tmux-menu" ref={box}>
-      <button className={label ? "btn" : "icon-btn"} aria-label="tmux sessions" title={disabled ? FULL_HINT : "tmux: sessions that keep running when you disconnect"} disabled={disabled} onClick={() => setOpen(!open)}>
+      <button className={label ? "btn" : "icon-btn"} aria-label="tmux sessions" title={disabled ? hint : "tmux: sessions that keep running when you disconnect"} disabled={disabled} onClick={() => setOpen(!open)}>
         <Layers size={14} />{label && " tmux sessions"}
       </button>
       {open && (
@@ -257,8 +261,17 @@ function TerminalPane({ sid, tab, visible, label, area }: { sid: string; tab: Te
   const accent = useAccentColor();
   const scheme = useSettings((x) => x.terminalTheme);
   const textColor = useSettings((x) => x.terminalText);
+  const darkStyle = useSettings((x) => x.darkStyle);
+  const background = useSettings((x) => x.terminalBackground);
+  const highlight = useSettings((x) => x.terminalHighlight);
   // The cursor and selection follow the accent colour.
-  const termTheme = () => ({ ...termColors(scheme, theme, textColor), cursor: accent, selectionBackground: `${accent}40` });
+  const termTheme = () => ({ ...termColors(scheme, theme, textColor, background === "app" ? APP_TERM_BG[darkStyle] : undefined), cursor: accent, selectionBackground: `${accent}40` });
+  const highlighter = useRef<InputHighlighter>();
+  const colorInput = useRef(() => {});
+  colorInput.current = () => {
+    const c = termTheme();
+    highlighter.current?.update(highlight ? { command: c.green, option: c.yellow, argument: c.blue } : null);
+  };
   const suggestOn = useSettings((x) => x.terminalSuggestions);
   const suggestOnRef = useRef(suggestOn);
   suggestOnRef.current = suggestOn;
@@ -326,7 +339,8 @@ function TerminalPane({ sid, tab, visible, label, area }: { sid: string; tab: Te
     term.options.scrollback = scrollback;
     term.options.fontFamily = codeFont(fontChoice);
     try { fitRef.current?.fit(); } catch { /* hidden */ }
-  }, [theme, scheme, textColor, fontSize, accent, cursorStyle, cursorBlink, scrollback, fontChoice]);
+    colorInput.current();
+  }, [theme, scheme, textColor, background, darkStyle, highlight, fontSize, accent, cursorStyle, cursorBlink, scrollback, fontChoice]);
 
   useEffect(() => {
     let disposed = false;
@@ -351,6 +365,7 @@ function TerminalPane({ sid, tab, visible, label, area }: { sid: string; tab: Te
     });
     term.open(host.current!);
     termRef.current = term;
+    highlighter.current = new InputHighlighter(term);
     const unsearch = searchableTerminal(host.current!.closest(".term-pane")!, term);
     fitRef.current = fit;
     // Draw with the GPU (WebGL), like Warp or iTerm: typing and fast output stay
@@ -394,7 +409,10 @@ function TerminalPane({ sid, tab, visible, label, area }: { sid: string; tab: Te
     let frame = 0;
     const later = () => {
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => refresh.current());
+      frame = requestAnimationFrame(() => {
+        refresh.current();
+        colorInput.current();
+      });
     };
     const input = term.onData((d) => {
       if (!tidRef.current) return;

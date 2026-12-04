@@ -195,6 +195,8 @@ pub struct SshSession {
     jump: Option<Box<SshSession>>,
     pub(crate) sftp: AsyncMutex<Option<Arc<russh_sftp::client::SftpSession>>>,
     pub connected_at: chrono::DateTime<chrono::Utc>,
+    /// See [`SshSession::terminal_limit`].
+    pub(crate) terminal_limit: tokio::sync::OnceCell<usize>,
 }
 
 /// The user's home folder: `HOME` on macOS and Linux, `USERPROFILE` on Windows.
@@ -256,6 +258,7 @@ impl SshSession {
                 jump: via.map(Box::new),
                 sftp: AsyncMutex::new(None),
                 connected_at: chrono::Utc::now(),
+                terminal_limit: Default::default(),
             }),
             Err(e) => {
                 // Don't leave half a route connected.

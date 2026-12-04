@@ -1,7 +1,7 @@
-import { Download, PackageSearch, RefreshCw, Search, Trash2 } from "lucide-react";
+import { Download, PackageSearch, Pin, PinOff, RefreshCw, Search, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Modal } from "../components/ui";
-import { api, asApiError, FoundPackage, Package, PkgAction, PkgPlan } from "../lib/api";
+import { api, asApiError, FoundPackage, Holds, Package, PkgAction, PkgPlan } from "../lib/api";
 import { bytes } from "../lib/format";
 import { runJob } from "../lib/jobs";
 import { useKept } from "../lib/kept";
@@ -65,6 +65,17 @@ export function PackagesView({ s }: { s: SessionState }) {
 
   const load = () => api.installedPackages(sid).then((l) => { setInstalled(l); setError(null); }).catch((e) => setError(asApiError(e).message));
   useEffect(() => { void load(); }, [sid]);
+  const [holds, setHolds] = useState<Holds | null>(null);
+  useEffect(() => { api.packageHolds(sid).then(setHolds).catch(() => setHolds(null)); }, [sid]);
+  const held = new Set(holds?.names ?? []);
+  async function hold(name: string, on: boolean) {
+    try {
+      setHolds(await api.holdPackage(sid, name, on));
+      toast({ kind: "success", title: on ? `${name} is held at this version` : `${name} can be updated again` });
+    } catch (e) {
+      toast({ kind: "error", title: "Couldn't change the hold", body: asApiError(e).message });
+    }
+  }
   const shown = useMemo(() => {
     const n = filter.trim().toLowerCase();
     return (installed ?? []).filter((p) => !n || p.name.toLowerCase().includes(n) || p.summary.toLowerCase().includes(n));
@@ -117,11 +128,14 @@ export function PackagesView({ s }: { s: SessionState }) {
           <tbody>
             {shown.slice(0, limit).map((p) => (
               <tr key={p.name}>
-                <td className="mono nowrap"><b>{p.name}</b></td>
+                <td className="mono nowrap"><b>{p.name}</b>{held.has(p.name) && <span className="badge warn" style={{ marginLeft: 8 }} title="Updates leave it at this version">held</span>}</td>
                 <td className="mono faint nowrap"><div className="cell-clip" style={{ maxWidth: 180 }} title={p.version}>{p.version}</div></td>
                 <td className="num faint nowrap">{p.size != null ? bytes(p.size) : ""}</td>
                 <td className="muted"><div className="cell-clip" style={{ maxWidth: 420 }} title={p.summary}>{p.summary}</div></td>
-                <td style={{ textAlign: "right" }}><button className="icon-btn" aria-label={`Remove ${p.name}`} title="Remove (shows what else would go first)" onClick={() => setPlan({ name: p.name, action: "remove" })}><Trash2 size={13} /></button></td>
+                <td style={{ textAlign: "right" }} className="nowrap">
+                  {holds?.supported && <button className="icon-btn" aria-label={held.has(p.name) ? `Release ${p.name}` : `Hold ${p.name}`} title={held.has(p.name) ? "Let updates change it again" : "Keep this version: updates leave it alone"} onClick={() => void hold(p.name, !held.has(p.name))}>{held.has(p.name) ? <PinOff size={13} /> : <Pin size={13} />}</button>}
+                  <button className="icon-btn" aria-label={`Remove ${p.name}`} title="Remove (shows what else would go first)" onClick={() => setPlan({ name: p.name, action: "remove" })}><Trash2 size={13} /></button>
+                </td>
               </tr>
             ))}
           </tbody>

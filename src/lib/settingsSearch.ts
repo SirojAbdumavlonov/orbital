@@ -49,6 +49,8 @@ export const SETTINGS: SettingEntry[] = [
   { section: "Editor", title: "Show spaces and tabs", words: "whitespace invisible characters indent yaml" },
   { section: "Terminal", title: "Terminal theme", words: "colour color scheme background dark bilibili nord solarized gruvbox" },
   { section: "Terminal", title: "Text colour", words: "font color green amber white blue" },
+  { section: "Terminal", title: "Terminal background", words: "colour color midnight graphite same as app" },
+  { section: "Terminal", title: "Colour the command you type", words: "highlight highlighting syntax color options arguments" },
   { section: "Terminal", title: "Record every new terminal", words: "recording asciinema playback" },
   { section: "Terminal", title: "Open as root when sudo is set up", words: "admin administrator" },
   { section: "Terminal", title: "Font size", words: "text bigger smaller zoom" },
