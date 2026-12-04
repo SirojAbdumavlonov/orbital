@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 1.20.0 (2026-12-04)
+
 ### Added
 - **Russian and Uzbek** (Settings → Appearance → Language): the interface in your language, applied after a restart. Messages from your servers and some technical text stay in English.
 - **Sudo rules**: see who may run what as root, and add or remove rules; each is checked by visudo, and one that could cost you your own sudo asks first.
