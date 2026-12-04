@@ -173,6 +173,8 @@ pub fn render(rule: &SudoRule) -> Result<String> {
 
 /// Puts the rule (read from stdin) in place after `visudo` accepts it, alone
 /// and as part of the whole configuration; the previous file comes back if not.
+/// A complaint the server already had about another file doesn't count: only
+/// one that appears with the new rule does.
 /// Names with a dot are ignored by sudo, so the temporary one can't take effect.
 pub fn install_command(who: &str) -> Result<String> {
     if !WHO.is_match(who) {
@@ -185,15 +187,20 @@ pub fn install_command(who: &str) -> Result<String> {
         r#"set -e
 [ -d /etc/sudoers.d ] || {{ echo "this server has no /etc/sudoers.d"; exit 4; }}
 umask 227
+before=$(visudo -c 2>&1) && was_ok=1 || was_ok=0
 rm -f {tmp} {old}
 cat > {tmp}
 visudo -cf {tmp} >/dev/null || {{ rm -f {tmp}; echo "visudo refused the rule"; exit 3; }}
 [ ! -f {path} ] || cp -p {path} {old}
 mv -f {tmp} {path}
 chmod 440 {path}
-if ! visudo -c >/dev/null; then
-  if [ -f {old} ]; then mv -f {old} {path}; else rm -f {path}; fi
-  echo "visudo refused the configuration, so nothing was changed"; exit 3
+if ! after=$(visudo -c 2>&1); then
+  new=$(printf '%s\n' "$after" | grep -v 'parsed OK$' | grep -vxF -e "$before" || true)
+  if [ "$was_ok" = 1 ] || [ -n "$new" ]; then
+    if [ -f {old} ]; then mv -f {old} {path}; else rm -f {path}; fi
+    printf '%s\n' "$after"
+    echo "visudo refused the configuration, so nothing was changed"; exit 3
+  fi
 fi
 rm -f {old}"#
     ))
@@ -239,6 +246,47 @@ mod tests {
         assert!(touches_login("%sudo", &r.login, &r.login_groups) && touches_login("deploy", &r.login, &r.login_groups));
         assert!(!touches_login("bob", &r.login, &r.login_groups));
         assert!(!parse("", "").readable);
+    }
+
+    /// The install script under sh, with a stand-in `visudo`.
+    #[cfg(unix)]
+    #[test]
+    fn only_complaints_the_rule_causes_undo_it() {
+        use std::io::Write;
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::{Command, Stdio};
+        let other = "echo '/etc/sudoers.d/runner: bad permissions'; exit 1";
+        // (what `visudo -c` says without the rule, with it, whether it stays)
+        for (without, with, stays) in [
+            ("exit 0", "exit 0", true),
+            ("exit 0", "echo 'syntax error'; exit 1", false),
+            (other, other, true),
+            (other, "echo 'syntax error near line 2'; exit 1", false),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let rules = dir.path().join("sudoers.d");
+            std::fs::create_dir(&rules).unwrap();
+            let file = rules.join("90-orbital-anna");
+            let visudo = dir.path().join("visudo");
+            let fake = format!(
+                "#!/bin/sh\n[ \"$1\" = -cf ] && exit 0\nif [ -f '{}' ]; then {with}; else {without}; fi\n",
+                file.display()
+            );
+            std::fs::write(&visudo, fake).unwrap();
+            std::fs::set_permissions(&visudo, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let script = install_command("anna").unwrap().replace("/etc/sudoers.d", rules.to_str().unwrap());
+            let path = format!("{}:{}", dir.path().display(), std::env::var("PATH").unwrap());
+            let mut child = Command::new("sh")
+                .args(["-c", &script])
+                .env("PATH", path)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap();
+            child.stdin.take().unwrap().write_all(b"anna ALL=(ALL) ALL\n").unwrap();
+            assert_eq!(child.wait().unwrap().success(), stays, "{without} / {with}");
+            assert_eq!(file.exists(), stays, "{without} / {with}");
+        }
     }
 
     #[test]
