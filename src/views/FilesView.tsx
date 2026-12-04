@@ -1,7 +1,7 @@
 import { PaneClose } from "../components/PaneClose";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import {
-  ArrowRightLeft, ArrowUp, ChevronRight, Download, Eye, EyeOff, FilePlus, FileText, Folder, FolderPlus, FolderUp, History, Link2, Lock, Pencil, RefreshCw, RotateCcw, Save,
+  ArrowRightLeft, ArrowUp, ChevronRight, Download, Eye, EyeOff, FilePlus, FileText, Folder, FolderSearch, FolderPlus, FolderUp, History, Link2, Lock, Pencil, RefreshCw, RotateCcw, Save,
   ClipboardPaste, FolderInput, GitCompare, Search, ShieldCheck, SquareTerminal, Star, Trash2, Upload, X,
 } from "lucide-react";
 import { isMac, KEYS, mod } from "../lib/platform";
@@ -99,8 +99,25 @@ function Browser({ s }: { s: SessionState }) {
     }
   }, [sid, s.cwd]);
 
-  useEffect(() => { load(s.cwd); setSel(null); setFilter(""); setFound(null); setFindErr(null); }, [s.cwd]);
+  // A search result being gone to: selected once its folder is listed.
+  const reveal = useRef<string | null>(null);
+  useEffect(() => { load(s.cwd); setSel(reveal.current); setFilter(""); setFound(null); setFindErr(null); }, [s.cwd]);
   const go = (path: string) => patch(sid, { cwd: path });
+  /** Closes the search, opens the folder a result is in and selects it there. */
+  function goToLocation(path: string) {
+    const folder = parentPath(path);
+    reveal.current = path;
+    if (baseName(path).startsWith(".")) setShowHidden(true);
+    closeFind();
+    setFilter("");
+    if (folder === s.cwd) setSel(path);
+    else go(folder);
+  }
+  useEffect(() => {
+    if (!reveal.current || sel !== reveal.current || !entries.some((e) => e.path === sel)) return;
+    reveal.current = null;
+    document.querySelector(".files .list .entry.sel")?.scrollIntoView({ block: "center" });
+  }, [entries, sel, finding]);
   const [goingTo, setGoingTo] = useState(false);
 
   async function openEntry(e: FileEntry) {
@@ -306,7 +323,7 @@ function Browser({ s }: { s: SessionState }) {
         {ssh && <button className={`icon-btn ${finding ? "on" : ""}`} title="Find files in this folder and below" aria-label="Find files" onClick={() => (finding ? closeFind() : setFinding(true))}><Search size={15} /></button>}
       </div>
       {finding && (
-        <form className="find-bar" onSubmit={(e) => { e.preventDefault(); void findNow(); }}>
+        <form className="find-files" onSubmit={(e) => { e.preventDefault(); void findNow(); }}>
           <input className="input" autoFocus placeholder={`Find by name in ${s.cwd === "/" ? "/" : s.cwd.split("/").pop()} and below…`} value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === "Escape" && closeFind()} />
           <button className="btn" disabled={!query.trim() || searching}>{searching ? "Searching…" : "Find"}</button>
         </form>
@@ -327,10 +344,13 @@ function Browser({ s }: { s: SessionState }) {
             {findErr && <div className="empty"><p>{findErr}</p></div>}
             {found && found.files.length === 0 && <div className="empty"><p>Nothing named like “{query}” in this folder or below.</p></div>}
             {found?.files.map((f) => (
-              <button key={f.path} className="entry find-hit" onClick={() => (f.dir ? (closeFind(), go(f.path)) : openFile(sid, f.path))} title={f.path}>
-                {f.dir ? <Folder size={15} color="var(--amber)" /> : <FileText size={15} className="faint" />}
-                <span className="n mono">{f.path.startsWith(s.cwd === "/" ? "/" : s.cwd + "/") ? f.path.slice(s.cwd === "/" ? 1 : s.cwd.length + 1) : f.path}</span>
-              </button>
+              <div key={f.path} className="entry find-hit">
+                <button className="find-open" onClick={() => (f.dir ? (closeFind(), go(f.path)) : openFile(sid, f.path))} title={f.path}>
+                  {f.dir ? <Folder size={15} color="var(--amber)" /> : <FileText size={15} className="faint" />}
+                  <span className="n mono">{f.path.startsWith(s.cwd === "/" ? "/" : s.cwd + "/") ? f.path.slice(s.cwd === "/" ? 1 : s.cwd.length + 1) : f.path}</span>
+                </button>
+                <button className="row-btn" title="Go to its location" aria-label={`Go to the location of ${baseName(f.path)}`} onClick={() => goToLocation(f.path)}><FolderSearch size={14} /></button>
+              </div>
             ))}
             {found?.truncated && <div className="faint" style={{ padding: "8px 12px", fontSize: 12 }}>Showing the first 200 matches; type more of the name to narrow it down.</div>}
           </div>

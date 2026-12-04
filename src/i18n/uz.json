@@ -4106,5 +4106,7 @@
  "It can see and signal every process on the server.": "Serverdagi har bir jarayonni koʻradi va unga signal yubora oladi.",
  "A powerful kernel permission that can be used to get out of the container.": "Konteynerdan chiqish uchun ishlatilishi mumkin boʻlgan kuchli yadro huquqi.",
  "Docker opens these past ufw. Bind to 127.0.0.1 if only this server needs them.": "Docker ularni ufw ni chetlab ochadi. Faqat serverga kerak boʻlsa, 127.0.0.1 ga bogʻlang.",
- "Many images do. A separate user limits what a break-in can do.": "Koʻp obrazlar shunday. Alohida foydalanuvchi buzib kirish zararini cheklaydi."
+ "Many images do. A separate user limits what a break-in can do.": "Koʻp obrazlar shunday. Alohida foydalanuvchi buzib kirish zararini cheklaydi.",
+ "Go to its location": "Joylashuviga oʻtish",
+ "Go to the location of {0}": "{0} joylashuviga oʻtish"
 }

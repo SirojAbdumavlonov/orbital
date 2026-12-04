@@ -4106,5 +4106,7 @@
  "It can see and signal every process on the server.": "Видит и может сигналить любому процессу сервера.",
  "A powerful kernel permission that can be used to get out of the container.": "Мощное право ядра, которым можно выбраться из контейнера.",
  "Docker opens these past ufw. Bind to 127.0.0.1 if only this server needs them.": "Docker открывает их мимо ufw. Привяжите к 127.0.0.1, если нужны только серверу.",
- "Many images do. A separate user limits what a break-in can do.": "Многие образы так делают. Отдельный пользователь ограничивает последствия взлома."
+ "Many images do. A separate user limits what a break-in can do.": "Многие образы так делают. Отдельный пользователь ограничивает последствия взлома.",
+ "Go to its location": "Перейти к расположению",
+ "Go to the location of {0}": "Перейти к расположению {0}"
 }

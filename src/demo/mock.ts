@@ -149,6 +149,7 @@ const dirs: Record<string, [string, "file" | "dir" | "symlink", number, string][
   "/etc/cron.weekly": [["man-db", "file", 1020, "rwxr-xr-x"]],
   "/etc": [["cron.d", "dir", 4096, "rwxr-xr-x"], ["cron.daily", "dir", 4096, "rwxr-xr-x"], ["docker", "dir", 4096, "rwxr-xr-x"], ["nginx", "dir", 4096, "rwxr-xr-x"], ["ssh", "dir", 4096, "rwxr-xr-x"], ["systemd", "dir", 4096, "rwxr-xr-x"], ["hosts", "file", 221, "rw-r--r--"], ["sudoers", "file", 1800, "r--r-----"]],
   "/home/deploy": [[".bashrc", "file", 3771, "rw-r--r--"], [".ssh", "dir", 4096, "rwx------"], ["apps", "dir", 4096, "rwxr-xr-x"], ["backup.sh", "file", 812, "rwxr-xr-x"], ["docker-compose.yml", "file", 1460, "rw-r--r--"]],
+  "/home/deploy/apps/shop": [[".env.example", "file", 214, "rw-r--r--"], ["config", "dir", 4096, "rwxr-xr-x"], ["docker-compose.yml", "file", 1460, "rw-r--r--"], ["nginx.conf", "file", 912, "rw-r--r--"]],
   "/etc/nginx": [["conf.d", "dir", 4096, "rwxr-xr-x"], ["sites-available", "dir", 4096, "rwxr-xr-x"], ["sites-enabled", "dir", 4096, "rwxr-xr-x"], ["snippets", "dir", 4096, "rwxr-xr-x"], ["fastcgi_params", "file", 1125, "rw-r--r--"], ["mime.types", "file", 5465, "rw-r--r--"], ["nginx.conf", "file", 1482, "rw-r--r--"]],
 };
 /** Files pasted or uploaded in the demo, by folder, so they show up. */

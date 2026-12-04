@@ -894,11 +894,12 @@ div.folder-row { cursor: pointer; }
 .bookmark svg { color: var(--accent-text); }
 .bookmark .bookmark-x { padding: 2px 4px 2px 0; }
 .bookmark .bookmark-x svg { color: var(--ink-3); }
-.find-bar { display: flex; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--slate-3); }
-.find-bar .input { flex: 1; height: 26px; }
-.find-bar .btn { height: 26px; }
+.find-files { display: flex; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--slate-3); }
+.find-files .input { flex: 1; height: 26px; }
+.find-files .btn { height: 26px; }
 .find-results { display: flex; flex-direction: column; }
-.find-hit { grid-template-columns: 18px minmax(0, 1fr); border: 0; border-bottom: 1px solid var(--row-line); background: none; color: var(--ink); text-align: left; cursor: pointer; font: inherit; width: 100%; }
+.find-hit { grid-template-columns: minmax(0, 1fr) auto; padding-top: 0; padding-bottom: 0; }
+.find-open { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 8px; align-items: center; padding: 5px 0; border: 0; background: none; color: var(--ink); text-align: left; cursor: pointer; font: inherit; min-width: 0; }
 .find-hit .n { font-size: 12px; }
 /* ---- Two stacked panes (VSplit): resizable, foldable ---- */
 .vsplit { flex: 1; min-height: 0; display: flex; flex-direction: column; }

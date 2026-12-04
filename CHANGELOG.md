@@ -25,6 +25,7 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 - **How often server alerts check** (Server alerts tab): every 1, 2, 5, 10 or 15 minutes; 5 is the default for new setups.
 - **Alerts while Orbital is closed** (Settings → Monitoring): shows which servers have server alerts, and sets them up on connected ones after you confirm.
 - **Changed limits reach your servers**: new warning limits are sent to installed watchers without reinstalling them.
+- **Go to a search result's location** (Files → Find files): a button on each result opens the folder it is in and selects it.
 - **Find on the page**: ⌘F (Ctrl+F) searches the page in view and a terminal's scrollback.
 - **Several notes per server**, each with a title, and a search over them.
 - **Hide any side panel**: every right-hand panel has a hide button.
