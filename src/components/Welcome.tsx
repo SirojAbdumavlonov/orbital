@@ -1,6 +1,7 @@
 import { Bell, BellOff, FileInput, Loader2, NotebookPen, Plus, FileText } from "lucide-react";
 import { useEffect, useState } from "react";
 import { isSsh, SessionState, useStore } from "../store";
+import { labelStyle } from "../lib/labelColour";
 import { Profile } from "../lib/api";
 import { useHealthMute, useSessionHealth } from "../lib/health";
 import { diskForecast, useRangeHistory } from "../lib/metricHistory";
@@ -100,7 +101,7 @@ function ServerCard({ p, s }: { p: Profile; s?: SessionState }) {
   return (
     <button className={`server-card ${level}`} onClick={() => connect(p.id)} title={s ? `Open ${p.name}` : `Connect to ${p.name}`}>
       <div className="server-card-head">
-        <span className={`dot ${s ? `live health-${h.level}` : ""}`} />
+        <span className={`dot ${s ? `live health-${h.level}` : ""}`} style={labelStyle(p.color)} />
         <b>{p.name}</b>
         {connecting[p.id] && <Loader2 size={13} className="spin faint" />}
         {notes.length > 0 && <span className="card-note" title={`Notes: ${notes.slice(0, 3).map(noteName).join(", ")}`}><NotebookPen size={12} /></span>}

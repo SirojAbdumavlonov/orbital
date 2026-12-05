@@ -9,15 +9,10 @@ import { api, asApiError, RecordingInfo } from "../lib/api";
 import { bytes } from "../lib/format";
 import { codeFont, useSettings } from "../lib/settings";
 import { useStore } from "../store";
-import { parseCast, Cast } from "../lib/cast";
+import { duration, parseCast, Cast } from "../lib/cast";
+import { useKept } from "../lib/kept";
 
 const SPEEDS = [1, 2, 4, 8];
-/** 75 → "1:15", 3725 → "1:02:05". */
-const clock = (secs: number) => {
-  const s = Math.max(0, Math.floor(secs));
-  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
-  return `${h ? `${h}:${String(m).padStart(2, "0")}` : m}:${String(r).padStart(2, "0")}`;
-};
 /** Long pauses (someone reading, or away) are shortened to this when playing. */
 const IDLE_LIMIT = 2;
 
@@ -109,7 +104,7 @@ function Player({ cast, onDone }: { cast: Cast; onDone?: () => void }) {
         <button className="icon-btn" aria-label="From the start" onClick={() => { seek(0); setPlaying(true); }}><SkipBack size={14} /></button>
         <input type="range" className="player-seek" min={0} max={cast.length || 0.001} step={0.05} value={pos} aria-label="Position"
           onChange={(e) => { setPlaying(false); seek(Number(e.target.value)); }} />
-        <span className="mono faint player-time">{clock(pos)} / {clock(Math.ceil(cast.length))}</span>
+        <span className="mono faint player-time">{duration(pos)} / {duration(Math.ceil(cast.length))}</span>
         <div className="segmented">{SPEEDS.map((x) => <button key={x} className={speed === x ? "on" : ""} onClick={() => setSpeed(x)}>{x}×</button>)}</div>
       </div>
     </div>
@@ -122,7 +117,7 @@ export function RecordingsView() {
   const record = useSettings((s) => s.recordTerminals);
   const setSettings = useSettings((s) => s.set);
   const [list, setList] = useState<RecordingInfo[] | null>(null);
-  const [sel, setSel] = useState<string | null>(null);
+  const [sel, setSel] = useKept<string | null>("recordings:sel", null);
   const [text, setText] = useState<string | null>(null);
   const load = () => api.recordings().then(setList).catch((e) => { setList([]); toast({ kind: "error", title: "Couldn't list recordings", body: asApiError(e).message }); });
   useEffect(() => { void load(); }, []);
@@ -181,7 +176,7 @@ export function RecordingsView() {
                   <tr key={r.name} className={`click ${sel === r.name ? "sel" : ""}`} onClick={() => setSel(r.name)}>
                     <td className="mono"><div className="cell-clip" style={{ maxWidth: 340 }} title={r.title}>{r.title}</div></td>
                     <td className="muted nowrap">{new Date(r.started * 1000).toLocaleString()}</td>
-                    <td className="num">{clock(r.seconds)}</td>
+                    <td className="num">{duration(r.seconds)}</td>
                     <td className="num faint nowrap">{bytes(r.bytes)}</td>
                     <td className="nowrap" style={{ textAlign: "right" }}>
                       <button className="icon-btn" aria-label="Save as .cast" onClick={(e) => { e.stopPropagation(); void save(r); }}><Download size={14} /></button>

@@ -6,6 +6,7 @@ import { Columns2, CornerDownLeft, Layers, Plus, Radio, Rows2, ShieldAlert, Spar
 import { useEffect, useRef, useState } from "react";
 import { api, asApiError, TmuxSession } from "../lib/api";
 import { relativeTime } from "../lib/format";
+import { RecentRecordings } from "../components/RecentRecordings";
 import { useRemote } from "../lib/remote";
 import { searchableTerminal } from "../lib/termFind";
 import { APP_TERM_BG, termColors } from "../lib/termThemes";
@@ -61,6 +62,7 @@ export function TerminalView({ s }: { s: SessionState }) {
           </div>
           <div style={{ display: "flex", justifyContent: "center", marginTop: 10 }}><TmuxMenu s={s} label /></div>
           {canRoot && <p className="faint" style={{ marginTop: 12, fontSize: 12 }}>This server's settings allow sudo, so terminals can open as root. Change the default in Settings.</p>}
+          <RecentRecordings server={s.info.label} />
         </div>
       </div>
     );

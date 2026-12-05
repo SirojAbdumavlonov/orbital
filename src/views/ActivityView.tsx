@@ -81,27 +81,27 @@ export function ActivityView({ profileId }: { profileId?: string }) {
 
   return (
     <div className="view">
-      <div className="toolbar">
-        <select className="input" style={{ width: 140, height: 28 }} value={cat} onChange={(e) => setCat(e.target.value as any)} aria-label="Category">
+      <div className="toolbar activity-bar">
+        <select className="input" value={cat} onChange={(e) => setCat(e.target.value as any)} aria-label="Category">
           {CATS.map((c) => <option key={c} value={c}>{CAT_LABEL[c]}</option>)}
         </select>
-        <select className="input" style={{ width: 140, height: 28 }} value={when} onChange={(e) => setWhen(e.target.value as ActivityWhen)} aria-label="When">
+        <select className="input" value={when} onChange={(e) => setWhen(e.target.value as ActivityWhen)} aria-label="When">
           {(Object.keys(WHEN_LABEL) as ActivityWhen[]).map((w) => <option key={w} value={w}>{WHEN_LABEL[w]}</option>)}
         </select>
         {when === "custom" && (
           <>
-            <input className="input" type="datetime-local" style={{ height: 28, width: 190 }} value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} aria-label="From" title="From (this computer's time)" />
+            <input className="input" type="datetime-local" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} aria-label="From" title="From (this computer's time)" />
             <span className="faint">to</span>
-            <input className="input" type="datetime-local" style={{ height: 28, width: 190 }} value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} aria-label="To" title="To (this computer's time); leave empty for now" />
+            <input className="input" type="datetime-local" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} aria-label="To" title="To (this computer's time); leave empty for now" />
           </>
         )}
-        <div className="search"><Search size={14} /><input className="input" placeholder="Search servers, users, actions, files" autoCapitalize="off" autoCorrect="off" spellCheck={false} value={q} onChange={(e) => setQ(e.target.value)} /></div>
+        <div className="search"><Search size={14} /><input className="input" placeholder="Search the log" title="Search servers, users, actions, files" autoCapitalize="off" autoCorrect="off" spellCheck={false} value={q} onChange={(e) => setQ(e.target.value)} /></div>
         <span className="spacer" />
         <label className="check" title="Also list server alert and package update entries"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Show every activity</label>
         {verify && (verify.ok
           ? <span className="badge ok" title="Every entry's SHA-256 chain was re-computed and matches"><ShieldCheck size={12} /> {verify.checked} entries verified</span>
           : <span className="badge bad"><ShieldAlert size={12} /> Log altered at entry #{verify.firstBrokenSeq}</span>)}
-        <button className="btn" title="Replay what recorded terminals showed" onClick={() => useStore.getState().setGlobalView("recordings")}><Video size={13} /> Terminal recordings</button>
+        <button className="icon-btn" aria-label="Terminal recordings" title="Terminal recordings" onClick={() => useStore.getState().setGlobalView("recordings")}><Video size={15} /></button>
         <button className="btn" onClick={() => api.auditVerify().then(setVerify)}>Verify</button>
         <ExportMenu onPick={exportLog} />
         <button className="icon-btn" aria-label="Refresh" onClick={load}><RefreshCw size={14} /></button>

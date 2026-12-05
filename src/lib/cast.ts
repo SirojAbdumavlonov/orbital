@@ -40,3 +40,10 @@ export function parseCast(text: string, idleLimit = Infinity): Cast {
     length: events.length ? events[events.length - 1].t : 0,
   };
 }
+
+/** 75 → "1:15", 3725 → "1:02:05". */
+export function duration(secs: number): string {
+  const s = Math.max(0, Math.floor(secs));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+  return `${h ? `${h}:${String(m).padStart(2, "0")}` : m}:${String(r).padStart(2, "0")}`;
+}

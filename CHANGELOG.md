@@ -4,6 +4,13 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+### Changed
+- **Recordings on the Terminal tab**: before a shell is open, the tab lists this server's latest recordings; click one to play it.
+- **Slimmer Activity filters**: narrower lists and search box, and Terminal recordings is an icon that names itself on hover.
+
+### Fixed
+- **Server colours show when connected**: a connected server's dot keeps the label colour you gave it, instead of turning to the app's accent; a problem still shows in the warning or alarm colour.
+
 ## 1.21.0 (2026-12-04)
 
 ### Added

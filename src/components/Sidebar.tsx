@@ -1,4 +1,5 @@
 import { PROTOCOL_NAMES } from "./ProfileDialog";
+import { labelStyle } from "../lib/labelColour";
 import { useOfferSshImport } from "../lib/sshImportable";
 import { Animated } from "./ui";
 import { JobsMenu } from "./JobsMenu";
@@ -103,7 +104,7 @@ export function Sidebar() {
                   {...tear.handlers}
                   title={`${p.username}@${p.host}:${p.port}`}
                 >
-                  {sid ? <HealthDot sid={sid} /> : <span className="dot" style={p.color ? { background: p.color } : undefined} />}
+                  {sid ? <HealthDot sid={sid} colour={p.color} /> : <span className="dot" style={labelStyle(p.color)} />}
                   <div style={{ minWidth: 0 }}>
                     <div className="name">{p.name}</div>
                     {sid && <HealthReason sid={sid} />}
@@ -241,11 +242,11 @@ function AddMenu() {
   );
 }
 
-/** A connected server's dot: amber when all is well, the warning or alarm colour when something needs attention. */
-function HealthDot({ sid }: { sid: string }) {
+/** A connected server's dot: its label colour (else the accent) when all is well, the warning or alarm colour when something needs attention. */
+function HealthDot({ sid, colour }: { sid: string; colour: string | null }) {
   const h = useSessionHealth(sid);
   const what = h.level === "ok" ? "Connected; all looks fine" : h.level === "unknown" ? "Connected" : h.reasons.join("\n");
-  return <span className={`dot live health-${h.level}`} title={what} aria-label={what} />;
+  return <span className={`dot live health-${h.level}`} style={labelStyle(colour)} title={what} aria-label={what} />;
 }
 
 /** The first reason, under the server's name, while something needs attention. */

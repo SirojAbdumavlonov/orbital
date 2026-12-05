@@ -4173,5 +4173,8 @@
  "For scripts; keeps every field": "Для скриптов; со всеми полями",
  "{0} Export {1}": "{0} Экспорт {1}",
  "to choose": "выбрать",
- "to open": "открыть"
+ "to open": "открыть",
+  "Recent recordings": "Недавние записи",
+  "All recordings": "Все записи",
+  "Play this recording": "Воспроизвести эту запись"
 }
