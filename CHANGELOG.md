@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 1.22.0 (2026-12-06)
+
 - **Tunnels in Monitor**: a new Tunnels section lists WireGuard peers, OpenVPN clients and IPsec (strongSwan) tunnels with the address they connect from, how long (WireGuard: time since the last handshake) and traffic, plus the server's tunnel interfaces. Keys are never read out. WireGuard peers and IPsec tunnels need admin access.
 
 - **Caches tab**: Redis (or Valkey, KeyDB) and Memcached now live in one tab. Pick the cache, then Overview (memory, items or keys, hit rate, evictions, flush), Settings (what each setting is set to and what it does, with a button to edit the config file) and Service and logs. Both also work inside Docker containers.
