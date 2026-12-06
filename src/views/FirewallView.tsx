@@ -1,3 +1,4 @@
+import { Why } from "../components/Why";
 import { Pencil, Plus, Power, RefreshCw, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { confirm, Modal, Rows, Skeleton } from "../components/ui";
@@ -190,7 +191,7 @@ export function FirewallView({ s }: { s: SessionState }) {
         {st && <button className="btn primary" disabled={busy} onClick={() => setDialog({ title: "Add a rule", initial: blank() })}><Plus size={13} /> Add rule</button>}
         <button className="icon-btn" aria-label="Refresh" onClick={reload}><RefreshCw size={14} className={loading ? "spin" : ""} /></button>
       </div>
-      {error && <div className="empty"><div><h3>Couldn't read the firewall</h3><p>{error.message}</p><button className="btn" onClick={reload}>Try again</button></div></div>}
+      {error && <div className="empty"><div><h3>Couldn't read the firewall</h3><p>{error.message}</p><Why service="firewall" text={error.message} /><button className="btn" onClick={reload}>Try again</button></div></div>}
       {!st && !error && <Skeleton rows={6} />}
       {st && !st.active && (
         <div className="scroll">

@@ -1,3 +1,4 @@
+import { Why } from "../components/Why";
 import { FileText, Pause, Play, RefreshCw, ShieldAlert, ShieldCheck, Wrench, Zap } from "lucide-react";
 import { Fragment, useState } from "react";
 import { confirm, StateDot, Skeleton } from "../components/ui";
@@ -65,7 +66,7 @@ export function ApacheView({ s }: { s: SessionState }) {
         {svc.unit && !place && <button className="btn" disabled={svc.busy} onClick={svc.reload} title="Apply saved changes; apachectl configtest runs first"><Zap size={13} className={svc.busy ? "spin" : ""} /> Reload Apache</button>}
         <button className="icon-btn" aria-label="Refresh" onClick={reload}><RefreshCw size={14} className={loading ? "spin" : ""} /></button>
       </div>
-      {error && <div className="empty"><div><h3>Couldn't read Apache</h3><p>{error.message}</p></div></div>}
+      {error && <div className="empty"><div><h3>Couldn't read Apache</h3><p>{error.message}</p><Why service="apache" text={error.message} /></div></div>}
       {!st && !error && <Skeleton rows={6} />}
       {st && !st.testOk && <div className="alert" style={{ margin: 12 }}><pre className="output">{st.testOutput}</pre></div>}
       {st && (
@@ -153,7 +154,7 @@ export function HaproxyView({ s }: { s: SessionState }) {
         {svc.unit && <button className="btn" disabled={svc.busy} onClick={svc.reload} title="Apply saved changes; haproxy -c runs first"><Zap size={13} className={svc.busy ? "spin" : ""} /> Reload HAProxy</button>}
         <button className="icon-btn" aria-label="Refresh" onClick={reload}><RefreshCw size={14} className={loading ? "spin" : ""} /></button>
       </div>
-      {error && <div className="empty"><div><h3>Couldn't read HAProxy</h3><p>{error.message}</p></div></div>}
+      {error && <div className="empty"><div><h3>Couldn't read HAProxy</h3><p>{error.message}</p><Why service="haproxy" text={error.message} /></div></div>}
       {!st && !error && <Skeleton rows={6} />}
       {st && !st.testOk && <div className="alert" style={{ margin: 12 }}><pre className="output">{st.testOutput}</pre></div>}
       {st && (

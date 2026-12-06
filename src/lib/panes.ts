@@ -1,10 +1,11 @@
 import { create } from "zustand";
 
 // The right-hand pane of a tab (the editor in Files, the details panel in
-// Services, Docker, Nginx…) can be hidden to give the list the whole width.
-// Remembered per tab kind ("files", "services", "tool:docker"), on this computer.
+// Services, Docker, Nginx…) starts closed and opens when a row is picked or
+// its toggle is used. What was opened stays opened, per tab kind ("files",
+// "services", "tool:docker"), on this computer.
 
-const KEY = "orbital.hiddenPanes";
+const KEY = "orbital.shownPanes";
 
 function load(): string[] {
   try {
@@ -15,23 +16,28 @@ function load(): string[] {
   }
 }
 
-function save(hidden: string[]) {
-  try { localStorage.setItem(KEY, JSON.stringify(hidden)); } catch { /* this run only */ }
+function save(shown: string[]) {
+  try { localStorage.setItem(KEY, JSON.stringify(shown)); } catch { /* this run only */ }
 }
 
-export const usePanes = create<{ hidden: string[]; toggle(tab: string): void; show(tab: string): void }>((set, get) => ({
-  hidden: load(),
+interface Panes { shown: string[]; toggle(tab: string): void; show(tab: string): void }
+
+/** True unless this tab's pane was opened. */
+export const paneHidden = (p: { shown: string[] }, tab: string) => !p.shown.includes(tab);
+
+export const usePanes = create<Panes>((set, get) => ({
+  shown: load(),
   toggle(tab) {
-    const h = get().hidden;
-    const hidden = h.includes(tab) ? h.filter((x) => x !== tab) : [...h, tab];
-    save(hidden);
-    set({ hidden });
+    const s = get().shown;
+    const shown = s.includes(tab) ? s.filter((x) => x !== tab) : [...s, tab];
+    save(shown);
+    set({ shown });
   },
   show(tab) {
-    if (!get().hidden.includes(tab)) return;
-    const hidden = get().hidden.filter((x) => x !== tab);
-    save(hidden);
-    set({ hidden });
+    if (get().shown.includes(tab)) return;
+    const shown = [...get().shown, tab];
+    save(shown);
+    set({ shown });
   },
 }));
 

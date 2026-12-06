@@ -301,6 +301,11 @@ pub async fn watch_set_limits(engine: Eng<'_>, session_id: String, limits: orbit
 }
 
 #[tauri::command]
+pub async fn vpn_tunnels(engine: Eng<'_>, session_id: String) -> R<orbital_core::vpn::Tunnels> {
+    engine.tunnels(&session_id).await
+}
+
+#[tauri::command]
 pub async fn connections(engine: Eng<'_>, session_id: String) -> R<orbital_core::connections::Connections> {
     engine.connections(&session_id).await
 }
@@ -712,6 +717,21 @@ pub async fn backup_database(
 #[tauri::command]
 pub async fn redis_info(engine: Eng<'_>, session_id: String, container: Option<String>) -> R<RedisInfo> {
     engine.redis_info(&session_id, container.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn redis_settings(engine: Eng<'_>, session_id: String, container: Option<String>) -> R<orbital_core::caches::RedisSettings> {
+    engine.redis_settings(&session_id, container.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn memcached_info(engine: Eng<'_>, session_id: String, container: Option<String>) -> R<orbital_core::caches::MemcachedInfo> {
+    engine.memcached_info(&session_id, container.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn memcached_flush(engine: Eng<'_>, session_id: String, container: Option<String>) -> R<orbital_core::caches::MemcachedInfo> {
+    engine.memcached_flush(&session_id, container.as_deref()).await
 }
 
 #[tauri::command]

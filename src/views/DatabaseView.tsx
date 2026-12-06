@@ -1,3 +1,4 @@
+import { Why } from "../components/Why";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { Camera, Database, Download, Eraser, Loader2, RefreshCw, Server, TerminalSquare } from "lucide-react";
 import { ReactNode, useState } from "react";
@@ -113,12 +114,13 @@ export function DatabaseView({ s, toolId }: { s: SessionState; toolId: string })
         <label className="check" style={{ alignItems: "center" }}><input type="checkbox" checked={showSystem} onChange={(e) => setShowSystem(e.target.checked)} /><span>Show system databases</span></label>
         <button className="icon-btn" aria-label="Refresh" onClick={reload}><RefreshCw size={14} className={loading ? "spin" : ""} /></button>
       </div>
-      {error && <div className="empty"><div><h3>Couldn't read {tool?.name ?? "the database"}</h3><p>{error.message}</p><button className="btn" onClick={reload}>Try again</button></div></div>}
+      {error && <div className="empty"><div><h3>Couldn't read {tool?.name ?? "the database"}</h3><p>{error.message}</p><Why service="database" text={error.message} /><button className="btn" onClick={reload}>Try again</button></div></div>}
       {!data && !error && <Skeleton rows={6} />}
       {data?.error && (
         <div className="notice">
           <b>{tool?.name} didn't answer Orbital's admin login.</b>
           <pre className="output" style={{ margin: "8px 0" }}>{data.error}</pre>
+          <Why service="database" text={data.error} />
           {place && `Orbital runs the client inside container ${place} with the login the image was started with (POSTGRES_USER/POSTGRES_PASSWORD, MYSQL_ROOT_PASSWORD, …). `}
           {!place && kind === "postgres" && "Orbital runs psql as the postgres system user through sudo. Turn on sudo for this server, then reconnect."}
           {!place && kind === "mysql" && "Orbital logs in as root over MySQL's socket, the Debian and Ubuntu default. If root needs a password, add it to /root/.my.cnf on the server ([client] password=…)."}
@@ -154,10 +156,9 @@ export function DatabaseView({ s, toolId }: { s: SessionState; toolId: string })
   );
 }
 
-/** Redis: memory, clients and keys per database; snapshot and flush. */
-export function RedisView({ s }: { s: SessionState }) {
+/** Redis: memory, clients and keys per database; snapshot and flush. Shown inside the Caches tab. */
+export function RedisBody({ s, place, picker }: { s: SessionState; place: string | null; picker: ReactNode }) {
   const toast = useStore((x) => x.toast);
-  const [place, picker] = usePlace(s, "redis");
   const { data: r, setData, error, loading, reload } = useRemote(() => api.redisInfo(s.info.id, place), [s.info.id, place]);
   const [busy, setBusy] = useState(false);
 
@@ -180,7 +181,7 @@ export function RedisView({ s }: { s: SessionState }) {
   const keys = r?.keyspace.reduce((n, k) => n + k.keys, 0) ?? 0;
   const hitRate = r?.hits != null && r.misses != null && r.hits + r.misses > 0 ? (r.hits / (r.hits + r.misses)) * 100 : null;
   return (
-    <WithServicePane s={s} toolId="redis" label="Redis">
+    <>
       <div className="toolbar">
         {picker}
         {r?.version && <span className="badge">Redis {r.version}{r.role ? ` · ${r.role}` : ""}</span>}
@@ -191,7 +192,7 @@ export function RedisView({ s }: { s: SessionState }) {
       </div>
       {error && <div className="empty"><div><h3>Couldn't read Redis</h3><p>{error.message}</p><button className="btn" onClick={reload}>Try again</button></div></div>}
       {!r && !error && <Skeleton rows={6} />}
-      {r?.error && <div className="notice"><b>Redis didn't answer.</b><pre className="output" style={{ marginTop: 8 }}>{r.error}</pre>{place ? `Orbital uses the container's REDIS_PASSWORD when it has one; a password set only in a mounted redis.conf isn't read.` : "Orbital uses the password from redis.conf when it sets one, which needs sudo for this server."}</div>}
+      {r?.error && <div className="notice"><b>Redis didn't answer.</b><Why service="redis" text={r.error} /><pre className="output" style={{ marginTop: 8 }}>{r.error}</pre>{place ? `Orbital uses the container's REDIS_PASSWORD when it has one; a password set only in a mounted redis.conf isn't read.` : "Orbital uses the password from redis.conf when it sets one, which needs sudo for this server."}</div>}
       {r && !r.error && (
         <div className="scroll">
           <div className="stat-row">
@@ -219,6 +220,6 @@ export function RedisView({ s }: { s: SessionState }) {
           {r.keyspace.length === 0 && <div className="empty" style={{ flex: "none" }}><p>Redis is empty.</p></div>}
         </div>
       )}
-    </WithServicePane>
+    </>
   );
 }

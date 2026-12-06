@@ -1,3 +1,4 @@
+import { Why } from "../components/Why";
 import { PaneClose } from "../components/PaneClose";
 import { FileText, FlaskConical, FolderOpen, Lock, Pencil, Plus, RefreshCw, Search, ShieldAlert, ShieldCheck, Trash2, Zap } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -95,11 +96,12 @@ export function NginxView({ s }: { s: SessionState }) {
         {unit && <button className="btn" disabled={reloading} title="Apply saved changes without dropping connections. nginx -t runs first." onClick={reload}><Zap size={13} className={reloading ? "spin" : ""} /> Reload nginx</button>}
         <button className="icon-btn" aria-label="Refresh" title="Read the configuration again" onClick={load}><RefreshCw size={14} className={loading ? "spin" : ""} /></button>
       </div>
-      {error && <div className="empty"><div><h3>Couldn't read the nginx configuration</h3><p>{error}</p><button className="btn" onClick={load}>Try again</button></div></div>}
+      {error && <div className="empty"><div><h3>Couldn't read the nginx configuration</h3><p>{error}</p><Why service="nginx" text={error} /><button className="btn" onClick={load}>Try again</button></div></div>}
       {!error && cfg && !cfg.testOk && (
         <div style={{ padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
           <div className="alert">
             <b>nginx can't load its configuration, so the sites can't be listed.</b> Fix the problem below, then refresh.
+            <Why service="nginx" text={cfg.testOutput} />
             <pre className="output" style={{ marginTop: 8 }}>{cfg.testOutput || "nginx -T produced no output."}</pre>
             <BrokenSitesFix sid={sid} sites={broken} onFixed={() => void load()} />
           </div>

@@ -3,7 +3,7 @@
 // other ids. Nothing secret lives in these.
 
 /** Kept once for the app. */
-const GLOBAL = ["orbital.settings", "orbital.foldedGroups", "orbital.layout", "orbital.hiddenPanes"];
+const GLOBAL = ["orbital.settings", "orbital.foldedGroups", "orbital.layout", "orbital.shownPanes"];
 /** Kept per server, as `<prefix><profile id>`. */
 const PER_SERVER = ["orbital.bookmarks.", "orbital.favourites."];
 

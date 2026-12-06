@@ -167,6 +167,9 @@ fn parsers_never_panic_on_odd_output() {
         ("backups::parse_list", Box::new(|s| drop(backups::parse_list(s)))),
         ("databases::parse_backup_path", Box::new(|s| drop(databases::parse_backup_path(s)))),
         ("databases::parse_redis_info", Box::new(|s| drop(databases::parse_redis_info(s)))),
+        ("vpn::parse", Box::new(|s| drop(vpn::parse(s)))),
+        ("caches::parse_memcached", Box::new(|s| drop(caches::parse_memcached(s)))),
+        ("caches::parse_redis_settings", Box::new(|s| drop(caches::parse_redis_settings(s)))),
         (
             "cleanup::parse_size",
             Box::new(|s| {

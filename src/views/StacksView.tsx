@@ -1,3 +1,4 @@
+import { Why } from "../components/Why";
 import { AlertTriangle, Check, Copy, ExternalLink, FileText, Globe, LayoutGrid, Layers, Play, Plus, RefreshCw, RotateCw, ScrollText, Square } from "lucide-react";
 import { ReactNode, useEffect, useState } from "react";
 import { confirm, Modal } from "../components/ui";
@@ -105,7 +106,7 @@ export function StacksView({ s }: { s: SessionState }) {
       </div>
       <div className="scroll">
         {pluginNotice}
-        {error && <div className="alert" style={{ margin: 16 }}>{error}</div>}
+        {error && <div className="alert" style={{ margin: 16 }}>{error}<Why service="docker" text={error} /></div>}
         {list && list.length === 0 && <div className="empty"><div><Layers size={28} /><h3>No Compose stacks yet</h3><p>Install a ready-made app from <button className="link-btn" onClick={() => setMode("apps")}>Apps</button>, create one from a template, or deploy a compose file you already have on the server.</p></div></div>}
         <div className="backup-list">
           {list?.map((st) => <StackRow key={st.name} sid={sid} st={st} onAct={(a) => act(st, a)} onEdit={() => st.files[0] && openFile(sid, st.files[0])} />)}

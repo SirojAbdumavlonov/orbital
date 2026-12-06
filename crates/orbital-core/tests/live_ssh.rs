@@ -1300,6 +1300,12 @@ async fn databases_web_servers_and_users_read_and_refuse() {
         fine(engine.list_databases(&s.id, kind, None).await.map(|_| ()));
     }
     fine(engine.redis_info(&s.id, None).await.map(|_| ()));
+    // The Caches tab: settings and Memcached answer (or say it's absent) without changing anything.
+    fine(engine.redis_settings(&s.id, None).await.map(|_| ()));
+    let mc = engine.memcached_info(&s.id, None).await.unwrap();
+    assert!(mc.version.is_some() || mc.error.is_some(), "{mc:?}");
+    let r = engine.memcached_info(&s.id, Some("cache; reboot")).await;
+    assert!(matches!(r, Err(Error::InvalidInput(_))), "{r:?}");
     fine(engine.apache_status(&s.id, None).await.map(|_| ()));
     // A bad container name never reaches the server.
     let r = engine.list_databases(&s.id, DbKind::Postgres, Some("db; reboot")).await;
@@ -3371,10 +3377,21 @@ async fn connections_listed_and_ports_blocked() {
     let engine = engine();
     let s = sudo_session(&engine, &e).await;
     let c = engine.connections(&s.id).await.unwrap();
+    // The Tunnels panel reads without changing anything; a server without VPNs lists none.
+    let t = engine.tunnels(&s.id).await.unwrap();
+    assert!(
+        t.peers.iter().all(|p| ["wireguard", "openvpn", "ipsec"].contains(&p.kind.as_str())),
+        "{t:?}"
+    );
     if std::env::var("ORBITAL_IT_UFW").is_err() {
         return; // macOS has neither sshd process titles nor ss
     }
     assert!(!c.ssh.is_empty(), "our own session: {c:?}");
+    // Where a session comes from needs `ss -p` to see sshd's sockets; report it, don't insist (containers differ).
+    eprintln!(
+        "ssh sessions with an address: {:?}",
+        c.ssh.iter().map(|l| l.from.clone()).collect::<Vec<_>>()
+    );
     let own = engine.block_port(&s.id, e.port, "tcp", true).await;
     assert!(matches!(own, Err(Error::PreflightFailed { .. })), "{own:?}");
     engine.block_port(&s.id, 5999, "tcp", true).await.unwrap();

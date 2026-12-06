@@ -333,6 +333,7 @@ const tools = ([
   { id: "haproxy", name: "HAProxy", category: "Load balancer", running: true, binary: "/usr/sbin/haproxy", unit: "haproxy.service", unitState: "active", paths: [{ path: "/etc/haproxy/haproxy.cfg", isDir: false }] },
   { id: "mysql", name: "MySQL / MariaDB", category: "Database", running: true, binary: "/usr/sbin/mysqld", unit: "mysql.service", unitState: "active", paths: [{ path: "/etc/mysql", isDir: true }] },
   { id: "cron", name: "Cron", category: "Scheduling", running: true, binary: "/usr/sbin/cron", unit: "cron.service", unitState: "active", paths: [{ path: "/etc/crontab", isDir: false }, { path: "/etc/cron.d", isDir: true }] },
+  { id: "memcached", name: "Memcached", category: "Database", running: true, binary: "/usr/bin/memcached", unit: "memcached.service", unitState: "active", paths: [{ path: "/etc/memcached.conf", isDir: false }], containers: [] },
   { id: "redis", name: "Redis", category: "Database", running: true, binary: "/usr/bin/redis-server", unit: "redis-server.service", unitState: "inactive", paths: [{ path: "/etc/redis/redis.conf", isDir: false }], containers: ["shop-cache-1"] },
   { id: "mongodb", name: "MongoDB", category: "Database", running: true, binary: null, unit: null, unitState: null, paths: [], onHost: false, containers: ["analytics-mongo"] },
 ] as any[]).map((t) => ({ onHost: true, containers: [], ...t }));
@@ -585,7 +586,10 @@ const dbs: Record<string, any> = {
   ] },
 };
 let redisKeys = [{ db: 0, keys: 15230, expires: 4210 }, { db: 1, keys: 88, expires: 0 }];
-const redis = () => ({ version: "7.2.4", role: "master", uptimeSecs: 3456000, connectedClients: 23, usedMemory: 182 * MB, maxMemory: 512 * MB, evictionPolicy: "allkeys-lru", hits: 9234112, misses: 412330, lastSave: Math.floor(Date.now() / 1000) - 1800, lastSaveOk: true, aofEnabled: false, keyspace: redisKeys, error: null });
+const redis = () => ({ version: "7.2.4", role: "master", uptimeSecs: 3456000, connectedClients: 23, usedMemory: 182 * MB, maxMemory: 512 * MB, evictionPolicy: "allkeys-lru", hits: 9234112, misses: 412330, lastSave: Math.floor(Date.now() / 1000) - 1800, lastSaveOk: true, aofEnabled: false, configFile: "/etc/redis/redis.conf", keyspace: redisKeys, error: null });
+let mcItems = 5210;
+const memcached = () => ({ version: "1.6.24", port: 11211, uptimeSecs: 1209600, threads: 4, connections: 17, items: mcItems, bytes: mcItems * 4096, limitBytes: 64 * MB, hits: 4_120_000, misses: 380_000, evictions: 12, configFile: "/etc/memcached.conf", error: null });
+const redisSettings = () => ({ settings: [{ key: "port", value: "6379" }, { key: "bind", value: "127.0.0.1 -::1" }, { key: "protected-mode", value: "yes" }, { key: "maxmemory", value: String(512 * MB) }, { key: "maxmemory-policy", value: "allkeys-lru" }, { key: "maxclients", value: "10000" }, { key: "timeout", value: "0" }, { key: "databases", value: "16" }, { key: "appendonly", value: "no" }, { key: "save", value: "3600 1 300 100 60 10000" }, { key: "dir", value: "/var/lib/redis" }], passwordSet: true, configFile: "/etc/redis/redis.conf", error: null });
 let apacheSites = [{ name: "000-default", file: "/etc/apache2/sites-available/000-default.conf", enabled: true }, { name: "wiki", file: "/etc/apache2/sites-available/wiki.conf", enabled: true }, { name: "old-blog", file: "/etc/apache2/sites-available/old-blog.conf", enabled: false }];
 const apache = () => ({ testOk: true, testOutput: "Syntax OK", serverRoot: "/etc/apache2", documentRoot: "/var/www/html", managesSites: true, sites: apacheSites,
   vhosts: [
@@ -1567,6 +1571,9 @@ export function install() {
       case "shell_history":
         return ["docker compose logs -f --tail=100", "sudo systemctl restart nginx", "sudo nginx -t", "git pull", "tail -f /var/log/nginx/error.log", "systemctl status shop", "df -h", "cd /srv/shop", "ls -la", "htop", "sudo journalctl -u shop -n 50 --no-pager", "npm ci", "docker ps"];
       case "redis_info": return args.container ? { ...redis(), version: "7.4.1", usedMemory: 64 * MB, connectedClients: 4, keyspace: [{ db: 0, keys: 1832, expires: 1790 }] } : redis();
+      case "redis_settings": return redisSettings();
+      case "memcached_info": return memcached();
+      case "memcached_flush": mcItems = 0; return memcached();
       case "redis_action": if (args.action === "flushAll") redisKeys = []; else if (args.action?.flushDb !== undefined) redisKeys = redisKeys.filter((k) => k.db !== args.action.flushDb); return redis();
       case "apache_status": return apache();
       case "apache_site": apacheSites = apacheSites.map((x) => (x.name === args.name ? { ...x, enabled: args.enable } : x)); return apache();
@@ -2091,7 +2098,14 @@ export function install() {
       case "import_data": return { servers: 0, snippets: 0, uptime: 0, skipped: 3, ids: {}, local: {}, problems: [] };
       case "notes_load": return demoNotes[args.profileId] ?? null;
       case "notes_save": demoNotes[args.profileId] = args.text; return null;
-      case "connections": return { ssh: [{ pid: 2210, user: "deploy", tty: "pts/0", secs: 5400 }, { pid: 2298, user: "deploy", tty: "notty", secs: 600 }], ports: [{ port: 443, connections: 38, peers: ["198.51.100.7", "198.51.100.9"], process: "nginx" }, { port: 22, connections: 2, peers: ["203.0.113.5"], process: "sshd" }, { port: 5432, connections: 4, peers: ["10.0.0.4"], process: "postgres" }], outgoing: 3 };
+      case "vpn_tunnels": return { interfaces: [{ name: "wg0", kind: "wireguard", up: true }, { name: "tun0", kind: "tun", up: true }], peers: [
+        { kind: "wireguard", name: "wg0", key: "kP3x9Qm2Lw7vTn0YbH5sUeJc1aZrXdF8oGiN4yVtq6M=", remote: "203.0.113.45", allowedIps: "10.8.0.2/32", sinceSecs: 42, up: true, rx: 18 * MB, tx: 96 * MB },
+        { kind: "wireguard", name: "wg0", key: "Rz1fB8nWc4eKq0JdYtPa7uMxGv2hS5oLiA3rNbCe9Xk=", remote: "198.51.100.23", allowedIps: "10.8.0.3/32", sinceSecs: 95, up: true, rx: 2 * MB, tx: 5 * MB },
+        { kind: "openvpn", name: "alex", key: null, remote: "198.51.100.7", allowedIps: null, sinceSecs: 3 * 3600 + 20 * 60, up: true, rx: 410 * MB, tx: 1200 * MB },
+        { kind: "ipsec", name: "site-to-site", key: null, remote: "198.51.100.5", allowedIps: "10.1.0.0/24", sinceSecs: 3 * 86400 + 4 * 3600, up: true, rx: 3200 * MB, tx: 5100 * MB },
+        { kind: "wireguard", name: "wg0", key: "Qw5eT2yUi8oPaSdFgHjKlZxCvBnM1qWe3rTy6uIo9Pa=", remote: "192.0.2.80", allowedIps: "10.8.0.4/32", sinceSecs: 86400 * 2, up: false, rx: 12 * MB, tx: 30 * MB },
+      ] };
+      case "connections": return { ssh: [{ pid: 2210, user: "deploy", tty: "pts/0", secs: 5400, from: "203.0.113.5" }, { pid: 2298, user: "deploy", tty: "notty", secs: 600, from: "198.51.100.20" }], ports: [{ port: 443, connections: 38, peers: ["198.51.100.7", "198.51.100.9"], process: "nginx" }, { port: 22, connections: 2, peers: ["203.0.113.5"], process: "sshd" }, { port: 5432, connections: 4, peers: ["10.0.0.4"], process: "postgres" }], outgoing: 3 };
       case "block_port": return null;
       case "sudo_rules": case "set_sudo_rule": case "remove_sudo_rule": {
         if (cmd === "set_sudo_rule") demoSudo.push({ file: `/etc/sudoers.d/90-orbital-${args.rule.who.replace("%", "group-")}`, who: args.rule.who, text: `${args.rule.who} ALL=(ALL:ALL) ${args.rule.noPassword ? "NOPASSWD: " : ""}${args.rule.commands.join(", ") || "ALL"}`, noPassword: args.rule.noPassword, ours: true });

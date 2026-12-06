@@ -23,7 +23,7 @@ import { useStatsPings } from "./lib/stats";
 import { StatsPrompt } from "./components/StatsPrompt";
 import { ChangesView, useWhatsNewAnnounce, WhatsNewDialog } from "./components/WhatsNew";
 import { isMac, isSidebarKey, mod } from "./lib/platform";
-import { isPaneKey, usePanes } from "./lib/panes";
+import { isPaneKey, paneHidden, usePanes } from "./lib/panes";
 import { PaneKey, PaneShow } from "./components/PaneClose";
 import { FindBar } from "./components/FindBar";
 import { useFailedPolling } from "./lib/health";
@@ -84,7 +84,7 @@ const PackagesView = lazyView(() => import("./views/PackagesView").then((m) => m
 const PortsView = lazyView(() => import("./views/PortsView").then((m) => m.PortsView));
 const ProcessesView = lazyView(() => import("./views/ProcessesView").then((m) => m.ProcessesView));
 const RecordingsView = lazyView(() => import("./views/RecordingsView").then((m) => m.RecordingsView));
-const RedisView = lazyView(() => import("./views/DatabaseView").then((m) => m.RedisView));
+const CachesView = lazyView(() => import("./views/CachesView").then((m) => m.CachesView));
 const SecurityAuditView = lazyView(() => import("./views/SecurityAuditView").then((m) => m.SecurityAuditView));
 const ServicesView = lazyView(() => import("./views/ServicesView").then((m) => m.ServicesView));
 const SettingsView = lazyView(() => import("./views/SettingsView").then((m) => m.SettingsView));
@@ -132,7 +132,9 @@ const TOOL_VIEWS: Record<string, (p: { s: SessionState }) => JSX.Element> = {
   postgresql: ({ s }) => <DatabaseView s={s} toolId="postgresql" />,
   mysql: ({ s }) => <DatabaseView s={s} toolId="mysql" />,
   mongodb: ({ s }) => <DatabaseView s={s} toolId="mongodb" />,
-  redis: RedisView,
+  caches: CachesView,
+  redis: ({ s }) => <CachesView s={s} initial="redis" />,
+  memcached: ({ s }) => <CachesView s={s} initial="memcached" />,
   apache: ApacheView,
   haproxy: HaproxyView,
   users: UsersView,
@@ -212,7 +214,7 @@ function ReconnectPrompt() {
 /** One mounted workspace per open server. Files and terminals stay alive when hidden. */
 function Workspace({ s, visible }: { s: SessionState; visible: boolean }) {
   useMetricsPoller(s, visible);
-  const paneHidden = usePanes((p) => p.hidden.includes(s.tab));
+  const tabPaneHidden = usePanes((p) => paneHidden(p, s.tab));
   // Whether this tab has a right-hand pane to hide (some tool tabs are one page).
   const ref = useRef<HTMLDivElement>(null);
   const [hasPane, setHasPane] = useState(false);
@@ -230,10 +232,10 @@ function Workspace({ s, visible }: { s: SessionState; visible: boolean }) {
     <PaneKey.Provider value={s.tab}>
     <div
       ref={ref}
-      className={`main ${paneHidden ? "pane-hidden" : ""}`}
+      className={`main ${tabPaneHidden ? "pane-hidden" : ""}`}
       style={{ display: visible ? "flex" : "none" }}
       // Picking a row brings a hidden panel back, to show what was picked.
-      onClickCapture={(e) => { if ((e.target as Element).closest?.("tr.click")) usePanes.getState().show(s.tab); }}
+      onClickCapture={(e) => { if (s.tab !== "files" && (e.target as Element).closest?.("tr.click")) usePanes.getState().show(s.tab); }}
     >
       <CrashGuard name="Server header" wrap={(m) => m}><ServerHeader s={s} hasPane={hasPane} /></CrashGuard>
       <div className="view" style={{ display: s.tab === "files" ? "flex" : "none" }}><CrashGuard name="Files" note={EDITS_KEPT}><FilesView s={s} /></CrashGuard></div>
@@ -310,7 +312,7 @@ export default function App() {
     return () => window.removeEventListener("keydown", keys);
   }, []);
 
-  const pagePaneHidden = usePanes((p) => !!globalView && p.hidden.includes(`page:${globalView}`));
+  const pagePaneHidden = usePanes((p) => !!globalView && paneHidden(p, `page:${globalView}`));
   const explaining = useExplain((x) => !!x.subject);
   const showWorkspace = !globalView && active;
   return (

@@ -61,6 +61,11 @@ impl Engine {
         self.blocked_addresses(sid).await
     }
 
+    /// WireGuard peers, OpenVPN clients and tunnel interfaces (read-only).
+    pub async fn tunnels(&self, sid: &str) -> Result<crate::vpn::Tunnels> {
+        self.session(sid).await?.tunnels().await
+    }
+
     pub async fn connections(&self, sid: &str) -> Result<crate::connections::Connections> {
         self.session(sid).await?.connections().await
     }

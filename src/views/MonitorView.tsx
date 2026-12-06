@@ -185,8 +185,8 @@ function ConnectionsPanel({ s }: { s: SessionState }) {
         <div className="details">
           <div className="panel-table">
             <p className="faint" style={{ margin: "0 0 6px" }}>SSH: {c.ssh.length} open ({terminals} with a terminal; the rest run commands or move files, Orbital among them)</p>
-            <table className="table"><thead><tr><th>User</th><th>Kind</th><th>Open for</th></tr></thead>
-              <tbody>{c.ssh.map((x, n) => <tr key={n}><td className="mono">{x.user}</td><td>{x.tty === "notty" ? <span className="faint">no terminal</span> : x.tty}</td><td className="faint">{since(x.secs)}</td></tr>)}</tbody>
+            <table className="table"><thead><tr><th>User</th><th>From</th><th>Kind</th><th>Open for</th></tr></thead>
+              <tbody>{c.ssh.map((x, n) => <tr key={n}><td className="mono">{x.user}</td><td className="mono" title="The address of the computer that connected">{x.from ?? <span className="faint">—</span>}</td><td>{x.tty === "notty" ? <span className="faint">no terminal</span> : x.tty}</td><td className="faint">{since(x.secs)}</td></tr>)}</tbody>
             </table>
           </div>
           <div className="panel-table">
@@ -196,6 +196,44 @@ function ConnectionsPanel({ s }: { s: SessionState }) {
             </table>
             {c.ports.length === 0 && <p className="faint">Nothing connected right now.</p>}
           </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** VPN tunnels the server carries: WireGuard peers, OpenVPN clients and IPsec tunnels, with their address and how long they have been up. */
+function TunnelsPanel({ s }: { s: SessionState }) {
+  const { data: t, error, loading, reload } = useRemote(() => api.vpnTunnels(s.info.id), [s.info.id]);
+  const up = t?.peers.filter((p) => p.up).length ?? 0;
+  const span = (secs: number) => (secs < 60 ? `${secs} s` : duration(secs));
+  const ago = (secs: number | null, up: boolean) => (secs == null ? "never" : up ? span(secs) : `${span(secs)} ago`);
+  return (
+    <section className="panel span-12">
+      <h4>Tunnels
+        <button className="icon-btn" style={{ width: 22, height: 22, marginLeft: "auto" }} aria-label="Read tunnels again" onClick={reload}><RefreshCw size={12} className={loading ? "spin" : ""} /></button>
+      </h4>
+      {error && <p className="faint">{error.message}</p>}
+      {t && t.interfaces.length === 0 && t.peers.length === 0 && <p className="faint">No VPN tunnels on this server (WireGuard, OpenVPN, IPsec or tunnel interfaces). WireGuard peers and IPsec tunnels need admin access to be read.</p>}
+      {t && (t.interfaces.length > 0 || t.peers.length > 0) && (
+        <div className="panel-table">
+          <p className="faint" style={{ margin: "0 0 6px" }}>
+            {t.peers.length} {t.peers.length === 1 ? "peer" : "peers"} · {up} connected{t.interfaces.length > 0 && <> · interfaces: {t.interfaces.map((i) => `${i.name} (${i.kind}${i.up ? "" : ", down"})`).join(", ")}</>}
+          </p>
+          {t.peers.length > 0 && (
+            <table className="table"><thead><tr><th>Tunnel</th><th>Type</th><th>Connects from</th><th>Connected for</th><th className="num">Received</th><th className="num">Sent</th></tr></thead>
+              <tbody>{t.peers.map((p, n) => (
+                <tr key={n} className={p.up ? "" : "faint"}>
+                  <td className="mono" title={p.key ?? p.allowedIps ?? ""}>{p.name}{p.allowedIps && <span className="faint"> · {p.allowedIps}</span>}</td>
+                  <td>{p.kind === "wireguard" ? "WireGuard" : p.kind === "ipsec" ? "IPsec" : "OpenVPN"}</td>
+                  <td className="mono">{p.remote ?? <span className="faint">—</span>}</td>
+                  <td title={p.kind === "wireguard" ? "Time since the last handshake: WireGuard has no sessions, a peer counts as connected within 3 minutes" : "Time since it connected"}>{p.kind === "wireguard" ? p.sinceSecs == null ? "no handshake yet" : `last handshake ${span(p.sinceSecs)} ago` : ago(p.sinceSecs, true)}</td>
+                  <td className="num">{p.rx != null ? bytes(p.rx) : "—"}</td>
+                  <td className="num">{p.tx != null ? bytes(p.tx) : "—"}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          )}
         </div>
       )}
     </section>
@@ -461,6 +499,7 @@ export function MonitorView({ s }: { s: SessionState }) {
       <MemoryDetails m={m} />
 
       <ConnectionsPanel s={s} />
+      <TunnelsPanel s={s} />
         <ServerDetails s={s} />
 
       <UsageByProgram sid={s.info.id} memTotal={m.memTotal} />

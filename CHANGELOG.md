@@ -4,6 +4,21 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **Tunnels in Monitor**: a new Tunnels section lists WireGuard peers, OpenVPN clients and IPsec (strongSwan) tunnels with the address they connect from, how long (WireGuard: time since the last handshake) and traffic, plus the server's tunnel interfaces. Keys are never read out. WireGuard peers and IPsec tunnels need admin access.
+
+- **Caches tab**: Redis (or Valkey, KeyDB) and Memcached now live in one tab. Pick the cache, then Overview (memory, items or keys, hit rate, evictions, flush), Settings (what each setting is set to and what it does, with a button to edit the config file) and Service and logs. Both also work inside Docker containers.
+- **Suggested cards in the + menu**: the amber gradient behind them is gone; only the thin border remains.
+
+- **Plain reasons for service errors**: when Nginx, Apache, HAProxy, Docker, the firewall, Fail2ban, databases, Redis, certificates or SSH settings can't be read, and when a service fails to start or stop on the Services tab, a "What it means" sentence above nginx's or the service's own message says the likely cause and what to do in Orbital (turn on admin access, start the service on the Services tab, open a port, fix the line shown, and so on).
+
+- **Sidebar folds to an icon strip**: hiding the sidebar now slides it down to a narrow strip of icons (Home, your servers as coloured dots, and the pages) instead of removing it at once, and opening it slides back. Hover an icon for its name. With reduced motion it still switches at once.
+
+- **Side panels start closed**: the panel on the right of a tab (details, logs, editor) no longer opens by itself when you open a tab. It opens when you pick a row or use the panel button, and stays open for that tab afterwards.
+
+- **Where SSH sessions come from**: Monitor → Connections now shows the address of the computer behind each SSH session. It needs the server to show which program holds each connection (root, or sudo allowed), otherwise the column shows a dash.
+
+- **Choose servers for the report**: Home → Report… now has a checkbox per server (and one for all), so a report can cover just one or two servers. Your choice is remembered, and Copy and Save use only the ticked servers.
+
 ## 1.21.1 (2026-12-05)
 
 ### Changed

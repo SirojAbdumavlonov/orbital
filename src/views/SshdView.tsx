@@ -1,3 +1,4 @@
+import { Why } from "../components/Why";
 import { PaneClose } from "../components/PaneClose";
 import { AlertTriangle, CheckCircle2, FileText, Info, RefreshCw, Search, ShieldAlert, ShieldCheck, Wand2, XCircle, Zap } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -140,7 +141,7 @@ export function SshdView({ s }: { s: SessionState }) {
         {unit && <button className="btn" disabled={reloading} title="Apply saved changes. sshd -t runs first, and open connections stay up." onClick={reloadSshd}><Zap size={13} className={reloading ? "spin" : ""} /> Reload SSH</button>}
         <button className="icon-btn" aria-label="Refresh" onClick={reload}><RefreshCw size={14} className={loading ? "spin" : ""} /></button>
       </div>
-      {error && <div className="empty"><div><h3>Couldn't read the SSH server settings</h3><p>{error.message}</p><button className="btn" onClick={reload}>Try again</button></div></div>}
+      {error && <div className="empty"><div><h3>Couldn't read the SSH server settings</h3><p>{error.message}</p><Why service="sshd" text={error.message} /><button className="btn" onClick={reload}>Try again</button></div></div>}
       {!r && !error && <Skeleton rows={6} />}
       {r && !r.testOk && r.testOutput && <div className="alert" style={{ margin: 12 }}><b>sshd -t:</b><pre className="output" style={{ marginTop: 6 }}>{r.testOutput}</pre></div>}
       {harden && Object.keys(harden.current).length > 0 && (

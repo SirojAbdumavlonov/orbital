@@ -33,6 +33,7 @@ export function Sidebar() {
   const activeProfile = active ? sessions[active]?.profile.id : null;
   const theme = useResolvedTheme();
   const setPref = useSettings((x) => x.set);
+  const rail = useSettings((x) => x.sidebarHidden);
 
   // A server opens in its own window when dragged out of the list or from its right-click menu.
   const inWindow = (profileId: string, at?: Point) => {
@@ -146,32 +147,32 @@ export function Sidebar() {
       </div>
       <div className="sidebar-foot">
         <JobsMenu />
-        <button className={`nav-item ${globalView === "changes" ? "on" : ""}`} onClick={() => setGlobalView("changes")}>
+        <button title={rail ? "Changes" : undefined} className={`nav-item ${globalView === "changes" ? "on" : ""}`} onClick={() => setGlobalView("changes")}>
           <Sparkles size={15} /> Changes
         </button>
-        <button className={`nav-item ${globalView === "domains" ? "on" : ""}`} onClick={() => setGlobalView("domains")}>
+        <button title={rail ? "Domains" : undefined} className={`nav-item ${globalView === "domains" ? "on" : ""}`} onClick={() => setGlobalView("domains")}>
           <Globe size={15} /> Domains
         </button>
-        <button className={`nav-item ${globalView === "activity" ? "on" : ""}`} onClick={() => setGlobalView("activity")}>
+        <button title={rail ? "Activity log" : undefined} className={`nav-item ${globalView === "activity" ? "on" : ""}`} onClick={() => setGlobalView("activity")}>
           <Activity size={15} /> Activity log
         </button>
-        <button className={`nav-item ${globalView === "snippets" ? "on" : ""}`} onClick={() => setGlobalView("snippets")}>
+        <button title={rail ? "Snippets" : undefined} className={`nav-item ${globalView === "snippets" ? "on" : ""}`} onClick={() => setGlobalView("snippets")}>
           <SquareCode size={15} /> Snippets
         </button>
-        <button className={`nav-item ${globalView === "uptime" ? "on" : ""}`} onClick={() => setGlobalView("uptime")}>
+        <button title={rail ? "Uptime" : undefined} className={`nav-item ${globalView === "uptime" ? "on" : ""}`} onClick={() => setGlobalView("uptime")}>
           <HeartPulse size={15} /> Uptime
         </button>
-        <button className={`nav-item ${globalView === "knownHosts" ? "on" : ""}`} onClick={() => setGlobalView("knownHosts")}>
+        <button title={rail ? "Security" : undefined} className={`nav-item ${globalView === "knownHosts" ? "on" : ""}`} onClick={() => setGlobalView("knownHosts")}>
           <KeyRound size={15} /> Security
         </button>
-        <button className={`nav-item ${globalView === "settings" ? "on" : ""}`} onClick={() => setGlobalView("settings")}>
+        <button title={rail ? "Settings" : undefined} className={`nav-item ${globalView === "settings" ? "on" : ""}`} onClick={() => setGlobalView("settings")}>
           <Settings size={15} /> Settings
         </button>
         <div className="nav-pair">
-          <button className={`nav-item ${globalView === "help" ? "on" : ""}`} onClick={() => setGlobalView("help")}>
+          <button title={rail ? "Help" : undefined} className={`nav-item ${globalView === "help" ? "on" : ""}`} onClick={() => setGlobalView("help")}>
             <LifeBuoy size={15} /> Help
           </button>
-          <button className={`nav-item ${globalView === "feedback" ? "on" : ""}`} onClick={() => setGlobalView("feedback")}>
+          <button title={rail ? "Feedback" : undefined} className={`nav-item ${globalView === "feedback" ? "on" : ""}`} onClick={() => setGlobalView("feedback")}>
             <MessageSquare size={15} /> Feedback
           </button>
         </div>

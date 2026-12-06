@@ -2744,6 +2744,39 @@ impl Engine {
         s.redis_info(container).await
     }
 
+    /// Redis-protocol server settings (port, bind, memory limit and policy, saving), read-only.
+    pub async fn redis_settings(&self, sid: &str, container: Option<&str>) -> Result<crate::caches::RedisSettings> {
+        self.session(sid).await?.redis_settings(container).await
+    }
+
+    /// Memcached statistics, on the server or inside `container`.
+    pub async fn memcached_info(&self, sid: &str, container: Option<&str>) -> Result<crate::caches::MemcachedInfo> {
+        self.session(sid).await?.memcached_info(container).await
+    }
+
+    /// Empty Memcached (`flush_all`). The UI asks the user to type a confirmation.
+    pub async fn memcached_flush(&self, sid: &str, container: Option<&str>) -> Result<crate::caches::MemcachedInfo> {
+        let s = self.session(sid).await?;
+        let target = match container {
+            Some(c) => format!("all items in container {c}"),
+            None => "all items".to_string(),
+        };
+        let o = s.inspect_in(container, &crate::caches::memcached_flush_script()).await?;
+        let ok = crate::caches::flushed(&o.stdout);
+        let o = crate::ssh::ExecOutput {
+            exit_code: if ok { 0 } else { o.exit_code.max(1) },
+            stderr: if ok {
+                o.stderr
+            } else {
+                "Memcached didn't confirm the flush".to_string()
+            },
+            ..o
+        };
+        self.record_exec(&s, Category::Command, "memcached.flush", &target, "memcached flush_all", &o);
+        o.check()?;
+        s.memcached_info(container).await
+    }
+
     // ---------- monitoring ----------
 
     /// Folder sizes one level below `path`, largest first (read-only).

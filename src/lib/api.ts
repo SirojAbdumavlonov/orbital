@@ -689,9 +689,12 @@ export interface FeedbackInput { kind: FeedbackKind; about: string; message: str
 
 export interface ExportChoice { servers: boolean; snippets: boolean; uptime: boolean }
 export interface Imported { servers: number; snippets: number; uptime: number; skipped: number; ids: Record<string, string>; local: Record<string, string>; problems: string[] }
-export interface SshLogin { pid: number; user: string; tty: string; secs: number | null }
+export interface SshLogin { pid: number; user: string; tty: string; secs: number | null; from: string | null }
 export interface PortUse { port: number; connections: number; peers: string[]; process: string | null }
 export interface Connections { ssh: SshLogin[]; ports: PortUse[]; outgoing: number }
+export interface TunnelInterface { name: string; kind: string; up: boolean }
+export interface TunnelPeer { kind: "wireguard" | "openvpn" | "ipsec"; name: string; key: string | null; remote: string | null; allowedIps: string | null; sinceSecs: number | null; up: boolean; rx: number | null; tx: number | null }
+export interface Tunnels { interfaces: TunnelInterface[]; peers: TunnelPeer[] }
 export interface SudoLine { file: string; who: string; text: string; noPassword: boolean; ours: boolean }
 export interface SudoReport { rules: SudoLine[]; login: string; loginGroups: string[]; readable: boolean }
 export interface DockerFinding { container: string; level: "high" | "medium" | "low"; title: string; detail: string }
@@ -935,8 +938,15 @@ export interface RedisInfo {
   lastSave: number | null;
   lastSaveOk: boolean | null;
   aofEnabled: boolean | null;
+  configFile: string | null;
   keyspace: { db: number; keys: number; expires: number }[];
   error: string | null;
+}
+
+export interface RedisSettings { settings: { key: string; value: string }[]; passwordSet: boolean | null; configFile: string | null; error: string | null }
+export interface MemcachedInfo {
+  version: string | null; port: number | null; uptimeSecs: number | null; threads: number | null; connections: number | null; items: number | null;
+  bytes: number | null; limitBytes: number | null; hits: number | null; misses: number | null; evictions: number | null; configFile: string | null; error: string | null;
 }
 
 export type RedisAction = "snapshot" | "flushAll" | { flushDb: number };
@@ -1633,6 +1643,9 @@ export const api = {
   backupDatabase: (sessionId: string, kind: DbKind, name: string, format: BackupFormat, localPath: string, onProgress?: OnProgress) =>
     invoke<number>("backup_database", { sessionId, kind, name, format, localPath, progress: progressChannel(onProgress) }),
   redisInfo: (sessionId: string, container: string | null = null) => invoke<RedisInfo>("redis_info", { sessionId, container }),
+  redisSettings: (sessionId: string, container: string | null = null) => invoke<RedisSettings>("redis_settings", { sessionId, container }),
+  memcachedInfo: (sessionId: string, container: string | null = null) => invoke<MemcachedInfo>("memcached_info", { sessionId, container }),
+  memcachedFlush: (sessionId: string, container: string | null = null) => invoke<MemcachedInfo>("memcached_flush", { sessionId, container }),
   redisAction: (sessionId: string, action: RedisAction, container: string | null = null) => invoke<RedisInfo>("redis_action", { sessionId, action, container }),
   systemInfo: (sessionId: string) => invoke<SystemInfo>("system_info", { sessionId }),
   metrics: (sessionId: string) => invoke<Metrics>("metrics", { sessionId }),
@@ -1817,6 +1830,7 @@ export const api = {
   /** A server's notes, kept encrypted on this computer. */
   notesLoad: (profileId: string) => invoke<string | null>("notes_load", { profileId }),
   notesSave: (profileId: string, text: string) => invoke<void>("notes_save", { profileId, text }),
+  vpnTunnels: (sessionId: string) => invoke<Tunnels>("vpn_tunnels", { sessionId }),
   connections: (sessionId: string) => invoke<Connections>("connections", { sessionId }),
   blockPort: (sessionId: string, port: number, protocol: string, block: boolean) => invoke<void>("block_port", { sessionId, port, protocol, block }),
   keyAudit: (sessionId: string) => invoke<KeyAudit>("key_audit", { sessionId }),

@@ -17,6 +17,8 @@ pub struct SshLogin {
     pub tty: String,
     /// Seconds it has been open, when `ps` says.
     pub secs: Option<u64>,
+    /// The address of the computer that connected, when `ss` shows which socket this session holds.
+    pub from: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -44,10 +46,10 @@ pub const OWN_CHAIN: &str = "p=$$; while [ \"${p:-0}\" -gt 1 ]; do echo \"$p\"; 
 
 pub const SCRIPT: &str = r#"export LC_ALL=C
 echo @@sshd
-ps -eo pid=,etimes=,args= 2>/dev/null | grep -E '[s]shd(-session)?: [^ ]+@(pts/[0-9]+|notty)'
+ps -eo pid=,ppid=,etimes=,args= 2>/dev/null | grep -E '[s]shd(-session)?: [^ ]+@(pts/[0-9]+|notty)'
 if command -v ss >/dev/null 2>&1; then
   echo @@listen; ss -H -tlnp 2>/dev/null
-  echo @@tcp; ss -H -tn state established 2>/dev/null | head -2000
+  echo @@tcp; ss -H -tnp state established 2>/dev/null | head -2000
 fi
 true"#;
 
@@ -69,6 +71,9 @@ pub fn parse(out: &str) -> Connections {
     let mut section = "";
     let mut listening: BTreeMap<u16, Option<String>> = BTreeMap::new();
     let mut established: Vec<(u16, String)> = Vec::new();
+    // Process id → the peer of a socket it holds (sshd's own connections), and each ssh login's parent.
+    let mut peer_of: BTreeMap<u32, String> = BTreeMap::new();
+    let mut parent: BTreeMap<u32, u32> = BTreeMap::new();
     for line in out.lines() {
         if let Some(s) = line.strip_prefix("@@") {
             section = match s.trim() {
@@ -82,12 +87,15 @@ pub fn parse(out: &str) -> Connections {
         let words: Vec<&str> = line.split_whitespace().collect();
         match section {
             "sshd" => {
-                if let Some((user, tty)) = words.iter().skip(3).find_map(|w| w.split_once('@')) {
+                if let Some((user, tty)) = words.iter().skip(4).find_map(|w| w.split_once('@')) {
+                    let pid = words[0].parse().unwrap_or(0);
+                    parent.insert(pid, words.get(1).and_then(|w| w.parse().ok()).unwrap_or(0));
                     c.ssh.push(SshLogin {
-                        pid: words[0].parse().unwrap_or(0),
+                        pid,
                         user: user.to_string(),
                         tty: tty.to_string(),
-                        secs: words.get(1).and_then(|w| w.parse().ok()),
+                        secs: words.get(2).and_then(|w| w.parse().ok()),
+                        from: None,
                     });
                 }
             }
@@ -102,6 +110,13 @@ pub fn parse(out: &str) -> Connections {
             }
             "tcp" if words.len() >= 4 => {
                 if let (Some((_, port)), Some((peer, _))) = (address(words[2]), address(words[3])) {
+                    for pid in line
+                        .split("pid=")
+                        .skip(1)
+                        .filter_map(|r| r.split(|ch: char| !ch.is_ascii_digit()).next()?.parse::<u32>().ok())
+                    {
+                        peer_of.entry(pid).or_insert_with(|| peer.clone());
+                    }
                     established.push((port, peer));
                 }
             }
@@ -133,6 +148,13 @@ pub fn parse(out: &str) -> Connections {
         })
         .collect();
     c.ports.sort_by(|a, b| b.connections.cmp(&a.connections).then(a.port.cmp(&b.port)));
+    for l in &mut c.ssh {
+        // The session process, or the privileged sshd process that spawned it, holds the socket.
+        l.from = peer_of
+            .get(&l.pid)
+            .or_else(|| parent.get(&l.pid).and_then(|p| peer_of.get(p)))
+            .cloned();
+    }
     c.ssh
         .sort_by(|a, b| (a.tty == "notty").cmp(&(b.tty == "notty")).then(a.user.cmp(&b.user)));
     c
@@ -153,13 +175,14 @@ mod tests {
     #[test]
     fn counts_ssh_sessions_and_connections_per_port() {
         let out = "@@sshd
-  812  120 sshd: deploy@pts/0
-  990   30 sshd-session: deploy@notty
+  812  800  120 sshd: deploy@pts/0
+  990  985   30 sshd-session: deploy@notty
 @@listen
 LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:((\"sshd\",pid=1,fd=3))
 LISTEN 0 511 [::]:443 [::]:*
 @@tcp
-0 0 10.0.0.1:22 203.0.113.5:50000
+0 0 10.0.0.1:22 203.0.113.5:50000 users:((\"sshd\",pid=800,fd=4),(\"sshd\",pid=812,fd=4))
+0 0 10.0.0.1:22 198.51.100.20:50001 users:((\"sshd-session\",pid=985,fd=4))
 0 0 [::ffff:10.0.0.1]:443 [::ffff:198.51.100.7]:1000
 0 0 10.0.0.1:443 198.51.100.7:1001
 0 0 10.0.0.1:55000 192.0.2.10:5432
@@ -170,12 +193,19 @@ LISTEN 0 511 [::]:443 [::]:*
             [("pts/0", Some(120)), ("notty", Some(30))]
         );
         assert_eq!(c.ssh.iter().map(|s| s.pid).collect::<Vec<_>>(), [812, 990]);
-        assert_eq!(c.ports[0].port, 443);
+        // The first login holds the socket itself; the second only through its parent process.
         assert_eq!(
-            (c.ports[0].connections, c.ports[0].peers.clone()),
+            c.ssh.iter().map(|s| s.from.as_deref()).collect::<Vec<_>>(),
+            [Some("203.0.113.5"), Some("198.51.100.20")]
+        );
+        // Port 22 now has two connections too; equal counts sort by port.
+        assert_eq!(c.ports[0].port, 22);
+        assert_eq!(c.ports[0].process.as_deref(), Some("sshd"));
+        assert_eq!(c.ports[1].port, 443);
+        assert_eq!(
+            (c.ports[1].connections, c.ports[1].peers.clone()),
             (2, vec!["198.51.100.7".to_string()])
         );
-        assert_eq!(c.ports[1].process.as_deref(), Some("sshd"));
         assert_eq!(c.outgoing, 1);
         assert_eq!(parse(""), Connections::default());
     }

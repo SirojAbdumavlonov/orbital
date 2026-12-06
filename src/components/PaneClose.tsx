@@ -1,6 +1,6 @@
 import { PanelRightClose, PanelRightOpen } from "lucide-react";
 import { createContext, useContext } from "react";
-import { usePanes } from "../lib/panes";
+import { paneHidden, usePanes } from "../lib/panes";
 
 /** Which page a right-hand pane belongs to ("services", "tool:docker", "page:uptime"). */
 export const PaneKey = createContext<string | null>(null);
@@ -18,7 +18,7 @@ export function PaneClose() {
 
 /** Shown in a page's header while its pane is hidden. */
 export function PaneShow({ tab }: { tab: string }) {
-  const hidden = usePanes((p) => p.hidden.includes(tab));
+  const hidden = usePanes((p) => paneHidden(p, tab));
   if (!hidden) return null;
   return (
     <button className="btn" title="Show the side panel again" onClick={() => usePanes.getState().show(tab)}>

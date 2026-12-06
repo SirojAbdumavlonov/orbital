@@ -1,3 +1,4 @@
+import { Why } from "../components/Why";
 import { PaneClose } from "../components/PaneClose";
 import { CheckCircle2, CircleDashed, FlaskConical, Globe, Lock, Plus, RefreshCw, RotateCw, Trash2, XCircle } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -260,8 +261,8 @@ export function CertbotView({ s }: { s: SessionState }) {
         <button className="icon-btn" aria-label="Refresh" onClick={reload}><RefreshCw size={14} className={loading ? "spin" : ""} /></button>
       </div>
       {job && !issuing && <div className="job-bar"><JobProgress job={job} /></div>}
-      {error && <div className="empty"><div><h3>Couldn't read certificates</h3><p>{error.message}</p><button className="btn" onClick={reload}>Try again</button></div></div>}
-      {st?.error && <div className="notice">{st.busy && <RefreshCw size={13} className="spin" style={{ marginRight: 6, verticalAlign: -2 }} />}{st.error}</div>}
+      {error && <div className="empty"><div><h3>Couldn't read certificates</h3><p>{error.message}</p><Why service="certbot" text={error.message} /><button className="btn" onClick={reload}>Try again</button></div></div>}
+      {st?.error && <div className="notice">{st.busy && <RefreshCw size={13} className="spin" style={{ marginRight: 6, verticalAlign: -2 }} />}{st.error}<Why service="certbot" text={st.error} /></div>}
       {st && !st.error && st.certificates.length === 0 && (
         <div className="empty"><div>
           <Lock size={28} className="faint" />

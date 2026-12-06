@@ -1,3 +1,4 @@
+import { withHint } from "../lib/problemHint";
 import { PaneClose } from "../components/PaneClose";
 import { Gauge, Plus, Play, ScrollText, RefreshCw, RotateCw, Search, Square, ToggleLeft, ToggleRight, Zap } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -46,7 +47,7 @@ export function ServicesView({ s }: { s: SessionState }) {
     try {
       setList(await api.listServices(sid));
     } catch (e) {
-      toast({ kind: "error", title: "Couldn't list services", body: asApiError(e).message });
+      toast({ kind: "error", title: "Couldn't list services", body: withHint("systemd", asApiError(e).message) });
     } finally {
       setLoading(false);
     }
@@ -55,7 +56,7 @@ export function ServicesView({ s }: { s: SessionState }) {
     try {
       setDetail(await api.serviceDetail(sid, unit));
     } catch (e) {
-      toast({ kind: "error", title: `Couldn't read ${unit}`, body: asApiError(e).message });
+      toast({ kind: "error", title: `Couldn't read ${unit}`, body: withHint("systemd", asApiError(e).message) });
     }
   };
   useEffect(() => { load(); }, [sid]);
@@ -106,12 +107,12 @@ export function ServicesView({ s }: { s: SessionState }) {
         title: `${name}: ${action}`,
         sid,
         quietHere: false,
-        done: (r) => (r.output.exitCode === 0 ? `${name}: ${action} done${r.preflight ? ` (${r.preflight[0]} passed)` : ""}` : { failed: (r.output.stderr || r.output.stdout).trim() || `exit code ${r.output.exitCode}` }),
+        done: (r) => (r.output.exitCode === 0 ? `${name}: ${action} done${r.preflight ? ` (${r.preflight[0]} passed)` : ""}` : { failed: withHint("systemd", (r.output.stderr || r.output.stdout).trim() || `exit code ${r.output.exitCode}`) }),
       });
     } catch (e) {
       const err = asApiError(e);
       // Other errors are reported by the job; a failed check shows what it found.
-      if (err.kind === "PreflightFailed") toast({ kind: "error", title: `Not ${action}ed: ${err.data.check} found errors`, body: err.data.output });
+      if (err.kind === "PreflightFailed") toast({ kind: "error", title: `Not ${action}ed: ${err.data.check} found errors`, body: withHint("systemd", err.data.output) });
     } finally {
       setBusy(null);
       load();

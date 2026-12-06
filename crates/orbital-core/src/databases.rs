@@ -270,21 +270,25 @@ pub struct RedisInfo {
     pub last_save: Option<u64>,
     pub last_save_ok: Option<bool>,
     pub aof_enabled: Option<bool>,
+    /// The file the server was started with, when INFO says.
+    pub config_file: Option<String>,
     pub keyspace: Vec<RedisKeyspace>,
     pub error: Option<String>,
 }
 
 /// Runs `redis-cli` with the server's own password, if redis.conf sets one.
-const REDIS_PRELUDE: &str = r#"export LC_ALL=C
-command -v redis-cli >/dev/null 2>&1 || { echo @@missing; exit 0; }
+pub(crate) const REDIS_PRELUDE: &str = r#"export LC_ALL=C
+cli=redis-cli
+command -v redis-cli >/dev/null 2>&1 || cli=valkey-cli
+command -v "$cli" >/dev/null 2>&1 || { echo @@missing; exit 0; }
 for c in /etc/redis/redis.conf /etc/redis.conf /etc/valkey/valkey.conf; do
-  [ -r "$c" ] && { pw=$(sed -n 's/^[[:space:]]*requirepass[[:space:]]\{1,\}//p' "$c" | head -1 | tr -d '"'); break; }
+  [ -r "$c" ] && { conf=$c; pw=$(sed -n 's/^[[:space:]]*requirepass[[:space:]]\{1,\}//p' "$c" | head -1 | tr -d '"'); break; }
 done
 [ -n "$pw" ] && export REDISCLI_AUTH="$pw"
 "#;
 
 pub fn redis_info_script() -> String {
-    format!("{REDIS_PRELUDE}redis-cli --no-auth-warning INFO 2>&1\n")
+    format!("{REDIS_PRELUDE}\"$cli\" --no-auth-warning INFO 2>&1\n")
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -305,7 +309,7 @@ pub fn redis_action_script(a: RedisAction) -> Result<String> {
         RedisAction::FlushDb(_) => return Err(Error::InvalidInput("no such Redis database".into())),
         RedisAction::FlushAll => "FLUSHALL".to_string(),
     };
-    Ok(format!("{REDIS_PRELUDE}redis-cli --no-auth-warning {cmd} 2>&1\n"))
+    Ok(format!("{REDIS_PRELUDE}\"$cli\" --no-auth-warning {cmd} 2>&1\n"))
 }
 
 pub fn parse_redis_info(out: &str) -> Option<RedisInfo> {
@@ -356,6 +360,7 @@ pub fn parse_redis_info(out: &str) -> Option<RedisInfo> {
     info.last_save = num("rdb_last_save_time");
     info.last_save_ok = kv.get("rdb_last_bgsave_status").map(|v| *v == "ok");
     info.aof_enabled = kv.get("aof_enabled").map(|v| *v == "1");
+    info.config_file = kv.get("config_file").map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
     Some(info)
 }
 
@@ -525,7 +530,7 @@ mod tests {
         assert!(redis_action_script(RedisAction::FlushDb(5000)).is_err());
         assert!(redis_action_script(RedisAction::FlushDb(2))
             .unwrap()
-            .contains("redis-cli --no-auth-warning -n 2 FLUSHDB"));
+            .contains("--no-auth-warning -n 2 FLUSHDB"));
     }
 
     // Runs the script meant for Linux servers through a local sh; Windows lacks the tools it reads.

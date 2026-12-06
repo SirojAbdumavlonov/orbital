@@ -1,5 +1,5 @@
 import { closing } from "../lib/closing";
-import { AppWindow, Archive, BellRing, X as CloseIcon, Unplug, Bot, Layers, LogIn, NotebookPen, HardDrive, PackageCheck, Stethoscope, ArrowLeftRight, Rocket, ScrollText, Users as UsersIcon, KeyRound, Radar, Download, ListTree, PackageSearch, Settings2, ShieldHalf } from "lucide-react";
+import { AppWindow, Archive, DatabaseZap, BellRing, X as CloseIcon, Unplug, Bot, Layers, LogIn, NotebookPen, HardDrive, PackageCheck, Stethoscope, ArrowLeftRight, Rocket, ScrollText, Users as UsersIcon, KeyRound, Radar, Download, ListTree, PackageSearch, Settings2, ShieldHalf } from "lucide-react";
 import { AREAS, Area, areaOfCategory, suggestTools, TOOL_AREA } from "../lib/toolAreas";
 import { moveInGrid } from "../lib/gridKeys";
 import { useFailed } from "../lib/health";
@@ -11,7 +11,7 @@ import { runJob, useRunningJob } from "../lib/jobs";
 import { withSafetyOverride } from "../lib/remote";
 import { bytes, duration } from "../lib/format";
 import { useSettings } from "../lib/settings";
-import { usePanes } from "../lib/panes";
+import { paneHidden, usePanes } from "../lib/panes";
 import { FavouriteAdd, FavouriteBar } from "./Favourites";
 import { KEYS } from "../lib/platform";
 import { openServerWindow } from "../lib/windows";
@@ -49,6 +49,7 @@ const BUILTIN: Record<string, { name: string; hint: string; icon: typeof Gauge }
   logins: { name: "Logins", hint: "Who is signed in, recent sign-ins and failed SSH attempts (ban attackers)", icon: LogIn },
   stacks: { name: "Compose stacks", hint: "Docker Compose projects: create, deploy, pull and redeploy, logs", icon: Layers },
   notes: { name: "Notes", hint: "Your notes about this server: what runs where, how to deploy, who to call", icon: NotebookPen },
+  caches: { name: "Caches", hint: "Redis and Memcached in one place: memory, hit rate, settings, flush", icon: DatabaseZap },
   backups: { name: "Backups", hint: "Back up folders and databases on a schedule, keep the last few, restore", icon: Archive },
   network: { name: "Network check", hint: "Can the server reach a host, port or URL? Ping, DNS, port, HTTP, traceroute; interfaces and routes", icon: Radar },
   sudo: { name: "Sudo rules", hint: "Who may run what as root; add rules checked by visudo", icon: ShieldHalf },
@@ -88,7 +89,7 @@ function AddToolMenu({ s }: { s: SessionState }) {
     setRefreshing(false);
   };
   // Only software Orbital has something to show for: its own view, or config and log files it found.
-  const found = (s.tools ?? []).filter((t) => !s.toolTabs.includes(t.id) && (DEDICATED_TOOLS.includes(t.id) || t.paths.length > 0));
+  const found = (s.tools ?? []).filter((t) => !s.toolTabs.includes(t.id) && t.id !== "redis" && t.id !== "memcached" && (DEDICATED_TOOLS.includes(t.id) || t.paths.length > 0));
   // Tools that need something on the server are offered only when it's there.
   const [compose, setCompose] = useState<boolean | null>(null);
   const hasDocker = !!s.info.dockerVersion || !!s.tools?.some((t) => t.id === "docker");
@@ -421,7 +422,7 @@ export function ServerHeader({ s, hasPane }: { s: SessionState; hasPane?: boolea
 
 /** Hides or shows the tab's right-hand pane (Files' editor, a list's details panel); remembered per tab. */
 function PaneToggle({ tab }: { tab: string }) {
-  const hidden = usePanes((p) => p.hidden.includes(tab));
+  const hidden = usePanes((p) => paneHidden(p, tab));
   const what = tab === "files" ? "editor" : "details panel";
   return (
     <button

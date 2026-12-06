@@ -1,3 +1,4 @@
+import { Why } from "../components/Why";
 import { PaneClose } from "../components/PaneClose";
 import { Ban, FileText, Lock, FolderOpen, Layers, Play, RefreshCw, ShieldCheck, ShieldOff } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -132,12 +133,12 @@ export function Fail2banView({ s }: { s: SessionState }) {
         {st?.running && <button className="btn" disabled={busy} onClick={() => setUnbanAll(true)}><ShieldOff size={13} /> Unban an address</button>}
         <button className="icon-btn" aria-label="Refresh" onClick={reload}><RefreshCw size={14} className={loading ? "spin" : ""} /></button>
       </div>
-      {error && <div className="empty"><div><h3>Couldn't read fail2ban</h3><p>{error.message}</p><button className="btn" onClick={reload}>Try again</button></div></div>}
+      {error && <div className="empty"><div><h3>Couldn't read fail2ban</h3><p>{error.message}</p><Why service="fail2ban" text={error.message} /><button className="btn" onClick={reload}>Try again</button></div></div>}
       {!st && !error && <Skeleton rows={6} />}
       {st && !st.running && (
         <div className="empty"><div>
           <h3>fail2ban isn't running</h3>
-          <p>Nothing is being banned. {st.error}</p>
+          <p>Nothing is being banned. {st.error}</p><Why service="fail2ban" text={st.error} />
           {tool?.unit && <button className="btn primary" disabled={busy} onClick={start}><Play size={13} /> Start fail2ban</button>}
         </div></div>
       )}

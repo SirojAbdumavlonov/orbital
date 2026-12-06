@@ -1,3 +1,4 @@
+import { Why } from "../components/Why";
 import { DockerSecurity } from "./DockerSecurity";
 import { PaneClose } from "../components/PaneClose";
 import { AlertTriangle, Gauge, Truck, Cable, SquareTerminal, ArrowDownWideNarrow, ArrowUpNarrowWide, Braces, Download, FileCode2, Pause, Pencil, Play, RefreshCw, RotateCw, ScrollText, Search, Square, Trash2, Upload } from "lucide-react";
@@ -266,7 +267,7 @@ function ContainersView({ s, modeSwitch }: { s: SessionState; modeSwitch: ReactN
         </button>
         <button className="icon-btn" aria-label="Refresh" onClick={load}><RefreshCw size={14} className={loading ? "spin" : ""} /></button>
       </div>
-      {error && <div className="alert" style={{ margin: 12 }}>{error}</div>}
+      {error && <div className="alert" style={{ margin: 12 }}>{error}<Why service="docker" text={error} /></div>}
       <div className="split">
         <div className="scroll">
           <table className="table">
