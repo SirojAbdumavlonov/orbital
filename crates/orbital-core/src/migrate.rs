@@ -64,12 +64,42 @@ pub struct MovePlan {
     pub env_vars: Vec<EnvVar>,
     /// Settings that may tie it to the old server (domains in arguments or variables).
     pub hints: Vec<String>,
+    /// Settings tied to the old server (its address, private addresses, limits sized for it).
+    pub ties: Vec<Tie>,
     #[serde(skip)]
     env: Vec<(String, String)>,
+    /// Names and addresses of the source server, to recognise settings that point at it.
+    #[serde(skip)]
+    source: Vec<String>,
+    /// `--memory`/`--cpus` and `--add-host` options, kept apart so the dialog can drop them.
+    #[serde(skip)]
+    limit_args: Vec<String>,
+    #[serde(skip)]
+    host_args: Vec<String>,
+    #[serde(skip)]
+    dropped: Vec<String>,
     #[serde(skip)]
     options: Vec<String>,
     #[serde(skip)]
     entrypoint: Option<String>,
+}
+
+/// A setting that may only make sense on the old server.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Tie {
+    /// "source-address", "private-address", "public-address", "limit" or "extra-host".
+    pub kind: String,
+    /// Where it is: "variable DB_HOST", "an argument", "memory limit".
+    pub what: String,
+    /// What was found (None when it sits inside a hidden secret value).
+    pub found: Option<String>,
+    /// The environment variable holding it, to change it in place.
+    pub key: Option<String>,
+    /// The argument holding it.
+    pub arg: Option<usize>,
+    /// What to do about it.
+    pub advice: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -103,6 +133,9 @@ pub struct MoveOptions {
     pub env_set: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     pub env_remove: Vec<String>,
+    /// Option groups not to carry over: "limits" (memory, CPUs), "extra-hosts".
+    #[serde(default)]
+    pub drop: Vec<String>,
 }
 
 fn looks_secret(key: &str) -> bool {
@@ -123,12 +156,47 @@ fn looks_secret(key: &str) -> bool {
     .any(|w| k.contains(w))
 }
 
+static IPV4: once_cell::sync::Lazy<regex::Regex> =
+    once_cell::sync::Lazy::new(|| regex::Regex::new(r"\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b").unwrap());
 static ENV_KEY: once_cell::sync::Lazy<regex::Regex> =
     once_cell::sync::Lazy::new(|| regex::Regex::new(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$").unwrap());
 static CPORT: once_cell::sync::Lazy<regex::Regex> =
     once_cell::sync::Lazy::new(|| regex::Regex::new(r"^\d{1,5}(/(tcp|udp|sctp))?$").unwrap());
 static DOMAIN: once_cell::sync::Lazy<regex::Regex> =
     once_cell::sync::Lazy::new(|| regex::Regex::new(r"(?i)\b((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24})\b").unwrap());
+
+/// IPv4 addresses in a value, as (address, kind). Loopback and 0.0.0.0 mean "this
+/// machine" wherever they are, so they aren't ties.
+pub fn addresses_in(v: &str, source: &[String]) -> Vec<(String, &'static str)> {
+    let mut out = Vec::new();
+    for c in IPV4.captures_iter(v) {
+        let o: Vec<u32> = (1..=4).filter_map(|i| c[i].parse().ok()).collect();
+        if o.len() != 4 || o.iter().any(|n| *n > 255) {
+            continue;
+        }
+        let m = c.get(0).unwrap();
+        // Part of a longer dotted number (a version like 1.2.3.4.5)?
+        let (before, after) = (&v[..m.start()], &v[m.end()..]);
+        if before.ends_with('.') || after.starts_with('.') && after[1..].starts_with(|c: char| c.is_ascii_digit()) {
+            continue;
+        }
+        let a = m.as_str().to_string();
+        if o[0] == 127 || a == "0.0.0.0" || a == "255.255.255.255" {
+            continue;
+        }
+        let kind = if source.contains(&a) {
+            "source-address"
+        } else if o[0] == 10 || (o[0] == 172 && (16..=31).contains(&o[1])) || (o[0] == 192 && o[1] == 168) || (o[0] == 169 && o[1] == 254) {
+            "private-address"
+        } else {
+            "public-address"
+        };
+        if !out.iter().any(|(x, _)| *x == a) {
+            out.push((a, kind));
+        }
+    }
+    out
+}
 
 /// Domain names mentioned in a value (file names like grafana.ini aren't domains).
 pub fn domains_in(v: &str) -> Vec<String> {
@@ -151,9 +219,21 @@ pub fn domains_in(v: &str) -> Vec<String> {
 }
 
 impl MovePlan {
+    /// Tell the plan which names and addresses are the old server's.
+    pub fn set_source(&mut self, names: Vec<String>) {
+        self.source = names;
+        self.rebuild();
+    }
+
     /// Rebuild the `docker run` arguments and the derived lists from the editable parts.
     fn rebuild(&mut self) {
         let mut a = self.options.clone();
+        if !self.dropped.iter().any(|d| d == "limits") {
+            a.extend(self.limit_args.iter().cloned());
+        }
+        if !self.dropped.iter().any(|d| d == "extra-hosts") {
+            a.extend(self.host_args.iter().cloned());
+        }
         let mut ports = Vec::new();
         for p in &self.ports {
             a.push("-p".into());
@@ -203,6 +283,74 @@ impl MovePlan {
             }
         }
         self.hints = hints;
+        self.ties = self.find_ties();
+    }
+
+    fn find_ties(&self) -> Vec<Tie> {
+        let mut t = Vec::new();
+        let advice = |kind: &str| match kind {
+            "source-address" => "This is the old server's own address. Use the new server's address (or a name) instead.",
+            "private-address" => {
+                "A private address only works on the old server's network. Check that the new server can reach it, or change it."
+            }
+            _ => "An address that was right for the old server. Check it still fits.",
+        };
+        for (i, a) in self.args.iter().enumerate() {
+            for (found, kind) in addresses_in(a, &self.source) {
+                t.push(Tie {
+                    kind: kind.into(),
+                    what: "an argument".into(),
+                    found: Some(found),
+                    key: None,
+                    arg: Some(i),
+                    advice: advice(kind).into(),
+                });
+            }
+        }
+        for (k, v) in &self.env {
+            let secret = looks_secret(k);
+            for (found, kind) in addresses_in(v, &self.source) {
+                t.push(Tie {
+                    kind: kind.into(),
+                    what: format!("variable {k}"),
+                    found: (!secret).then_some(found),
+                    key: Some(k.clone()),
+                    arg: None,
+                    advice: advice(kind).into(),
+                });
+            }
+        }
+        let dropped = |g: &str| self.dropped.iter().any(|d| d == g);
+        if !self.limit_args.is_empty() {
+            t.push(Tie {
+                kind: "limit".into(),
+                what: if dropped("limits") {
+                    "limits (not carried over)".into()
+                } else {
+                    "limits".into()
+                },
+                found: Some(self.limit_args.join(" ")),
+                key: None,
+                arg: None,
+                advice: "Set for the old server's size. Drop them if the new server is smaller or bigger.".into(),
+            });
+        }
+        if !self.host_args.is_empty() {
+            let hosts: Vec<&str> = self.host_args.iter().filter(|a| *a != "--add-host").map(String::as_str).collect();
+            t.push(Tie {
+                kind: "extra-host".into(),
+                what: if dropped("extra-hosts") {
+                    "hosts entries (not carried over)".into()
+                } else {
+                    "hosts entries".into()
+                },
+                found: Some(hosts.join(", ")),
+                key: None,
+                arg: None,
+                advice: "Names pinned to addresses on the old server's network.".into(),
+            });
+        }
+        t
     }
 
     /// Apply the dialog's changes, checking each one.
@@ -225,6 +373,12 @@ impl MovePlan {
             }
             self.ports = ports.clone();
         }
+        self.dropped = o
+            .drop
+            .iter()
+            .filter(|d| matches!(d.as_str(), "limits" | "extra-hosts"))
+            .cloned()
+            .collect();
         if let Some(args) = &o.args {
             if args.iter().any(|a| a.contains('\0') || a.contains('\n')) {
                 return Err(Error::InvalidInput("an argument can't contain a line break".into()));
@@ -433,9 +587,10 @@ pub fn plan(inspect: &Value) -> Result<MovePlan> {
         a.push("--cap-add".into());
         a.push(c);
     }
+    let mut host_args = Vec::new();
     for h in strs(s(hc, &["ExtraHosts"])) {
-        a.push("--add-host".into());
-        a.push(h);
+        host_args.push("--add-host".into());
+        host_args.push(h);
     }
     for d in s(hc, &["Devices"]).as_array().into_iter().flatten() {
         if let Some(p) = d.get("PathOnHost").and_then(Value::as_str) {
@@ -444,13 +599,14 @@ pub fn plan(inspect: &Value) -> Result<MovePlan> {
             notes.push(format!("It uses device {p}; the target needs the same device."));
         }
     }
+    let mut limit_args = Vec::new();
     if let Some(m) = s(hc, &["Memory"]).as_u64().filter(|m| *m > 0) {
-        a.push("--memory".into());
-        a.push(m.to_string());
+        limit_args.push("--memory".into());
+        limit_args.push(m.to_string());
     }
     if let Some(n) = s(hc, &["NanoCpus"]).as_u64().filter(|n| *n > 0) {
-        a.push("--cpus".into());
-        a.push(format!("{}", n as f64 / 1e9));
+        limit_args.push("--cpus".into());
+        limit_args.push(format!("{}", n as f64 / 1e9));
     }
 
     // Environment: passed through an env file (multi-line values can't be).
@@ -488,6 +644,11 @@ pub fn plan(inspect: &Value) -> Result<MovePlan> {
         args,
         env_vars: Vec::new(),
         hints: Vec::new(),
+        ties: Vec::new(),
+        source: Vec::new(),
+        limit_args,
+        host_args,
+        dropped: Vec::new(),
         env,
         options: a,
         entrypoint: ep.first().cloned(),
@@ -852,6 +1013,7 @@ mod tests {
                 .into_iter()
                 .collect(),
             env_remove: vec!["PATH".into()],
+            ..Default::default()
         })
         .unwrap();
         let a = p.run_args.join(" ");
@@ -973,5 +1135,55 @@ mod tests {
         assert_eq!(tar_out(bind), "tar -C /srv/observability -cpf - -- grafana.ini");
         assert_eq!(tar_in(bind), "mkdir -p /srv/observability && tar -C /srv/observability -xpf -");
         assert_eq!(split("/srv"), ("/", "srv"));
+    }
+
+    #[test]
+    fn settings_tied_to_the_old_server_are_found_and_can_be_dropped() {
+        let src = vec!["203.0.113.9".to_string()];
+        let found = addresses_in(
+            "db=203.0.113.9 cache=10.0.0.5 api=198.51.100.7 local=127.0.0.1 v=1.2.3.4.5 bad=300.1.1.1",
+            &src,
+        );
+        assert_eq!(
+            found,
+            vec![
+                ("203.0.113.9".to_string(), "source-address"),
+                ("10.0.0.5".to_string(), "private-address"),
+                ("198.51.100.7".to_string(), "public-address"),
+            ]
+        );
+
+        let mut i = grafana();
+        i["Config"]["Env"] = serde_json::json!(["DB_HOST=10.0.0.5", "API_TOKEN=http://203.0.113.9/x", "PATH=/usr/bin"]);
+        i["Config"]["Cmd"] = serde_json::json!(["--bind", "172.20.0.4"]);
+        i["HostConfig"]["ExtraHosts"] = serde_json::json!(["db.internal:10.0.0.5"]);
+        i["HostConfig"]["NanoCpus"] = serde_json::json!(2_000_000_000u64);
+        let mut p = plan(&i).unwrap();
+        p.set_source(src);
+        let kinds: Vec<(&str, &str)> = p.ties.iter().map(|t| (t.kind.as_str(), t.what.as_str())).collect();
+        assert!(kinds.contains(&("private-address", "an argument")), "{kinds:?}");
+        assert!(kinds.contains(&("private-address", "variable DB_HOST")), "{kinds:?}");
+        assert!(kinds.contains(&("source-address", "variable API_TOKEN")), "{kinds:?}");
+        assert!(
+            kinds.contains(&("limit", "limits")) && kinds.contains(&("extra-host", "hosts entries")),
+            "{kinds:?}"
+        );
+        // A secret's value is never shown, only that it holds an address.
+        let tok = p.ties.iter().find(|t| t.key.as_deref() == Some("API_TOKEN")).unwrap();
+        assert_eq!(tok.found, None);
+        let a = p.run_args.join(" ");
+        assert!(
+            a.contains("--memory 536870912") && a.contains("--cpus 2") && a.contains("--add-host db.internal:10.0.0.5"),
+            "{a}"
+        );
+
+        p.apply(&MoveOptions {
+            drop: vec!["limits".into(), "extra-hosts".into(), "bogus".into()],
+            ..Default::default()
+        })
+        .unwrap();
+        let a = p.run_args.join(" ");
+        assert!(!a.contains("--memory") && !a.contains("--cpus") && !a.contains("--add-host"), "{a}");
+        assert!(p.ties.iter().any(|t| t.what == "limits (not carried over)"));
     }
 }

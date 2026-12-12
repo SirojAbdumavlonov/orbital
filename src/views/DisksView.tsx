@@ -48,6 +48,7 @@ export function DisksView({ s }: { s: SessionState }) {
             <table className="table">
               <thead><tr><th>Mounted at</th><th>Device</th><th>Type</th><th style={{ width: 220 }}>Space</th><th style={{ width: 160 }}>Inodes (files)</th></tr></thead>
               <tbody>
+                {r.filesystems.length === 0 && <tr><td colSpan={5} className="faint">No mounted filesystems were reported. This server may not allow reading them (try turning on sudo for it).</td></tr>}
                 {r.filesystems.map((f) => (
                   <tr key={f.mountpoint}>
                     <td className="mono"><b>{f.mountpoint}</b></td>
@@ -62,13 +63,17 @@ export function DisksView({ s }: { s: SessionState }) {
             <div className="section-title">Devices</div>
             <table className="table">
               <thead><tr><th>Device</th><th>Kind</th><th className="num">Size</th><th>Filesystem</th><th>Mounted at</th><th>Model</th><th>SMART</th></tr></thead>
-              <tbody>{disks.flatMap((d) => deviceRow(d, 0))}</tbody>
+              <tbody>
+                {disks.length === 0 && <tr><td colSpan={7} className="faint">No block devices were listed. Containers and some virtual servers don't expose them.</td></tr>}
+                {disks.flatMap((d) => deviceRow(d, 0))}
+              </tbody>
             </table>
             {r.smartMissing && <p className="footnote">Disk health (SMART) needs smartmontools: install <span className="mono">smartmontools</span> from the Packages tab. Virtual disks in cloud servers usually don't report SMART.</p>}
             <div className="section-title">Mounted at boot (/etc/fstab)</div>
             <table className="table">
               <thead><tr><th>Device</th><th>Mount point</th><th>Type</th><th>Options</th><th /></tr></thead>
               <tbody>
+                {r.fstab.length === 0 && <tr><td colSpan={5} className="faint">Nothing is set to mount at boot beyond the system's own defaults.</td></tr>}
                 {r.fstab.map((e) => (
                   <tr key={`${e.source} ${e.mountpoint}`}>
                     <td className="mono"><div className="cell-clip" style={{ maxWidth: 260 }} title={e.source}>{e.source}</div></td>

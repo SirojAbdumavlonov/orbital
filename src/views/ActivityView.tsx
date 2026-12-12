@@ -1,7 +1,9 @@
 import { save } from "@tauri-apps/plugin-dialog";
-import { ChevronDown, Download, RefreshCw, Search, ShieldAlert, ShieldCheck, Video } from "lucide-react";
+import { ChevronDown, Download, RefreshCw, RotateCcw, Search, ShieldAlert, ShieldCheck, Video } from "lucide-react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { api, asApiError, AuditCategory, AuditEvent } from "../lib/api";
+import { confirm } from "../components/ui";
+import { undoFor } from "../lib/undo";
 import { useStore } from "../store";
 import { useKept } from "../lib/kept";
 import { activityBounds, ActivityWhen, WHEN_LABEL } from "../lib/activityRange";
@@ -46,6 +48,7 @@ function ExportMenu({ onPick }: { onPick: (format: "csv" | "json") => void }) {
 
 export function ActivityView({ profileId }: { profileId?: string }) {
   const toast = useStore((x) => x.toast);
+  const sessions = useStore((x) => x.sessions);
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [cat, setCat] = useState<AuditCategory | "all">("all");
   const [q, setQ] = useState("");
@@ -53,6 +56,21 @@ export function ActivityView({ profileId }: { profileId?: string }) {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [open, setOpen] = useState<number | null>(null);
+  /** Put a change back, after saying in plain words what that will do. */
+  async function undo(e: AuditEvent) {
+    const u = undoFor(e);
+    const sess = Object.values(sessions).find((x) => x.profile.id === e.profileId && !x.lost);
+    if (!u || !sess) return;
+    const ok = await confirm({ title: u.title, body: `${u.body} (on ${sess.profile.name})`, confirmLabel: u.label });
+    if (!ok) return;
+    try {
+      await u.run(sess.info.id);
+      toast({ kind: "success", title: "Done", body: `${u.label}: ${e.target}` });
+      load();
+    } catch (err) {
+      toast({ kind: "error", title: "It wasn't undone", body: asApiError(err).message });
+    }
+  }
   const [verify, setVerify] = useState<{ ok: boolean; checked: number; firstBrokenSeq: number | null } | null>(null);
 
   const [all, setAll] = useKept("activity:all", false);
@@ -115,7 +133,7 @@ export function ActivityView({ profileId }: { profileId?: string }) {
                 <tr className={`click ${open === e.seq ? "sel" : ""}`} onClick={() => setOpen(open === e.seq ? null : e.seq)}>
                   <td className="faint" style={{ whiteSpace: "nowrap" }}>{new Date(e.ts).toLocaleString()}</td>
                   {!profileId && <td className="mono muted" style={{ fontSize: 12 }}>{e.server ?? "—"}</td>}
-                  <td className="mono">{e.action}</td>
+                  <td className="mono">{e.action}{undoFor(e) && <RotateCcw size={11} className="faint" style={{ marginLeft: 6 }} aria-label="Can be undone" />}</td>
                   <td className="mono muted" style={{ maxWidth: 380, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 12 }}>{e.target ?? ""}</td>
                   <td>
                     <span className={`badge ${e.outcome === "success" ? "ok" : e.outcome === "denied" ? "amber" : "bad"}`}>
@@ -127,6 +145,16 @@ export function ActivityView({ profileId }: { profileId?: string }) {
                 {open === e.seq && (
                   <tr>
                     <td colSpan={profileId ? 5 : 6} style={{ background: "var(--slate-2)" }}>
+                      {undoFor(e) && (() => {
+                        const u = undoFor(e)!;
+                        const connected = Object.values(sessions).some((x) => x.profile.id === e.profileId && !x.lost);
+                        return (
+                          <div className="undo-row">
+                            <button className="btn" disabled={!connected} onClick={() => void undo(e)} title={connected ? u.body : "Connect to this server to undo it"}><RotateCcw size={13} /> {u.label}</button>
+                            <span className="faint">{connected ? u.body : "Connect to this server to undo this."}</span>
+                          </div>
+                        );
+                      })()}
                       <dl className="kv" style={{ padding: "4px 0" }}>
                         <dt>Actor</dt><dd>{e.actor} (this computer) as {e.server?.split("@")[0] ?? "—"}</dd>
                         {e.command && <><dt>Command sent</dt><dd className="mono">{e.command}</dd></>}

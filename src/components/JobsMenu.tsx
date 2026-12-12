@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Animated } from "./ui";
-import { CheckCircle2, CircleSlash, ListChecks, Loader2, Square, XCircle } from "lucide-react";
+import { CheckCircle2, CircleSlash, Clock, ListChecks, Loader2, RotateCcw, Square, X, XCircle } from "lucide-react";
 import { stopJob, useJobs } from "../lib/jobs";
+import { dismissTransfer, retryTransfer, transferOfKey, transferTitle, useTransfers } from "../lib/transfers";
 import { goTo, reachable } from "../store";
 import { elapsed } from "./JobProgress";
 
@@ -15,7 +16,9 @@ export function JobsMenu() {
   const clear = useJobs((s) => s.clearFinished);
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
-  const running = jobs.filter((j) => j.status === "running").length;
+  const queue = useTransfers((s) => s.items);
+  const waiting = queue.filter((t) => t.status === "waiting");
+  const running = jobs.filter((j) => j.status === "running").length + waiting.length;
   const [, tick] = useState(0);
 
   useEffect(() => {
@@ -32,7 +35,7 @@ export function JobsMenu() {
     };
   }, [open]);
 
-  if (jobs.length === 0) return null;
+  if (jobs.length === 0 && waiting.length === 0) return null;
   return (
     <div className="jobs-menu" ref={box}>
       <button className={`nav-item ${open ? "on" : ""}`} onClick={() => setOpen(!open)} aria-expanded={open}>
@@ -47,6 +50,20 @@ export function JobsMenu() {
             {jobs.some((j) => j.status !== "running") && <button className="link" title="Finished jobs are also cleared by themselves (Settings → General)" onClick={clear}>Clear finished</button>}
           </div>
           <Animated as="ul">
+            {waiting.map((t) => (
+              <li key={t.id}>
+                <div className="jobs-row waiting">
+                  <Clock size={14} />
+                  <span className="jobs-text">
+                    <span className="jobs-title">{transferTitle(t)}</span>
+                    <span className="jobs-sub faint">Waiting for a free slot</span>
+                  </span>
+                </div>
+                <button className="row-btn jobs-stop" title="Take it out of the queue" aria-label={`Cancel ${transferTitle(t)}`} onClick={() => dismissTransfer(t.id)}>
+                  <X size={12} />
+                </button>
+              </li>
+            ))}
             {jobs.map((j) => {
               const Icon = j.status === "running" ? Loader2 : j.status === "done" ? CheckCircle2 : j.status === "stopped" ? CircleSlash : XCircle;
               const canGo = reachable(j.loc);
@@ -70,6 +87,11 @@ export function JobsMenu() {
                     </span>
                     <span className="faint jobs-time" title={new Date(j.started).toLocaleString()}>{j.ended && Date.now() - j.ended > 3_600_000 ? new Date(j.started).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : elapsed((j.ended ?? Date.now()) - j.started)}</span>
                   </button>
+                  {j.status === "failed" && transferOfKey(j.key)?.status === "failed" && (
+                    <button className="row-btn jobs-stop" title="Try it again" aria-label={`Retry ${j.title}`} onClick={() => retryTransfer(transferOfKey(j.key)!.id)}>
+                      <RotateCcw size={12} />
+                    </button>
+                  )}
                   {j.status === "running" && j.jobId !== undefined && (
                     <button className="row-btn danger jobs-stop" title="Stop it: the command on the server is ended" aria-label={`Stop ${j.title}`} onClick={() => void stopJob(j)}>
                       <Square size={12} />

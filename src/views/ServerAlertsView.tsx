@@ -1,6 +1,8 @@
 import { AlertTriangle, ArrowUpCircle, BellOff, BellRing, Sun, CheckCircle2, Pause, Play, RefreshCw, Send, Settings2, ShieldCheck, Trash2, XCircle } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { CrashGuard } from "../components/CrashGuard";
 import { JobProgress } from "../components/JobProgress";
+import { ChannelDialog } from "../components/NotifyChannels";
 import { confirm } from "../components/ui";
 import { api, asApiError, NotifyChannel, WatchChecks, WatchSetup, WatchStatus, WatchThresholds } from "../lib/api";
 import { runJob, useRunningJob } from "../lib/jobs";
@@ -21,9 +23,11 @@ const CHECKS: { id: keyof WatchChecks; label: string; hint: string }[] = [
   { id: "certificates", label: "HTTPS certificates about to expire", hint: "Let's Encrypt, less than 14 days left" },
   { id: "backups", label: "Backups that failed", hint: "scheduled in Orbital's Backups tab" },
   { id: "configs", label: "Web server configs with errors", hint: "nginx, Apache, HAProxy: the next reload would fail" },
+  { id: "logins", label: "Sign-ins from new addresses", hint: "SSH sign-in from an address this server hasn't seen before" },
+  { id: "weberrors", label: "Web server errors", hint: "a fifth or more of recent requests answered with a 5xx error" },
 ];
 
-const ALL_ON: WatchChecks = { disk: true, memory: true, load: true, services: true, containers: true, restart: true, certificates: true, backups: true, configs: true };
+const ALL_ON: WatchChecks = { disk: true, memory: true, load: true, services: true, containers: true, restart: true, certificates: true, backups: true, configs: true, logins: true, weberrors: true };
 
 const clean = (e: unknown) => asApiError(e).message.replace(/^Invalid input: /, "");
 
@@ -78,6 +82,7 @@ function Setup({ s, st, onDone, onCancel }: { s: SessionState; st: WatchStatus; 
   const [checks, setChecks] = useState<WatchChecks>({ ...ALL_ON, ...st.checks });
   const [limits, setLimits] = useState<WatchThresholds>(st.thresholds ?? appLimits);
   const [err, setErr] = useState<string | null>(null);
+  const [connecting, setConnecting] = useState(false);
   const [interval, setCheckEvery] = useState(st.interval || 5);
   const job = useRunningJob(`watch:${sid}`);
   useEffect(() => {
@@ -111,6 +116,11 @@ function Setup({ s, st, onDone, onCancel }: { s: SessionState; st: WatchStatus; 
 
   return (
     <div className="agent-setup">
+      {connecting && (
+        <CrashGuard name="Connect Telegram" layer onDismiss={() => setConnecting(false)}>
+          <ChannelDialog channel={null} kind="telegram" inSetup onClose={() => setConnecting(false)} onSaved={() => { setConnecting(false); reloadChannels(); }} />
+        </CrashGuard>
+      )}
       {!st.installed && (
         <div className="agent-intro">
           <p>Get a Telegram message when <b>{s.profile.name}</b> needs attention, and when it's fine again, even while Orbital is closed and this computer is off. A small watcher runs on the server and checks it every few minutes.</p>
@@ -127,9 +137,12 @@ function Setup({ s, st, onDone, onCancel }: { s: SessionState; st: WatchStatus; 
         <label className="field">
           <span>Send to</span>
           {all && channels.length === 0 ? (
-            <div className="notice">
-              First add a Telegram bot and pick its chat in Settings → Notifications.{" "}
-              <button className="btn" onClick={() => openSetting({ section: "Monitoring", title: "Also send alerts to", words: "" })}>Open Settings</button>
+            <div className="notice alerts-first">
+              <b>First, connect a Telegram bot</b> (2 minutes, once for all your servers): create it with @BotFather, paste its token, and pick the chat that should get the messages. Then come back to this page; the server is set up in one click.
+              <div className="row" style={{ gap: 8, marginTop: 8 }}>
+                <button className="btn primary" onClick={() => setConnecting(true)}><Send size={13} /> Connect Telegram</button>
+                <button className="btn" onClick={() => openSetting({ section: "Monitoring", title: "Also send alerts to", words: "" })}>Other ways (email…)</button>
+              </div>
             </div>
           ) : (
             <select className="input" value={channelId} onChange={(e) => setChannelId(e.target.value)} disabled={!all}>

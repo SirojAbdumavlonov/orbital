@@ -8,7 +8,7 @@ use russh_sftp::protocol::{FileAttributes, OpenFlags};
 use serde::Serialize;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
 /// Files larger than this are not opened in the editor (download them instead).
 pub const MAX_EDIT_BYTES: u64 = 10 * 1024 * 1024;
@@ -585,10 +585,53 @@ impl SshSession {
                 return Ok(n);
             }
         };
-        let mut dst = tokio::fs::File::create(local).await?;
-        let n = tokio::io::copy(&mut src, &mut dst).await?;
+        // Written to `<name>.orbital-part-<remote mtime>-<remote size>` and renamed when whole.
+        // A part left by a failed or stopped try is continued only if the file on the
+        // server still has that exact time and size, so a changed file starts over.
+        let meta = src.metadata().await.ok();
+        let (size, mtime) = (
+            meta.as_ref().and_then(|m| m.size).unwrap_or(0),
+            meta.as_ref().and_then(|m| m.mtime).unwrap_or(0),
+        );
+        let part = part_path(local, mtime, size);
+        let have = tokio::fs::metadata(&part).await.map(|m| m.len()).unwrap_or(0);
+        let resume = have > 0 && size > 0 && have <= size && meta.is_some();
+        let mut dst = if resume {
+            src.seek(std::io::SeekFrom::Start(have)).await?;
+            tokio::fs::OpenOptions::new().append(true).open(&part).await?
+        } else {
+            tokio::fs::File::create(&part).await?
+        };
+        let mut meter = Meter::default();
+        let mut buf = vec![0u8; 256 * 1024];
+        let mut total = if resume { have } else { 0 };
+        if resume {
+            crate::progress::step(format!("Continuing from {have} bytes of the earlier try …"));
+            meter.add(have, remote);
+        }
+        loop {
+            let n = src.read(&mut buf).await?;
+            if n == 0 {
+                break;
+            }
+            crate::progress::check()?;
+            dst.write_all(&buf[..n]).await?;
+            total += n as u64;
+            meter.add(n as u64, remote);
+        }
         dst.flush().await?;
-        Ok(n)
+        drop(dst);
+        if size > 0 && total != size {
+            return Err(Error::Remote {
+                code: 1,
+                stderr: format!("the file changed while it was copied ({total} of {size} bytes)"),
+            });
+        }
+        let _ = tokio::fs::remove_file(local).await;
+        tokio::fs::rename(&part, local).await?;
+        meter.file_done(remote);
+        meter.finish(remote);
+        Ok(total)
     }
 
     /// [`copy_to`] when SFTP is refused on either server (a file only root may
@@ -844,6 +887,14 @@ async fn copy_file(from: &SftpSession, src: &str, to: &SftpSession, dst: &str, p
     Ok(total)
 }
 
+/// Where a download is kept until it is whole: next to the target, named after
+/// the server file's time and size so an unchanged file can be continued.
+pub fn part_path(local: &std::path::Path, mtime: u32, size: u64) -> std::path::PathBuf {
+    let mut name = local.as_os_str().to_os_string();
+    name.push(format!(".orbital-part-{mtime}-{size}"));
+    std::path::PathBuf::from(name)
+}
+
 /// A transfer's progress for the job that runs it (see `progress`): files
 /// and bytes so far, reported at most four times a second.
 #[derive(Default)]
@@ -886,6 +937,14 @@ impl Meter {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_download_part_is_named_after_the_server_file() {
+        let p = super::part_path(std::path::Path::new("/Users/me/big.iso"), 1_700_000_000, 4096);
+        assert_eq!(p.to_str().unwrap(), "/Users/me/big.iso.orbital-part-1700000000-4096");
+        // Another time or size is another part: a changed file never continues an old one.
+        assert_ne!(p, super::part_path(std::path::Path::new("/Users/me/big.iso"), 1_700_000_001, 4096));
+    }
+
     #[test]
     fn root_fallback_commands_and_listing() {
         use super::*;

@@ -121,6 +121,7 @@ export function ProcessesView({ s }: { s: SessionState }) {
           <table className="table procs-table">
             <thead><tr><th className="num">PID</th><th>Process</th><th>User</th><th className="num">CPU</th><th className="num">Memory</th><th className="num">Running</th></tr></thead>
             <tbody>
+              {list && rows.length === 0 && <tr><td colSpan={6} className="faint">{q.trim() ? `No process matches "${q.trim()}".` : "No processes to show."}</td></tr>}
               {rows.map(({ p, depth, kids }) => (
                 <tr key={p.pid} className={`click ${sel === p.pid ? "sel" : ""} ${p.state.startsWith("Z") ? "faint" : ""}`} onClick={() => setSel(p.pid)}>
                   <td className="num mono faint">{p.pid}</td>

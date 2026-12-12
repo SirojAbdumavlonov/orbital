@@ -461,7 +461,7 @@ const stopped = new Set<number>();
 const demoWatch: Record<string, any> = {};
 const nowS = () => Date.now() / 1000;
 const watchLine = (event: string, extra: any = {}, agoS = 0) => JSON.stringify({ time: new Date(Date.now() - agoS * 1000).toISOString().slice(0, 19), event, ...extra });
-const DEMO_WATCHER = "1.4.0";
+const DEMO_WATCHER = "1.5.0";
 /** An Activity line for the alert script's update after an Orbital update. */
 function demoAuditNote(profileId: string, note: string, outcome: string) {
   const p = profiles.find((x) => x.id === profileId);
@@ -1659,6 +1659,20 @@ export function install() {
         return null;
       }
       case "renice_process": { const p = demoProcs.find((x) => x.pid === args.pid); if (p) p.nice = args.nice; return null; }
+      case "compare_folders": {
+        await new Promise((r) => setTimeout(r, 400));
+        return {
+          onlyA: [{ path: "uploads/2026/report.pdf", size: 482113 }, { path: "cache/tmp.bin", size: 2048 }],
+          onlyB: [{ path: "uploads/2026/old-report.pdf", size: 391002 }],
+          differ: [{ path: "index.html", aSize: 4210, bSize: 4188, aMtime: 1, bMtime: 2 }, { path: "css/site.css", aSize: 9120, bSize: 9544, aMtime: 1, bMtime: 2 }],
+          same: 128, truncated: false,
+        };
+      }
+      case "config_history": {
+        await new Promise((r) => setTimeout(r, 300));
+        const v = (f: string, stamps: string[]) => ({ path: f, versions: stamps.map((t, i) => ({ path: `${f}.orbital-bak-${t}`, size: 1800 - i * 40, stamp: t })) });
+        return { truncated: false, files: [v("/etc/nginx/sites-available/shop", ["20261211101500", "20261208093000", "20261201160000"]), v("/etc/ssh/sshd_config.d/10-orbital-hardening.conf", ["20261205120000"]), v("/etc/hosts", ["20261125080000", "20261110080000"])] };
+      }
       case "disk_report": await new Promise((r) => setTimeout(r, 400)); return JSON.parse(JSON.stringify(DISKS));
       case "installed_packages": await new Promise((r) => setTimeout(r, 400)); return demoPkgs.map((p) => ({ ...p }));
       case "search_packages": { await new Promise((r) => setTimeout(r, 500)); const t = String(args.term).toLowerCase(); return REPO.filter(([n, d]) => n.includes(t) || d.toLowerCase().includes(t)).map(([name, summary]) => ({ name, summary, installed: demoPkgs.some((p) => p.name === name) })); }
@@ -1817,6 +1831,9 @@ export function install() {
         await progress(args.progress, transferEvents(1, 18_400_000, [args.remotePath], 3000));
         addEntry(args.remotePath);
         return 18_400_000;
+      case "download":
+        await progress(args.progress, transferEvents(1, 9_600_000, [args.remotePath], 2500));
+        return 9_600_000;
       case "copy_within":
         await progress(args.progress, [[0, "step", `Copying ${args.from} to ${args.to} …`], [900, "line", ""]]);
         addEntry(args.to, (dirs[args.from] ? "dir" : "file"), 4096);
@@ -2076,10 +2093,18 @@ export function install() {
               .filter((e) => !(o.envRemove ?? []).includes(e.key))
               .map((e) => (o.envSet?.[e.key] !== undefined && !e.secret ? { ...e, value: o.envSet[e.key] } : e));
             for (const [k, v] of Object.entries(o.envSet ?? {})) if (!env.some((e) => e.key === k)) env.push({ key: k, value: v as string, secret: false });
+            if (name === "grafana" && !env.some((e) => e.key === "GF_DATABASE_HOST") && !(o.envRemove ?? []).includes("GF_DATABASE_HOST")) env.push({ key: "GF_DATABASE_HOST", value: "10.0.0.5:5432", secret: false });
+            const ipRe = /\b(?:\d{1,3}\.){3}\d{1,3}\b/;
+            const ties: any[] = [];
+            for (const e of env) if (!e.secret && e.value && ipRe.test(e.value) && !/^127\./.test(e.value)) ties.push({ kind: "private-address", what: `variable ${e.key}`, found: e.value.match(ipRe)![0], key: e.key, arg: null, advice: "A private address only works on the old server's network. Check that the new server can reach it, or change it." });
+            if (name === "grafana") {
+              if (!(o.drop ?? []).includes("limits")) ties.push({ kind: "limit", what: "limits", found: "--memory 536870912", key: null, arg: null, advice: "Set for the old server's size. Drop them if the new server is smaller or bigger." });
+              else ties.push({ kind: "limit", what: "limits (not carried over)", found: "--memory 536870912", key: null, arg: null, advice: "Set for the old server's size. Drop them if the new server is smaller or bigger." });
+            }
             const texts = [...cargs, ...env.filter((e) => !e.secret).map((e) => e.value ?? "")].join(" ");
             const hints = [...new Set(texts.match(/[a-z0-9-]+(\.[a-z0-9-]+)+\.[a-z]{2,}/g) ?? [])].map((d) => `an argument or variable mentions ${d}: if that name points to the old server, change it here or update its DNS and web server after moving.`);
             if (name === "grafana" && (ports[0]?.hostPort ?? 3000) === 3000) hints.push("nginx on prod-web-01 sends grafana.sayyah.uz to port 3000 (/etc/nginx/sites-enabled/grafana). That site, its certificate and the DNS record stay with prod-web-01: on db-primary use Nginx → New website and point the DNS there, or reach it another way.");
-            return { ports, args: cargs, envVars: env, hints, hostPorts: ports.map((p: any) => p.hostPort).filter(Boolean) };
+            return { ports, args: cargs, envVars: env, hints, ties, hostPorts: ports.map((p: any) => p.hostPort).filter(Boolean) };
           })(), name, image: c.image, imageId: "sha256:abc", repoDigest: c.image.includes("registry.example.com") ? null : `${c.image.split(":")[0]}@sha256:9f1c…`, running: c.state === "running", runArgs: [], envCount: 7, copies: name === "grafana" ? [{ source: "/var/lib/docker/volumes/grafana-data/_data", volume: "grafana-data", dest: "/var/lib/grafana" }, { source: "/srv/observability/grafana.ini", volume: null, dest: "/etc/grafana/grafana.ini" }] : [], network: c.composeProject ? `${c.composeProject}_default` : null, notes: c.composeProject ? [`It's part of Compose project ${c.composeProject}; on the target it runs as a plain container (docker run), not under Compose.`] : [] },
         };
       }

@@ -2,7 +2,7 @@ import { AlertTriangle, ArrowRight, Box, Copy, HardDrive, Info, Network, Plug, P
 import { useEffect, useRef, useState } from "react";
 import { JobProgress } from "../components/JobProgress";
 import { Modal } from "../components/ui";
-import { api, asApiError, Container, MoveMode, MoveOptions, MovePreview, PortMap } from "../lib/api";
+import { api, asApiError, Container, MoveMode, MoveOptions, MovePlan, MovePreview, MoveTie, PortMap } from "../lib/api";
 import { runJob, useRunningJob } from "../lib/jobs";
 import { SessionState, useStore } from "../store";
 
@@ -12,6 +12,42 @@ import { SessionState, useStore } from "../store";
  * (and what's in the way on the target) before anything starts; the move is a
  * job with live progress that keeps going if the dialog is closed.
  */
+const TIE_GROUP: Record<string, string> = { limit: "limits", "extra-host": "extra-hosts" };
+
+/** One setting that points at the old server, with the quickest way to deal with it. */
+function TieRow({ t, p, envSet, setEnvSet, envRemove, setEnvRemove, args, setArgs, drop, setDrop }: {
+  t: MoveTie; p: MovePlan; envSet: Record<string, string>; setEnvSet: (v: Record<string, string>) => void;
+  envRemove: string[]; setEnvRemove: (v: string[]) => void; args: string[]; setArgs: (v: string[]) => void;
+  drop: string[]; setDrop: (v: string[]) => void;
+}) {
+  const group = TIE_GROUP[t.kind];
+  const dropped = group ? drop.includes(group) : t.key ? envRemove.includes(t.key) : false;
+  const current = t.key ? (envSet[t.key] ?? p.envVars.find((v) => v.key === t.key)?.value ?? "") : t.arg !== null ? (args[t.arg] ?? "") : "";
+  return (
+    <div className={`tie-row ${dropped ? "removed" : ""}`}>
+      <div className="tie-what">
+        <b>{t.what}</b>{t.found && <> <span className="mono">{t.found}</span></>}
+        <span className="faint"> · {t.advice}</span>
+      </div>
+      <div className="adjust-row">
+        {group ? (
+          <button className="btn" onClick={() => setDrop(dropped ? drop.filter((d) => d !== group) : [...drop, group])}>
+            {dropped ? <><RotateCcw size={12} /> Carry them over</> : <><X size={12} /> Don't carry them over</>}
+          </button>
+        ) : (
+          <>
+            <input className="input mono" disabled={dropped} value={current} placeholder={t.found === null ? "hidden; type the new value" : "new value"}
+              onChange={(e) => (t.key ? setEnvSet({ ...envSet, [t.key]: e.target.value }) : t.arg !== null && setArgs(args.map((x, j) => (j === t.arg ? e.target.value : x))))} />
+            {t.key && (dropped
+              ? <button className="icon-btn" aria-label="Keep it" title="Keep it" onClick={() => setEnvRemove(envRemove.filter((k) => k !== t.key))}><RotateCcw size={13} /></button>
+              : <button className="icon-btn" aria-label="Don't pass this variable" title="Don't pass it" onClick={() => setEnvRemove([...envRemove, t.key!])}><X size={13} /></button>)}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function MoveContainerDialog({ s, c, onClose }: { s: SessionState; c: Container; onClose: () => void }) {
   const name = c.names.split(",")[0];
   const { sessions, profiles, connecting } = useStore();
@@ -32,7 +68,8 @@ export function MoveContainerDialog({ s, c, onClose }: { s: SessionState; c: Con
   const [envSet, setEnvSet] = useState<Record<string, string>>({});
   const [envRemove, setEnvRemove] = useState<string[]>([]);
   const [newVar, setNewVar] = useState({ key: "", value: "" });
-  const options: MoveOptions = { ...(ports ? { ports } : {}), ...(args ? { args } : {}), envSet, envRemove };
+  const [drop, setDrop] = useState<string[]>([]);
+  const options: MoveOptions = { ...(ports ? { ports } : {}), ...(args ? { args } : {}), envSet, envRemove, ...(drop.length ? { drop } : {}) };
   const optionsKey = JSON.stringify(options);
   const first = useRef(true);
 
@@ -129,6 +166,13 @@ export function MoveContainerDialog({ s, c, onClose }: { s: SessionState; c: Con
         {p && p.hints.length > 0 && (
           <div className="move-hints">
             {p.hints.map((h) => <div key={h}><Info size={14} /> <span>{h}</span></div>)}
+          </div>
+        )}
+        {p && p.ties.length > 0 && (
+          <div className="move-ties">
+            <div className="adjust-title"><AlertTriangle size={13} /> Tied to {s.profile.name}: check before moving</div>
+            {p.ties.map((t, i) => <TieRow key={i} t={t} p={p} envSet={envSet} setEnvSet={setEnvSet} envRemove={envRemove} setEnvRemove={setEnvRemove}
+              args={args ?? p.args} setArgs={setArgs} drop={drop} setDrop={setDrop} />)}
           </div>
         )}
         {p && (

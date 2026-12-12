@@ -15,7 +15,7 @@ export const TOOL_AREA: Record<string, Area> = {
   stacks: "web", deploy: "web", tunnels: "web", ports: "security",
   backups: "data", caches: "data",
   secaudit: "security", sshkeys: "security", users: "security", sudo: "security",
-  system: "system", updates: "system", packages: "system", kernel: "system", cleanup: "system",
+  confighistory: "system", system: "system", updates: "system", packages: "system", kernel: "system", cleanup: "system",
   notes: "more", agent: "more",
 };
 

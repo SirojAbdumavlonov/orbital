@@ -1,13 +1,15 @@
 import { Check, X } from "lucide-react";
 import { useGuide, guideSteps, GuideStep } from "../lib/guide";
+import { useWatched } from "../lib/serverWatch";
 import { useStore } from "../store";
 
 /** Home's first-run checklist: add a server, connect, see its health, open a tool. Ticks itself off. */
 export function GettingStarted() {
   const g = useGuide();
-  const { profiles, sessions, setEditing, connect, setActive, setTab } = useStore();
+  const { profiles, sessions, setEditing, connect, setActive, setTab, openTool } = useStore();
+  const watched = useWatched((w) => Object.keys(w.byProfile).length > 0);
   if (!g.ready || g.hidden) return null;
-  const steps = guideSteps(g, profiles.length);
+  const steps = guideSteps(g, profiles.length, watched);
   const done = steps.filter((s) => s.done).length;
   const current = steps.find((s) => !s.done);
   const live = Object.values(sessions).find((s) => !s.lost);
@@ -21,10 +23,11 @@ export function GettingStarted() {
     if (live) {
       setActive(live.info.id);
       if (s.id === "health") setTab(live.info.id, "monitor");
+      else if (s.id === "alerts") openTool(live.info.id, "alerts");
       else requestAnimationFrame(() => [...document.querySelectorAll<HTMLElement>(".tab-add")].find((b) => b.offsetParent)?.click());
     }
   };
-  const label = { add: "Add a server", connect: "Connect", health: "Open Monitor", tool: "Open the + menu" };
+  const label = { add: "Add a server", connect: "Connect", health: "Open Monitor", tool: "Open the + menu", alerts: "Set up alerts" };
 
   return (
     <section className="guide" aria-label="Getting started">

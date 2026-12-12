@@ -547,8 +547,19 @@ pub async fn upload(
 }
 
 #[tauri::command]
-pub async fn download(engine: Eng<'_>, session_id: String, remote_path: String, local_path: String) -> R<u64> {
-    engine.download(&session_id, &remote_path, &PathBuf::from(local_path)).await
+pub async fn download(
+    engine: Eng<'_>,
+    session_id: String,
+    remote_path: String,
+    local_path: String,
+    progress: Channel<ProgressEvent>,
+) -> R<u64> {
+    progress::run_job(
+        progress.id(),
+        sink(progress),
+        engine.download(&session_id, &remote_path, &PathBuf::from(local_path)),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -2006,6 +2017,22 @@ pub async fn signal_process(engine: Eng<'_>, session_id: String, pid: u32, signa
 #[tauri::command]
 pub async fn renice_process(engine: Eng<'_>, session_id: String, pid: u32, nice: i32) -> R<()> {
     engine.renice_process(&session_id, pid, nice).await
+}
+
+#[tauri::command]
+pub async fn compare_folders(
+    engine: Eng<'_>,
+    a_session_id: String,
+    a_dir: String,
+    b_session_id: String,
+    b_dir: String,
+) -> R<orbital_core::foldercompare::FolderDiff> {
+    engine.compare_folders(&a_session_id, &a_dir, &b_session_id, &b_dir).await
+}
+
+#[tauri::command]
+pub async fn config_history(engine: Eng<'_>, session_id: String) -> R<orbital_core::confighistory::ConfigHistory> {
+    engine.config_history(&session_id).await
 }
 
 #[tauri::command]

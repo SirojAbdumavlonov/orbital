@@ -9,8 +9,10 @@ import { CrashGuard } from "../components/CrashGuard";
 import { DiffEditor, DiffOnMount, Editor, OnMount } from "../components/CodeEditor";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { confirm, Modal, Skeleton } from "../components/ui";
-import { FindReport, api, asApiError, FileEntry, SafeWriteReport } from "../lib/api";
+import { FindReport, FolderDiff, api, asApiError, FileEntry, SafeWriteReport } from "../lib/api";
 import { runJob, useRunningJob } from "../lib/jobs";
+import { enqueue } from "../lib/transfers";
+import { dragged, startFileDrag } from "../lib/fileDrag";
 import { JobProgress } from "../components/JobProgress";
 import { GoToFolder } from "../components/GoToFolder";
 import { baseName, breadcrumbs, bytes, joinPath, octal, parentPath, relativeTime } from "../lib/format";
@@ -43,7 +45,10 @@ function Browser({ s }: { s: SessionState }) {
   const [rename, setRename] = useState<FileEntry | null>(null);
   const [chmodOf, setChmodOf] = useState<FileEntry | null>(null);
   const [newItem, setNewItem] = useState<"file" | "folder" | null>(null);
+  const [compareDir, setCompareDir] = useState<FileEntry | null>(null);
   const [copyOf, setCopyOf] = useState<FileEntry[] | null>(null);
+  /** A server the entries were dropped on in the sidebar: the send dialog starts with it. */
+  const [copyPid, setCopyPid] = useState<string | null>(null);
   // "Send to server" with nothing selected: first choose what to send.
   const [pickSend, setPickSend] = useState(false);
   const [marks, setMarks] = useBookmarks(s.profile.id);
@@ -71,11 +76,7 @@ function Browser({ s }: { s: SessionState }) {
   async function downloadFolder(e: FileEntry) {
     const local = await saveDialog({ defaultPath: `${e.name}.tar.gz`, title: `Download ${e.name} as one archive` });
     if (!local) return;
-    try {
-      await runJob((p) => api.downloadFolder(sid, e.path, local, p), { key: `folder:${sid}`, title: `Downloading ${e.name}`, sid, quietHere: false, done: (n) => `Downloaded ${e.name} (${bytes(n)}) to ${local}` });
-    } catch {
-      // The job reports the error.
-    }
+    enqueue({ kind: "folder", sid, name: e.name, remote: e.path, local });
   }
   const sendRequest = useStore((x) => x.sendRequest);
   useEffect(() => {
@@ -147,12 +148,7 @@ function Browser({ s }: { s: SessionState }) {
   async function download(e: FileEntry) {
     const local = await saveDialog({ defaultPath: e.name, title: `Download ${e.name}` });
     if (!local) return;
-    try {
-      const n = await api.download(sid, e.path, local);
-      toast({ kind: "success", title: `Downloaded ${e.name}`, body: bytes(n) });
-    } catch (err) {
-      toast({ kind: "error", title: "Download failed", body: asApiError(err).message });
-    }
+    enqueue({ kind: "download", sid, name: e.name, remote: e.path, local });
   }
 
   /** `fresh`: pasted files get a free name ("a copy.txt") instead of replacing one with the same name. */
@@ -162,14 +158,9 @@ function Browser({ s }: { s: SessionState }) {
       const name = fresh ? freeName(localName(p), taken) : localName(p);
       taken.push(name);
       const to = joinPath(s.cwd, name);
-      try {
-        await runJob((pr) => api.upload(sid, p, to, pr), { key: `upload:${sid}`, title: `Uploading ${name}`, sid, quietHere: false, done: (n) => `Uploaded ${name} (${bytes(n)})` });
-        load();
-      } catch {
-        // The job reports the error.
-      }
+      // Queued: they go two at a time, and keep going if the user leaves this folder.
+      enqueue({ kind: "upload", sid, name, remote: to, local: p, onDone: load });
     }
-    load();
   }
 
   async function pickUpload() {
@@ -363,8 +354,9 @@ function Browser({ s }: { s: SessionState }) {
             role="option"
             aria-selected={sel === e.path}
             className={`entry ${e.kind === "dir" ? "dir" : ""} ${e.hidden ? "hidden" : ""} ${sel === e.path ? "sel" : ""}`}
-            onClick={() => setSel(e.path)}
+            onClick={() => !dragged() && setSel(e.path)}
             onDoubleClick={() => openEntry(e)}
+            onPointerDown={ssh ? (ev) => startFileDrag(ev, e.name, (pid) => { if (pid === s.profile.id) return; setCopyPid(pid); setCopyOf([e]); }) : undefined}
           >
             {e.kind === "dir" ? <Folder size={15} color="var(--amber)" /> : e.kind === "symlink" ? <Link2 size={15} className="faint" /> : <FileText size={15} className="faint" />}
             <span className="n">{e.name}</span>
@@ -373,6 +365,7 @@ function Browser({ s }: { s: SessionState }) {
             <span className="entry-side" onClick={(ev) => ev.stopPropagation()} onDoubleClick={(ev) => ev.stopPropagation()}>
               <span className="mode mono">{ssh ? e.mode : relativeTime(e.mtime)}</span>
               <button className="row-btn" title="Rename" aria-label={`Rename ${e.name}`} onClick={() => setRename(e)}><Pencil size={13} /></button>
+              {ssh && e.kind === "dir" && <button className="row-btn" title="Compare with a folder on a server" aria-label={`Compare ${e.name}`} onClick={() => setCompareDir(e)}><GitCompare size={13} /></button>}
               {ssh && <button className="row-btn" title="Permissions" aria-label={`Permissions of ${e.name}`} onClick={() => setChmodOf(e)}><Lock size={13} /></button>}
               <button className="row-btn danger" title="Delete" aria-label={`Delete ${e.name}`} onClick={() => remove(e)}><Trash2 size={13} /></button>
             </span>
@@ -416,7 +409,8 @@ function Browser({ s }: { s: SessionState }) {
           }}
         />
       )}
-      {copyOf && <CopyDialog s={s} entries={copyOf} onClose={() => setCopyOf(null)} />}
+      {compareDir && <CrashGuard name="Compare folders" layer onDismiss={() => setCompareDir(null)}><FolderCompareDialog s={s} dir={compareDir} onClose={() => setCompareDir(null)} /></CrashGuard>}
+      {copyOf && <CopyDialog s={s} entries={copyOf} initialPid={copyPid} onClose={() => { setCopyOf(null); setCopyPid(null); }} />}
       {pickSend && <PickSourceDialog s={s} initial={selected} onClose={() => setPickSend(false)} onPick={(es) => { setPickSend(false); setCopyOf(es); }} />}
       {chmodOf && <ChmodDialog entry={chmodOf} onClose={() => setChmodOf(null)} onSubmit={async (mode) => { await api.chmod(sid, chmodOf.path, mode); setChmodOf(null); load(); }} />}
     </section>
@@ -524,7 +518,7 @@ function PickSourceDialog({ s, initial, onClose, onPick }: { s: SessionState; in
  * here on the spot if it isn't yet. The copy is a job: it shows files and
  * bytes as they go, and keeps going if the dialog is closed.
  */
-function CopyDialog({ s, entries, onClose }: { s: SessionState; entries: FileEntry[]; onClose: () => void }) {
+function CopyDialog({ s, entries, initialPid = null, onClose }: { s: SessionState; entries: FileEntry[]; initialPid?: string | null; onClose: () => void }) {
   const what = entries.length === 1 ? entries[0].name : `${entries.length} items`;
   const { sessions, profiles, connecting } = useStore();
   const key = `copy:${s.info.id}`;
@@ -533,7 +527,7 @@ function CopyDialog({ s, entries, onClose }: { s: SessionState; entries: FileEnt
   const candidates = profiles.filter((p) => (p.protocol ?? "sftp") === "sftp" && p.id !== s.profile.id);
   const sessionOf = (pid: string) => Object.values(sessions).find((o) => o.profile.id === pid && !o.lost);
   const firstConnected = candidates.find((p) => sessionOf(p.id));
-  const [pid, setPid] = useState(firstConnected?.id ?? candidates[0]?.id ?? "");
+  const [pid, setPid] = useState(candidates.find((p) => p.id === initialPid)?.id ?? firstConnected?.id ?? candidates[0]?.id ?? "");
   const dst = pid ? sessionOf(pid) : undefined;
   const [dir, setDir] = useState(dst?.cwd ?? "");
   const [folders, setFolders] = useState<string[] | null>(null);
@@ -1078,6 +1072,55 @@ function CompareDialog({ s, file, onClose }: { s: SessionState; file: OpenFile; 
                 onMount={(ed) => (diffRef.current = ed)}
                 options={{ readOnly: true, renderSideBySide: true, useInlineViewWhenSpaceIsLimited: false, minimap: { enabled: false }, fontFamily: codeFont(), fontSize: 12.5, automaticLayout: true, scrollBeyondLastLine: false }} />}
         </div>
+      </div>
+    </Modal>
+  );
+}
+
+/** Which files two folders (here and on any connected server) don't share, or hold in different sizes. */
+function FolderCompareDialog({ s, dir, onClose }: { s: SessionState; dir: FileEntry; onClose: () => void }) {
+  const sessions = useStore((x) => x.sessions);
+  const others = Object.values(sessions).filter((x) => !x.lost && isSsh(x));
+  const [target, setTarget] = useState(others.find((x) => x.info.id !== s.info.id)?.info.id ?? s.info.id);
+  const [path, setPath] = useState(dir.path);
+  const [res, setRes] = useState<FolderDiff | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const run = async () => {
+    setBusy(true); setErr(null); setRes(null);
+    try { setRes(await api.compareFolders(s.info.id, dir.path, target, path.trim())); }
+    catch (e) { setErr(asApiError(e).message); }
+    finally { setBusy(false); }
+  };
+  const list = (title: string, rows: { path: string; note: string }[]) => rows.length > 0 && (
+    <div className="field">
+      <span>{title} <span className="faint">({rows.length})</span></span>
+      <div className="cmp-list mono">{rows.slice(0, 200).map((r) => <div key={r.path}><span>{r.path}</span><span className="faint">{r.note}</span></div>)}{rows.length > 200 && <div className="faint">…and {rows.length - 200} more</div>}</div>
+    </div>
+  );
+  const here = s.profile.name;
+  const there = sessions[target]?.profile.name ?? "";
+  return (
+    <Modal title={`Compare ${dir.name}`} subtitle="Files by name and size; nothing is changed." onClose={onClose}
+      footer={<><button className="btn" onClick={onClose}>Close</button><button className="btn primary" disabled={busy || !path.startsWith("/")} onClick={run}>{busy ? "Comparing…" : "Compare"}</button></>}>
+      <div className="route-form">
+        <div className="field-row">
+          <label className="field"><span>Other server</span>
+            <select className="input" value={target} onChange={(e) => setTarget(e.target.value)}>
+              {others.map((o) => <option key={o.info.id} value={o.info.id}>{o.profile.name}</option>)}
+            </select></label>
+          <label className="field grow"><span>Its folder</span><input className="input mono" value={path} onChange={(e) => setPath(e.target.value)} /></label>
+        </div>
+        {err && <div className="alert">{err}</div>}
+        {res && (
+          <>
+            <p>{res.same} files match{res.onlyA.length + res.onlyB.length + res.differ.length === 0 ? ": the folders are the same." : "."}</p>
+            {res.truncated && <p className="hint">Very large folders: only the first 20,000 files of each were compared.</p>}
+            {list(`Only on ${here}`, res.onlyA.map((r) => ({ path: r.path, note: bytes(r.size) })))}
+            {list(`Only on ${there}`, res.onlyB.map((r) => ({ path: r.path, note: bytes(r.size) })))}
+            {list("Different size", res.differ.map((r) => ({ path: r.path, note: `${bytes(r.aSize)} → ${bytes(r.bSize)}` })))}
+          </>
+        )}
       </div>
     </Modal>
   );

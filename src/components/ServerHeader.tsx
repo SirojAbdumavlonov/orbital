@@ -1,5 +1,5 @@
 import { closing } from "../lib/closing";
-import { AppWindow, Archive, DatabaseZap, BellRing, X as CloseIcon, Unplug, Bot, Layers, LogIn, NotebookPen, HardDrive, PackageCheck, Stethoscope, ArrowLeftRight, Rocket, ScrollText, Users as UsersIcon, KeyRound, Radar, Download, ListTree, PackageSearch, Settings2, ShieldHalf } from "lucide-react";
+import { AppWindow, Archive, History, DatabaseZap, BellRing, X as CloseIcon, Unplug, Bot, Layers, LogIn, NotebookPen, HardDrive, PackageCheck, Stethoscope, ArrowLeftRight, Rocket, ScrollText, Users as UsersIcon, KeyRound, Radar, Download, ListTree, PackageSearch, Settings2, ShieldHalf } from "lucide-react";
 import { AREAS, Area, areaOfCategory, suggestTools, TOOL_AREA } from "../lib/toolAreas";
 import { moveInGrid } from "../lib/gridKeys";
 import { useFailed } from "../lib/health";
@@ -59,6 +59,7 @@ const BUILTIN: Record<string, { name: string; hint: string; icon: typeof Gauge }
   processes: { name: "Processes", hint: "Every process as a tree; stop, kill, pause, change priority", icon: ListTree },
   disks: { name: "Disks", hint: "Devices, partitions, space and inodes, fstab, disk health (SMART)", icon: HardDrive },
   packages: { name: "Packages", hint: "What's installed; search, install and remove software (apt/dnf)", icon: PackageSearch },
+  confighistory: { name: "Config history", hint: "Every config file Orbital has kept earlier versions of: compare with now, put one back", icon: History },
   system: { name: "System", hint: "Server name, time zone and keeping the clock in sync", icon: Settings2 },
   kernel: { name: "Kernel tuning", hint: "sysctl settings with recommendations for servers; apply in one step", icon: Cpu },
 };

@@ -2940,6 +2940,7 @@ impl Engine {
         let mut plan = migrate::plan(&migrate::inspect_for_move(&src, id).await?)?;
         // The original ports, before the dialog's changes, are what nginx here points at.
         let original_ports = plan.host_ports.clone();
+        plan.set_source(vec![src.profile.host.clone()]);
         plan.apply(options)?;
         if !original_ports.is_empty() {
             if let Ok(cfg) = src.nginx_config().await {

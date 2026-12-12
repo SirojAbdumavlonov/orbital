@@ -65,6 +65,7 @@ const CleanupView = lazyView(() => import("./views/CleanupView").then((m) => m.C
 const CronView = lazyView(() => import("./views/CronView").then((m) => m.CronView));
 const DatabaseView = lazyView(() => import("./views/DatabaseView").then((m) => m.DatabaseView));
 const DeployView = lazyView(() => import("./views/DeployView").then((m) => m.DeployView));
+const ConfigHistoryView = lazyView(() => import("./views/ConfigHistoryView").then((m) => m.ConfigHistoryView));
 const DisksView = lazyView(() => import("./views/DisksView").then((m) => m.DisksView));
 const DockerView = lazyView(() => import("./views/DockerView").then((m) => m.DockerView));
 const DomainsView = lazyView(() => import("./views/DomainsView").then((m) => m.DomainsView));
@@ -147,6 +148,7 @@ const TOOL_VIEWS: Record<string, (p: { s: SessionState }) => JSX.Element> = {
   system: SystemView,
   processes: ProcessesView,
   disks: DisksView,
+  confighistory: ConfigHistoryView,
   packages: PackagesView,
   cron: CronView,
   deploy: DeployView,

@@ -2,6 +2,9 @@ import { Command } from "cmdk";
 import { useOfferSshImport } from "../lib/sshImportable";
 import { Boxes, FileText, Activity, ArrowRightLeft, Cable, HeartPulse, SquareCode, ArrowLeft, ArrowRight, Download, FileInput, FolderTree, Globe, Gauge, Home, KeyRound, LifeBuoy, ListChecks, MessageSquare, Moon, Plug, Plus, RefreshCw, Server, Settings, Sparkles, SquareTerminal, Sun, Unplug, Video, Lock } from "lucide-react";
 import { useEffect, useState } from "react";
+import { api, asApiError } from "../lib/api";
+import { confirm } from "./ui";
+import { runJob } from "../lib/jobs";
 import { useResolvedTheme, useSettings } from "../lib/settings";
 import { useUpdates } from "../lib/updates";
 import { isMac, KEYS, mod } from "../lib/platform";
@@ -111,6 +114,20 @@ export function CommandMenu() {
             )}
             {s.info.protocol === "sftp" && (
               <Command.Item value="send copy file folder to another server transfer" onSelect={run(() => { st.setActive(s.info.id); st.setTab(s.info.id, "files"); useStore.setState({ sendRequest: s.info.id }); })}><ArrowRightLeft size={14} /> Send a file to another server…</Command.Item>
+            )}
+            {s.info.protocol === "sftp" && (s.tools ?? []).filter((t) => ["nginx", "apache", "haproxy", "postgresql", "mysql", "redis", "docker"].includes(t.id) && t.unit).slice(0, 7).map((t) => (
+              <Command.Item key={`restart-${t.id}`} value={`restart ${t.name} service quick action`} onSelect={run(async () => {
+                const unit = t.unit as string;
+                if (!(await confirm({ title: `Restart ${t.name} on ${s.profile.name}?`, body: `Runs systemctl restart ${unit}. Whatever it serves is unavailable for a moment.`, confirmLabel: "Restart" }))) return;
+                try { await api.serviceAction(s.info.id, unit, "restart"); st.toast({ kind: "success", title: `${t.name} restarted`, body: s.profile.name }); }
+                catch (e) { st.toast({ kind: "error", title: `Couldn't restart ${t.name}`, body: asApiError(e).message }); }
+              })}><RefreshCw size={14} /> Restart {t.name}<span className="cmdk-hint">{s.profile.name}</span></Command.Item>
+            ))}
+            {s.tools?.some((t) => t.id === "certbot") && (
+              <Command.Item value="renew certificates https certbot quick action" onSelect={run(async () => {
+                if (!(await confirm({ title: `Renew certificates on ${s.profile.name}?`, body: "Renews only the ones close to expiry (certbot renew).", confirmLabel: "Renew" }))) return;
+                try { await runJob((p) => api.certbotRenew(s.info.id, null, "renew", p), { key: `renew:${s.info.id}`, title: `Renewing certificates on ${s.profile.name}`, sid: s.info.id, done: () => "Certificates checked" }); } catch { /* the job reports it */ }
+              })}><Lock size={14} /> Renew certificates<span className="cmdk-hint">{s.profile.name}</span></Command.Item>
             )}
             <Command.Item value="reconnect" onSelect={run(() => st.reconnect(s.info.id))}><RefreshCw size={14} /> Reconnect</Command.Item>
             <Command.Item value="disconnect" onSelect={run(() => st.disconnect(s.info.id))}><Unplug size={14} /> Disconnect</Command.Item>

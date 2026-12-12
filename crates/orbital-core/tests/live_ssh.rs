@@ -2098,6 +2098,26 @@ async fn config_backups_are_listed_read_and_restored() {
         .iter()
         .any(|ev| ev.action == "config.restore" && ev.outcome == Outcome::Success));
     engine.remove(&s.id, &dir, true).await.unwrap();
+
+    // Config history finds backups made under the home folder, grouped by file
+    // (the test folder above is in /tmp, which it doesn't search).
+    let home_dir = format!("{}/orbital-it-hist-{}", s.home, std::process::id());
+    engine.mkdir(&s.id, &home_dir).await.unwrap();
+    let file = format!("{home_dir}/site.conf");
+    engine.write_file(&s.id, &file, "a\n", None).await.unwrap();
+    engine.safe_write(&s.id, &file, "b\n", false, false, None).await.unwrap();
+    let history = engine.config_history(&s.id).await.unwrap();
+    let found = history
+        .files
+        .iter()
+        .find(|f| f.path == file)
+        .unwrap_or_else(|| panic!("{history:?}"));
+    assert_eq!(found.versions.len(), 1);
+    assert_eq!(
+        engine.read_backup(&s.id, &file, &found.versions[0].path, false).await.unwrap(),
+        "a\n"
+    );
+    engine.remove(&s.id, &home_dir, true).await.unwrap();
     engine.disconnect(&s.id).await.unwrap();
 }
 
@@ -4310,5 +4330,50 @@ async fn keys_overview_expiry_holds_and_hosts() {
     let hosts = engine.remove_host_entry(&s.id, &added).await.unwrap();
     assert!(!hosts.iter().any(|h| h.address == "203.0.113.77"), "{hosts:?}");
     assert!(engine.remove_host_entry(&s.id, "127.0.0.1 localhost").await.is_err());
+    engine.disconnect(&s.id).await.unwrap();
+}
+
+/// A download that stopped half-way is continued from its part file, and a
+/// part that belongs to another version of the file is not.
+#[tokio::test]
+async fn a_download_continues_from_an_earlier_part() {
+    let Some(e) = env() else { return };
+    let Some(input) = key_profile(&e) else { return };
+    let engine = engine();
+    let p = engine.create_profile(input).unwrap();
+    let s = connect(&engine, &p.id, None).await;
+    let dir = format!("{}/orbital-it-part-{}", s.home, std::process::id());
+    engine.mkdir(&s.id, &dir).await.unwrap();
+    let remote = format!("{dir}/data.bin");
+    let body: String = (0..2000).map(|i| format!("line {i}\n")).collect();
+    engine.write_file(&s.id, &remote, &body, None).await.unwrap();
+    let entry = engine
+        .list_dir(&s.id, &dir)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|f| f.name == "data.bin")
+        .unwrap();
+
+    let local = std::env::temp_dir().join(format!("orbital-it-part-{}.bin", std::process::id()));
+    let part = orbital_core::sftp::part_path(&local, entry.mtime.unwrap_or(0), entry.size);
+    let half = body.len() / 2;
+    std::fs::write(&part, &body.as_bytes()[..half]).unwrap();
+    let n = engine.download(&s.id, &remote, &local).await.unwrap();
+    assert_eq!(n as usize, body.len());
+    assert_eq!(std::fs::read_to_string(&local).unwrap(), body);
+    assert!(!part.exists(), "the part is renamed when the file is whole");
+
+    // A part named for another size or time is left alone and the file starts over.
+    let stale = orbital_core::sftp::part_path(&local, entry.mtime.unwrap_or(0).wrapping_add(1), entry.size);
+    std::fs::write(&stale, b"JUNK").unwrap();
+    std::fs::remove_file(&local).unwrap();
+    engine.download(&s.id, &remote, &local).await.unwrap();
+    assert_eq!(std::fs::read_to_string(&local).unwrap(), body);
+    assert!(stale.exists());
+
+    let _ = std::fs::remove_file(&local);
+    let _ = std::fs::remove_file(&stale);
+    engine.remove(&s.id, &dir, true).await.unwrap();
     engine.disconnect(&s.id).await.unwrap();
 }

@@ -108,7 +108,7 @@ function offerServerAlerts() {
   });
 }
 
-function ChannelDialog({ channel, kind, onClose, onSaved }: { channel: NotifyChannel | null; kind: ChannelConfig["kind"]; onClose: () => void; onSaved: () => void }) {
+export function ChannelDialog({ channel, kind, onClose, onSaved, inSetup = false }: { channel: NotifyChannel | null; kind: ChannelConfig["kind"]; onClose: () => void; onSaved: () => void; /** Opened from a server's alert setup, which is the next step already: no reminder to set it up. */ inSetup?: boolean }) {
   const profiles = useStore((x) => x.profiles).filter((p) => (p.protocol ?? "sftp") === "sftp");
   const c = channel?.config;
   const [name, setName] = useState(channel?.name ?? (kind === "telegram" ? "My Telegram" : kind === "email" ? "Email" : "AI agent"));
@@ -167,7 +167,7 @@ function ChannelDialog({ channel, kind, onClose, onSaved }: { channel: NotifyCha
         }
       }
       // A Telegram channel can also be used by servers themselves, which needs them set up.
-      if (!channel && saved.config.kind === "telegram") offerServerAlerts();
+      if (!channel && saved.config.kind === "telegram" && !inSetup) offerServerAlerts();
       onSaved();
     } catch (e) {
       setProblem(asApiError(e).message.replace(/^Invalid input: /, ""));

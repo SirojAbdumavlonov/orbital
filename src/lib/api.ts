@@ -640,9 +640,11 @@ export type MoveMode = "copy" | "move";
 export interface MountCopy { source: string; volume: string | null; dest: string }
 export interface PortMap { hostIp: string; hostPort: number | null; container: string }
 export interface EnvVar { key: string; value: string | null; secret: boolean }
-export interface MovePlan { name: string; image: string; imageId: string; repoDigest: string | null; running: boolean; runArgs: string[]; envCount: number; hostPorts: number[]; copies: MountCopy[]; network: string | null; notes: string[]; ports: PortMap[]; args: string[]; envVars: EnvVar[]; hints: string[] }
+export interface MovePlan { name: string; image: string; imageId: string; repoDigest: string | null; running: boolean; runArgs: string[]; envCount: number; hostPorts: number[]; copies: MountCopy[]; network: string | null; notes: string[]; ports: PortMap[]; args: string[]; envVars: EnvVar[]; hints: string[]; ties: MoveTie[] }
+/** A setting that may only make sense on the old server. */
+export interface MoveTie { kind: "source-address" | "private-address" | "public-address" | "limit" | "extra-host"; what: string; found: string | null; key: string | null; arg: number | null; advice: string }
 /** Changes made in the Move dialog. */
-export interface MoveOptions { ports?: PortMap[]; args?: string[]; envSet?: Record<string, string>; envRemove?: string[] }
+export interface MoveOptions { ports?: PortMap[]; args?: string[]; envSet?: Record<string, string>; envRemove?: string[]; drop?: string[] }
 export interface MovePreview { plan: MovePlan; clashes: { noDocker: boolean; name: boolean; ports: number[]; paths: string[] }; target: string }
 
 // ---------- sign-ins and log search ----------
@@ -1164,6 +1166,19 @@ export interface SshdReport {
   sessions: { user: string; tty: string; since: string; from: string | null }[];
 }
 
+// ---------- config history ----------
+export interface FolderDiff {
+  onlyA: { path: string; size: number }[];
+  onlyB: { path: string; size: number }[];
+  differ: { path: string; aSize: number; bSize: number; aMtime: number; bMtime: number }[];
+  same: number;
+  truncated: boolean;
+}
+
+export interface ConfigVersion { path: string; size: number; stamp: string }
+export interface ConfigFile { path: string; versions: ConfigVersion[] }
+export interface ConfigHistory { files: ConfigFile[]; truncated: boolean }
+
 // ---------- processes, disks, packages, TLS inspector, timers ----------
 
 export interface Proc { pid: number; ppid: number; user: string; nice: number; state: string; cpu: number; mem: number; rssBytes: number; elapsedSecs: number; name: string; args: string }
@@ -1259,7 +1274,7 @@ export interface UpdatesReport {
 
 // ---------- Server alerts (a watcher on the server sends Telegram alerts itself) ----------
 
-export interface WatchChecks { disk: boolean; memory: boolean; load: boolean; services: boolean; containers: boolean; restart: boolean; certificates: boolean; backups: boolean; configs: boolean }
+export interface WatchChecks { disk: boolean; memory: boolean; load: boolean; services: boolean; containers: boolean; restart: boolean; certificates: boolean; backups: boolean; configs: boolean; logins: boolean; weberrors: boolean }
 /** What updating a server's watcher after an Orbital update did (`note` is the Activity log line). */
 export interface WatchAutoUpdate { installed: boolean; updated: boolean; from: string | null; to: string; note: string | null; error: string | null }
 export interface WatchThresholds { diskWarn: number; diskBad: number; memWarn: number; memBad: number; loadWarn: number; loadBad: number }
@@ -1534,6 +1549,9 @@ export const api = {
   safeWrite: (a: { sessionId: string; path: string; content: string; validate: boolean; privileged: boolean; expectedMtime?: number | null }) =>
     invoke<SafeWriteReport>("safe_write", a),
   validatorFor: (path: string) => invoke<Validator | null>("validator_for", { path }),
+  compareFolders: (aSessionId: string, aDir: string, bSessionId: string, bDir: string) =>
+    invoke<FolderDiff>("compare_folders", { aSessionId, aDir, bSessionId, bDir }),
+  configHistory: (sessionId: string) => invoke<ConfigHistory>("config_history", { sessionId }),
   readBackup: (sessionId: string, path: string, backup: string, privileged: boolean) => invoke<string>("read_backup", { sessionId, path, backup, privileged }),
   /** Put a backup back through safe save (validated; the current version is kept as a backup). */
   restoreBackup: (sessionId: string, path: string, backup: string, privileged: boolean) => invoke<SafeWriteReport>("restore_backup", { sessionId, path, backup, privileged }),
@@ -1546,7 +1564,8 @@ export const api = {
   chmod: (sessionId: string, path: string, mode: number) => invoke<void>("chmod", { sessionId, path, mode }),
   upload: (sessionId: string, localPath: string, remotePath: string, onProgress?: OnProgress) =>
     invoke<number>("upload", { sessionId, localPath, remotePath, progress: progressChannel(onProgress) }),
-  download: (sessionId: string, remotePath: string, localPath: string) => invoke<number>("download", { sessionId, remotePath, localPath }),
+  download: (sessionId: string, remotePath: string, localPath: string, onProgress?: OnProgress) =>
+    invoke<number>("download", { sessionId, remotePath, localPath, progress: progressChannel(onProgress) }),
 
   /** Enabled nginx files that break the configuration (read-only). */
   nginxBrokenSites: (sessionId: string) => invoke<BrokenSite[]>("nginx_broken_sites", { sessionId }),

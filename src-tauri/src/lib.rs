@@ -419,6 +419,8 @@ pub fn run() {
             commands::signal_process,
             commands::renice_process,
             commands::disk_report,
+            commands::config_history,
+            commands::compare_folders,
             commands::installed_packages,
             commands::search_packages,
             commands::package_plan,

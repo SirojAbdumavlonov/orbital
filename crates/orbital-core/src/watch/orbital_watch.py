@@ -37,7 +37,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 
 # Tests point everything at a scratch folder; the installed service never sets this.
 _BASE = os.environ.get("ORBITAL_WATCH_DIR")
@@ -63,9 +63,9 @@ CERT_WARN_DAYS = 14
 CERT_BAD_DAYS = 3
 
 # Checks in a row before a problem is reported.
-NEED = {"disk": 2, "inode": 2, "memory": 3, "load": 5, "service": 1, "stopped": 2, "firewall": 2, "container": 2, "cert": 1, "backup": 1, "config": 1, "smart": 1}
+NEED = {"disk": 2, "inode": 2, "memory": 3, "load": 5, "service": 1, "stopped": 2, "firewall": 2, "container": 2, "cert": 1, "backup": 1, "config": 1, "smart": 1, "weberrors": 2}
 
-DEFAULT_CHECKS = {"disk": True, "memory": True, "load": True, "services": True, "containers": True, "restart": True, "certificates": True, "backups": True, "configs": True}
+DEFAULT_CHECKS = {"disk": True, "memory": True, "load": True, "services": True, "containers": True, "restart": True, "certificates": True, "backups": True, "configs": True, "logins": True, "weberrors": True}
 DEFAULT_THRESHOLDS = {"diskWarn": 85, "diskBad": 95, "memWarn": 90, "memBad": 95, "loadWarn": 1.2, "loadBad": 2.0}
 
 IGNORED_FS = re.compile(r"^(tmpfs|devtmpfs|overlay|squashfs|iso9660|udf|efivarfs|ramfs|nsfs|autofs|proc|sysfs|cgroup2?|fuse\..*)$")
@@ -618,7 +618,124 @@ def smart_problems():
     return found, None
 
 
-def collect(cfg, at, skip=()):
+# ---------------------------------------------------------------- sign-ins and web errors
+
+ACCEPTED_RE = re.compile(r"Accepted (\S+) for (\S+) from (\S+) port \d+")
+KNOWN_IPS_MAX = 500
+LOGIN_EVENTS_MAX = 3
+
+
+def parse_accepted(text):
+    """[(user, address, method)] for sshd's "Accepted …" lines. Pure."""
+    out = []
+    for m in ACCEPTED_RE.finditer(text or ""):
+        method, user, addr = m.groups()
+        if len(user) <= 64 and re.match(r"^[0-9A-Fa-f:.]{2,45}$", addr):
+            out.append((user, addr, method))
+    return out
+
+
+def login_log_text(since):
+    """sshd's recent lines: the journal since `since`, else the auth log's tail."""
+    code, out = run(["journalctl", "-u", "ssh", "-u", "sshd", "--since", "@%d" % since, "--no-pager", "-o", "cat"], timeout=20)
+    if code == 0 and "Accepted" in out:
+        return out
+    for path in ("/var/log/auth.log", "/var/log/secure"):
+        try:
+            with open(path, "rb") as f:
+                f.seek(0, 2)
+                size = f.tell()
+                f.seek(max(0, size - 400000))
+                return f.read().decode("utf-8", "replace")
+        except OSError:
+            continue
+    return out if code == 0 else ""
+
+
+def new_logins(state, lines, server):
+    """Message for sign-ins from addresses never seen before; the first look only learns. Pure."""
+    known = state.setdefault("known_ips", [])
+    learning = not state.get("login_seeded")
+    state["login_seeded"] = True
+    fresh = []
+    for user, addr, method in lines:
+        if addr in known or addr.startswith("127.") or addr == "::1":
+            continue
+        known.append(addr)
+        fresh.append((user, addr, method))
+    del known[:-KNOWN_IPS_MAX]
+    if learning or not fresh:
+        return None
+    nice = {"publickey": "a key", "password": "a password", "keyboard-interactive/pam": "a password"}
+    rows = ["\U0001F511 %s: %s signed in from %s with %s" % (server, u, a, nice.get(m, m)) for u, a, m in fresh[:LOGIN_EVENTS_MAX]]
+    if len(fresh) > LOGIN_EVENTS_MAX:
+        rows.append("… and %d more new addresses" % (len(fresh) - LOGIN_EVENTS_MAX))
+    return "\n".join(rows) + "\nFirst time from this address. If it wasn't you, check Logins and your SSH keys.\n\u2014 Orbital server alerts"
+
+
+WEB_LOGS = (("nginx", "/var/log/nginx/access.log"), ("apache", "/var/log/apache2/access.log"), ("apache", "/var/log/httpd/access_log"))
+STATUS_RE = re.compile(r'" (\d{3}) ')
+WEB_RUNS = 5  # the rate is judged over the last few runs, not one minute
+WEB_READ_MAX = 2000000
+
+
+def count_statuses(text):
+    """(requests, server errors) in access-log lines (combined format). Pure."""
+    total = errors = 0
+    for m in STATUS_RE.finditer(text or ""):
+        total += 1
+        if m.group(1).startswith("5"):
+            errors += 1
+    return total, errors
+
+
+def judge_web(name, window):
+    """A problem when many of the recent requests failed with 5xx. Pure."""
+    total = sum(t for t, _ in window)
+    errors = sum(e for _, e in window)
+    if total < 50 or errors < 10:
+        return {}
+    rate = errors / float(total)
+    if rate < 0.2:
+        return {}
+    level = "bad" if rate >= 0.5 else "warn"
+    return {"weberrors:" + name: (level, "%s answered %d of its last %d requests with a server error (%d%%)" % (name, errors, total, round(rate * 100)), name + " errors")}
+
+
+def web_error_problems(state):
+    """Reads what was added to each access log since the last run."""
+    found = {}
+    marks = state.setdefault("weblogs", {})
+    seen = set()
+    for name, path in WEB_LOGS:
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        seen.add(path)
+        mark = marks.get(path) or {}
+        offset = mark.get("offset") if mark.get("inode") == st.st_ino and mark.get("offset", 0) <= st.st_size else None
+        window = list(mark.get("window") or [])
+        try:
+            with open(path, "rb") as f:
+                if offset is None:
+                    offset = st.st_size  # first look (or rotated): only what comes next
+                f.seek(offset)
+                chunk = f.read(WEB_READ_MAX)
+                offset += len(chunk)
+        except OSError:
+            continue
+        window.append(list(count_statuses(chunk.decode("utf-8", "replace"))))
+        window = window[-WEB_RUNS:]
+        marks[path] = {"inode": st.st_ino, "offset": offset, "window": window}
+        found.update(judge_web(name, window))
+    for path in list(marks):
+        if path not in seen:
+            del marks[path]
+    return found, None
+
+
+def collect(cfg, at, skip=(), state=None):
     """(problems {key: (level, text, label)}, kinds that couldn't be checked {kind: error}).
     Kinds in `skip` aren't looked at this time."""
     checks, th = cfg["checks"], cfg["thresholds"]
@@ -656,6 +773,8 @@ def collect(cfg, at, skip=()):
         guard("config", config_problems)
     if checks.get("disk") and "smart" not in skip:
         guard("smart", smart_problems)
+    if checks.get("weberrors") and state is not None:
+        guard("weberrors", lambda: web_error_problems(state))
     if "disk" in errors:
         errors["inode"] = errors["disk"]
     return problems, errors
@@ -952,7 +1071,7 @@ class Lock:
         os.close(self.fd)
 
 
-KEY_RE = re.compile(r"^(disk|inode|memory|load|service|stopped|firewall|container|cert|backup|config|smart)(:[^\x00-\x1f]{1,200})?$")
+KEY_RE = re.compile(r"^(disk|inode|memory|load|service|stopped|firewall|container|cert|backup|config|smart|weberrors)(:[^\x00-\x1f]{1,200})?$")
 DAILY_RE = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
 
 
@@ -1051,7 +1170,7 @@ def cmd_run():
                 skip.add(kind)
             else:
                 checked[kind] = at
-        problems, errors = collect(cfg, at, skip)
+        problems, errors = collect(cfg, at, skip, state)
         problems = without_ignored(cfg, state, problems)
         for kind, err in errors.items():
             if state["check_errors"].get(kind) != err:
@@ -1061,6 +1180,16 @@ def cmd_run():
         unchecked = dict(errors)
         unchecked.update({k: "not checked this time" for k in skip})
         text = step(state, problems, unchecked, at, cfg["server"], restarted, interval_of(cfg))
+        if cfg["checks"].get("logins"):
+            try:
+                since = int(state.get("login_scan") or at - 120)
+                said = new_logins(state, parse_accepted(login_log_text(since - 60)), cfg["server"])
+                state["login_scan"] = at
+                if said:
+                    log("new_login")
+                    queue(state, said, at)
+            except Exception as e:  # a broken log must not stop the rest
+                log("check_failed", check="logins", error=scrub("%s: %s" % (type(e).__name__, e)))
         if text:
             log("alert", lines=text.count("•"))
             queue(state, text, at)
@@ -1458,6 +1587,57 @@ def selftest():
     assert parse_smart("/dev/sdb", "SMART Health Status: FIRMWARE IMPENDING FAILURE\n") and not parse_smart("/dev/sdb", "SMART Health Status: OK\n")
     for k in ("stopped:nginx.service", "firewall", "backup:db", "config:nginx", "smart:/dev/sda"):
         assert KEY_RE.match(k), k
+
+    # New sign-in addresses: the first look only learns, later ones are said once.
+    log_text = (
+        "sshd[1]: Accepted publickey for alex from 203.0.113.9 port 51000 ssh2: ED25519 SHA256:x\n"
+        "sshd[2]: Accepted password for deploy from 198.51.100.4 port 40000 ssh2\n"
+        "sshd[3]: Failed password for root from 192.0.2.7 port 1 ssh2\n"
+        "sshd[4]: Accepted publickey for alex from 127.0.0.1 port 2 ssh2\n"
+    )
+    seen = parse_accepted(log_text)
+    assert seen == [("alex", "203.0.113.9", "publickey"), ("deploy", "198.51.100.4", "password"), ("alex", "127.0.0.1", "publickey")], seen
+    ls = {}
+    assert new_logins(ls, seen, "web-1") is None and ls["known_ips"] == ["203.0.113.9", "198.51.100.4"]
+    assert new_logins(ls, seen, "web-1") is None
+    msg = new_logins(ls, [("sam", "192.0.2.50", "publickey"), ("alex", "203.0.113.9", "publickey")], "web-1")
+    assert "sam signed in from 192.0.2.50 with a key" in msg and "alex" not in msg, msg
+    many = new_logins(ls, [("u", "192.0.2.%d" % i, "password") for i in range(100, 106)], "web-1")
+    assert "and 3 more new addresses" in many and many.count("signed in") == 3
+    assert parse_accepted("Accepted publickey for ; rm -rf from 1.2.3.4 port 1") == []
+
+    # Web server errors: judged over the last runs, and only with enough requests.
+    ok_line = '203.0.113.5 - - [12/Dec/2026:10:00:00 +0000] "GET / HTTP/1.1" 200 12 "-" "x"\n'
+    bad_line = '203.0.113.5 - - [12/Dec/2026:10:00:01 +0000] "GET /a HTTP/1.1" 502 12 "-" "x"\n'
+    assert count_statuses(ok_line * 30 + bad_line * 20) == (50, 20)
+    assert judge_web("nginx", [[30, 0], [20, 1]]) == {}
+    warn = judge_web("nginx", [[40, 20], [30, 5]])  # 25 of 70: over a fifth
+    assert warn["weberrors:nginx"][0] == "warn" and "25 of its last 70" in warn["weberrors:nginx"][1], warn
+    assert judge_web("nginx", [[100, 15]]) == {}  # 15%: not enough
+    bad = judge_web("nginx", [[40, 20], [40, 30]])  # 50 of 80
+    assert bad["weberrors:nginx"][0] == "bad", bad
+    assert judge_web("nginx", [[5, 5]]) == {}  # too few requests to say anything
+    # Reading a real file: the first look skips what was already there, later runs read only what was added.
+    import tempfile
+
+    global WEB_LOGS
+    saved_logs = WEB_LOGS
+    with tempfile.TemporaryDirectory() as d:
+        path = d + "/access.log"
+        with open(path, "w") as f:
+            f.write(bad_line * 100)
+        WEB_LOGS = (("nginx", path),)
+        ws = {}
+        assert web_error_problems(ws) == ({}, None)  # old lines aren't news
+        with open(path, "a") as f:
+            f.write(ok_line * 20 + bad_line * 60)
+        found, err = web_error_problems(ws)
+        assert "weberrors:nginx" in found and err is None, found
+        with open(path, "w") as f:  # rotated: starts over, nothing carried
+            f.write(ok_line * 3)
+        found, err = web_error_problems(ws)
+        assert err is None and ws["weblogs"][path]["offset"] == len(ok_line) * 3, ws
+    WEB_LOGS = saved_logs
 
     print("ok")
     return 0

@@ -98,6 +98,7 @@ export function watchActivity(line: string): { time: string; text: string; tone?
     held_back: ["Held a message back (more than 20 in an hour)", "warn"],
     dropped: [`Gave up on ${s("count")} old message(s)`, "warn"],
     restarted: ["The server restarted", "warn"],
+    new_login: ["Reported a sign-in from a new address", "warn"],
     daily: ["Daily summary queued", "ok"],
     ignore_add: [`Ignoring: ${keyLabel(s("key"))}`],
     ignore_remove: [`Watching again: ${keyLabel(s("key"))}`],
@@ -144,7 +145,7 @@ export const useWatched = create<{ byProfile: Record<string, string>; note(profi
 export function keyLabel(key: string): string {
   const [kind, ...rest] = key.split(":");
   const what = rest.join(":");
-  const names: Record<string, string> = { disk: "Disk", inode: "Files on", memory: "Memory", load: "Load", service: "Service", stopped: "Not running:", firewall: "Firewall", container: "Container", cert: "Certificate", backup: "Backup", config: "Config of", smart: "Disk health" };
+  const names: Record<string, string> = { disk: "Disk", inode: "Files on", memory: "Memory", load: "Load", service: "Service", stopped: "Not running:", firewall: "Firewall", container: "Container", cert: "Certificate", backup: "Backup", config: "Config of", smart: "Disk health", weberrors: "Web server errors:" };
   return `${names[kind] ?? kind}${what ? ` ${what.replace(/\.service$/, "")}` : ""}`;
 }
 

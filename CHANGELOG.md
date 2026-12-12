@@ -4,6 +4,19 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **Undo in Activity**: recent service start/stop/enable/disable, container start/stop/pause and firewall on/off entries get a button that does the opposite, after saying in plain words what it will do. Restarts, deletions and anything about ssh itself have no undo.
+- **Interrupted downloads continue**: a download that was stopped or failed carries on from where it ended if the file on the server hasn't changed; a changed file starts over.
+- **Drag files onto a server**: drag a file or folder from the Files list onto another server in the sidebar to send it there.
+- **Compare folders**: the compare button on a folder lists the files only on one side, those with a different size and how many match, against a folder on any connected server.
+- **Share snippets**: Import and Export on the Snippets page move your saved commands as a small file; imports are checked and renamed if a name is taken.
+- **Quick actions in ⌘K**: restart a detected service (nginx, Apache, databases, Docker…) or renew certificates on a connected server, each after a confirmation.
+- **Guided alerts setup**: Server alerts can connect a Telegram bot right from its own page, and Getting started has a step for it.
+- **Moving a container: what's tied to the old server**: the Move dialog now lists settings that only make sense on the old server (its own address, private network addresses in variables and arguments, memory and CPU limits sized for it, hosts entries) and lets you change each one, leave a variable out, or not carry the limits over.
+- **Transfer queue**: uploads and downloads (files and folders) wait in a queue and run two at a time, even if you leave the folder. Downloads show progress and can be stopped, waiting ones can be cancelled from Jobs, and a failed one has Retry.
+- **Config history**: a new tab lists every config file Orbital has kept earlier versions of on the server, compares any version with the file as it is now, and puts it back through safe save.
+- **Two more server alerts**: the alert script (1.5.0) tells you when someone signs in over SSH from an address the server hasn't seen before, and when a web server answers a fifth or more of its recent requests with a 5xx error. Both have switches in Server alerts and update by themselves like the rest.
+- **Clearer empty tabs**: Disks and Processes say what an empty list means instead of showing blank tables.
+
 ## 1.23.0 (2026-12-12)
 
 - **Server alerts watch Orbital's tools too**: besides disks, memory, load and failed services, the watcher on the server now tells you when a service Orbital knows (nginx, databases, Docker, Fail2ban, cron, PHP-FPM, services made in Orbital and more) is set to start but isn't running, the firewall is turned on but not filtering, a container meant to keep running stopped with an error or ran out of memory, a backup scheduled in Orbital failed, an nginx, Apache or HAProxy config would fail its next reload, or a disk reports it is failing (SMART). Two new switches, Backups that failed and Web server configs with errors, are on by default.

@@ -458,6 +458,26 @@ impl Engine {
         Ok(crate::disks::parse(&o.stdout))
     }
 
+    // ---------- compare folders ----------
+
+    /// How two folders differ, on one server or two (read-only; sizes decide).
+    pub async fn compare_folders(&self, a_sid: &str, a_dir: &str, b_sid: &str, b_dir: &str) -> Result<crate::foldercompare::FolderDiff> {
+        use crate::foldercompare as fc;
+        let (ca, cb) = (fc::command(a_dir)?, fc::command(b_dir)?);
+        let (a, b) = (self.session(a_sid).await?, self.session(b_sid).await?);
+        let ((oa, _), (ob, _)) = tokio::try_join!(a.exec_inspect(&ca), b.exec_inspect(&cb))?;
+        Ok(fc::diff(&fc::parse(&oa.stdout), &fc::parse(&ob.stdout)))
+    }
+
+    // ---------- config history ----------
+
+    /// Every file safe save has kept earlier versions of on the server (read-only).
+    pub async fn config_history(&self, sid: &str) -> Result<crate::confighistory::ConfigHistory> {
+        let s = self.session(sid).await?;
+        let (o, _) = s.exec_inspect(crate::confighistory::SCRIPT).await?;
+        Ok(crate::confighistory::parse(&o.stdout))
+    }
+
     // ---------- packages ----------
 
     pub async fn installed_packages(&self, sid: &str) -> Result<Vec<crate::packages::Package>> {

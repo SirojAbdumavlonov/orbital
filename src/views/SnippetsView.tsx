@@ -1,5 +1,6 @@
-import { CheckCircle2, Copy, Play, Plus, Save, Shield, Sparkles, Trash2, XCircle , ShieldCheck } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { CheckCircle2, Copy, Download, Play, Upload, Plus, Save, Shield, Sparkles, Trash2, XCircle , ShieldCheck } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { freeSnippetName, readSnippetFile, snippetFile } from "../lib/snippetFile";
 import { confirm } from "../components/ui";
 import { useKept } from "../lib/kept";
 import { api, asApiError, Snippet, SnippetInput, SnippetRun } from "../lib/api";
@@ -27,6 +28,30 @@ export function SnippetsView() {
   useEffect(() => { load().then((l) => setSelId((cur) => cur ?? l[0]?.id ?? null)); }, []);
   const sel = selId === "new" ? null : list?.find((s) => s.id === selId) ?? null;
 
+  const fileInput = useRef<HTMLInputElement>(null);
+  function exportAll() {
+    if (!list?.length) return;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([snippetFile(list)], { type: "application/json" }));
+    a.download = "orbital-snippets.json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  async function importFile(f: File | undefined) {
+    if (!f) return;
+    const r = readSnippetFile(await f.text());
+    if (!r.ok) return toast({ kind: "error", title: "Couldn't read that file", body: r.why });
+    const taken = new Set((list ?? []).map((s) => s.name.toLowerCase()));
+    let added = 0;
+    const failed: string[] = [];
+    for (const s of r.snippets) {
+      const name = freeSnippetName(s.name, taken);
+      try { await api.saveSnippet(null, { ...s, name }); taken.add(name.toLowerCase()); added++; } catch (e) { failed.push(`${s.name}: ${asApiError(e).message.replace(/^Invalid input: /, "")}`); }
+    }
+    const l = await load();
+    if (added) setSelId(l[l.length - 1]?.id ?? null);
+    toast({ kind: failed.length ? "error" : "success", title: `${added} snippet${added === 1 ? "" : "s"} added`, body: failed.length ? `Skipped: ${failed.join("; ")}` : "They are yours to edit. Check the commands before running them on a server." });
+  }
   async function examples() {
     try {
       const l = await api.addExampleSnippets();
@@ -42,6 +67,11 @@ export function SnippetsView() {
       <div className="domains">
         <nav className="domains-nav">
           <button className="btn domains-add" style={{ marginTop: 0, marginBottom: 8 }} onClick={() => { if (!drafts.new) draft("new", blank); setSelId("new"); }}><Plus size={13} /> New snippet</button>
+          <div className="row" style={{ gap: 6, marginBottom: 8 }}>
+            <button className="btn" onClick={() => fileInput.current?.click()} title="Add snippets from a file someone shared"><Upload size={13} /> Import</button>
+            <button className="btn" disabled={!list?.length} onClick={exportAll} title="Save every snippet to a file to share"><Download size={13} /> Export</button>
+            <input ref={fileInput} type="file" accept="application/json,.json" hidden onChange={(e) => { void importFile(e.target.files?.[0]); e.target.value = ""; }} />
+          </div>
           {drafts.new && (
             <button className={`nav-item ${selId === "new" ? "on" : ""}`} onClick={() => setSelId("new")} title="Not created yet">
               <Plus size={13} /> <span className="grow">{drafts.new.name.trim() || "New snippet"}</span> <span className="faint">draft</span>

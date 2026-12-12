@@ -14,15 +14,16 @@ export interface GuideState {
 const KEY = "orbital.guide";
 const EMPTY: GuideState = { connected: false, health: false, tool: false, hidden: false };
 
-export interface GuideStep { id: "add" | "connect" | "health" | "tool"; title: string; hint: string; done: boolean }
+export interface GuideStep { id: "add" | "connect" | "health" | "tool" | "alerts"; title: string; hint: string; done: boolean }
 
 /** The guide's steps, in order, with what's done. */
-export function guideSteps(g: GuideState, servers: number): GuideStep[] {
+export function guideSteps(g: GuideState, servers: number, alerts = false): GuideStep[] {
   return [
     { id: "add", title: "Add a server", hint: "An address and a way to sign in: password, key or SSH agent. Or import them from ~/.ssh/config.", done: servers > 0 },
     { id: "connect", title: "Connect to it", hint: "Click it in the sidebar. The first time, compare its fingerprint with the one your provider shows.", done: g.connected },
     { id: "health", title: "See how it's doing", hint: "Open the Monitor tab, or Checkup from the + menu: what to fix first, in plain words.", done: g.health },
     { id: "tool", title: "Open a tool with +", hint: "Docker, websites, databases, firewall… Orbital suggests what fits this server.", done: g.tool },
+    { id: "alerts", title: "Get alerts on your phone", hint: "A Telegram message when a server needs attention, even while Orbital is closed. Set up from the Server alerts tab in a few minutes.", done: alerts },
   ];
 }
 
