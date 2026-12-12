@@ -130,7 +130,7 @@ impl Watch {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("watch.py"), WATCH_PY).unwrap();
         // No checks: what goes out is what the test puts in the outbox.
-        let off = json!({ "disk": false, "memory": false, "load": false, "services": false, "containers": false, "restart": false, "certificates": false });
+        let off = json!({ "disk": false, "memory": false, "load": false, "services": false, "containers": false, "restart": false, "certificates": false, "backups": false, "configs": false });
         let cfg = json!({ "token": TOKEN, "chat_id": chat, "server": "web-1", "channel": "Phone", "api_base": api, "checks": off });
         std::fs::write(dir.join("config.json"), cfg.to_string()).unwrap();
         Some(Watch { dir })
