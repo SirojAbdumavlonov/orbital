@@ -154,6 +154,85 @@ impl Engine {
         s.watch_status().await
     }
 
+    /// After Orbital itself was updated: bring the watcher on this server to
+    /// this Orbital's version, if it's there and older. Writes one line to the
+    /// Activity log (`alerts.update`); `opened` says Orbital opened the
+    /// connection just for this, so the line says so. Never raises for a failed
+    /// update: the answer carries the error, and the old watcher keeps running.
+    pub async fn watch_auto_update(&self, sid: &str, opened: bool) -> Result<w::AutoUpdate> {
+        let s = self.session(sid).await?;
+        let st = s.watch_status().await?;
+        let mut out = w::AutoUpdate {
+            installed: st.installed,
+            updated: false,
+            from: st.version.clone(),
+            to: w::VERSION.into(),
+            note: None,
+            error: None,
+        };
+        if !st.installed || !st.update_available {
+            return Ok(out);
+        }
+        let t = Instant::now();
+        let r = self.watch_update(sid).await;
+        let r = match r {
+            Ok(after) if after.version.as_deref() == Some(w::VERSION) => Ok(()),
+            Ok(after) => Err(Error::Other(match after.broken {
+                Some(b) => b,
+                None => format!(
+                    "the server still reports version {}",
+                    after.version.unwrap_or_else(|| "unknown".into())
+                ),
+            })),
+            Err(e) => Err(e),
+        };
+        let err = r.as_ref().err().map(|e| e.to_string());
+        let note = w::auto_update_note(opened, st.version.as_deref(), err.as_deref().map_or(Ok(()), Err));
+        self.record(
+            Some(&s),
+            NewEvent {
+                category: Some(Category::Command),
+                action: "alerts.update".into(),
+                target: Some(note.clone()),
+                outcome: Some(if r.is_ok() { Outcome::Success } else { Outcome::Failure }),
+                duration_ms: Some(t.elapsed().as_millis() as i64),
+                details: Some(serde_json::json!({ "from": st.version, "to": w::VERSION, "openedConnection": opened, "error": err })),
+                ..Default::default()
+            },
+        );
+        out.updated = r.is_ok();
+        out.note = Some(note);
+        out.error = err;
+        Ok(out)
+    }
+
+    /// No connection could be opened to update the watcher on a server (it
+    /// needs a password, a confirmation, or is unreachable): logged, so the
+    /// Activity log says why that server still runs the old one.
+    pub fn watch_update_missed(&self, profile_id: &str, reason: &str) -> Result<String> {
+        let p = profiles::get(&self.db, profile_id)?;
+        let note = w::missed_note(reason);
+        let server = if p.port == 22 {
+            format!("{}@{}", p.username, p.host)
+        } else {
+            format!("{}@{}:{}", p.username, p.host, p.port)
+        };
+        self.record(
+            None,
+            NewEvent {
+                profile_id: Some(p.id.clone()),
+                server: Some(server),
+                category: Some(Category::Command),
+                action: "alerts.update".into(),
+                target: Some(note.clone()),
+                outcome: Some(Outcome::Failure),
+                details: Some(serde_json::json!({ "to": w::VERSION, "error": reason })),
+                ..Default::default()
+            },
+        );
+        Ok(note)
+    }
+
     /// New warning limits for an installed watcher (no reinstall).
     pub async fn watch_set_limits(&self, sid: &str, limits: &w::WatchThresholds) -> Result<()> {
         let s = self.session(sid).await?;

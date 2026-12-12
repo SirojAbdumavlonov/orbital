@@ -18,7 +18,7 @@ pub struct ToolSpec {
     pub name: &'static str,
     pub category: &'static str,
     bins: &'static [&'static str],
-    units: &'static [&'static str],
+    pub(crate) units: &'static [&'static str],
     procs: &'static [&'static str],
     /// Config files and folders worth showing, if they exist.
     paths: &'static [&'static str],

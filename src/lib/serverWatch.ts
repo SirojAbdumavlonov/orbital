@@ -144,7 +144,7 @@ export const useWatched = create<{ byProfile: Record<string, string>; note(profi
 export function keyLabel(key: string): string {
   const [kind, ...rest] = key.split(":");
   const what = rest.join(":");
-  const names: Record<string, string> = { disk: "Disk", inode: "Files on", memory: "Memory", load: "Load", service: "Service", container: "Container", cert: "Certificate" };
+  const names: Record<string, string> = { disk: "Disk", inode: "Files on", memory: "Memory", load: "Load", service: "Service", stopped: "Not running:", firewall: "Firewall", container: "Container", cert: "Certificate", backup: "Backup", config: "Config of", smart: "Disk health" };
   return `${names[kind] ?? kind}${what ? ` ${what.replace(/\.service$/, "")}` : ""}`;
 }
 

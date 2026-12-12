@@ -4,6 +4,9 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **Server alerts watch Orbital's tools too**: besides disks, memory, load and failed services, the watcher on the server now tells you when a service Orbital knows (nginx, databases, Docker, Fail2ban, cron, PHP-FPM, services made in Orbital and more) is set to start but isn't running, the firewall is turned on but not filtering, a container meant to keep running stopped with an error or ran out of memory, a backup scheduled in Orbital failed, an nginx, Apache or HAProxy config would fail its next reload, or a disk reports it is failing (SMART). Two new switches, Backups that failed and Web server configs with errors, are on by default.
+- **Alert script updated with Orbital**: when an Orbital update brings a new alert script, servers that are connected get it at once, and Orbital opens a connection by itself to the other servers that have it (when that needs no typed password, host key confirmation or Touch ID), updates them and closes the connection. Each update is one line in the Activity log, such as "Opened connection to update the alert script (1.3.0 → 1.4.0)". Servers it couldn't reach are listed in a warning you can close, with a Connect button; they're updated as soon as you connect.
+
 ## 1.22.0 (2026-12-06)
 
 - **Tunnels in Monitor**: a new Tunnels section lists WireGuard peers, OpenVPN clients and IPsec (strongSwan) tunnels with the address they connect from, how long (WireGuard: time since the last handshake) and traffic, plus the server's tunnel interfaces. Keys are never read out. WireGuard peers and IPsec tunnels need admin access.

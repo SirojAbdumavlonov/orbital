@@ -38,6 +38,8 @@ import { useSessionRestore } from "./lib/restore";
 import { useUptimeAlerts } from "./lib/uptime";
 import { Tooltips } from "./components/Tooltips";
 import { DemoBanner } from "./components/DemoBanner";
+import { WatcherNotice } from "./components/WatcherNotice";
+import { useWatcherUpdateJobs } from "./lib/watcherUpdates";
 import { isDemoSite } from "./lib/platform";
 import { useGlide } from "./lib/glide";
 import { useRowKeys } from "./lib/rowKeys";
@@ -260,6 +262,7 @@ function MainWindowJobs() {
   useHistoryMigration();
   useGuideTracking();
   useWatchSync();
+  useWatcherUpdateJobs();
   const profilesLoaded = useStore((x) => x.profilesLoaded);
   useSessionRestore(profilesLoaded);
   return null;
@@ -363,6 +366,7 @@ export default function App() {
     <CrashGuard name="Search (⌘K)" layer><CommandMenu /></CrashGuard>
     <CrashGuard name="Right-click menu" layer><ContextMenuHost /></CrashGuard>
     <CrashGuard name="Tooltips" layer><Tooltips /></CrashGuard>
+    {isMainWindow && <CrashGuard name="Server alerts update warning" layer><WatcherNotice /></CrashGuard>}
     {isDemoSite && <DemoBanner />}
     <CrashGuard name="Shortcuts" layer><ShortcutSheet /></CrashGuard>
     <CrashGuard name="Statistics question" layer><StatsPrompt /></CrashGuard>

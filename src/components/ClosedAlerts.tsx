@@ -8,7 +8,7 @@ import { useSettings } from "../lib/settings";
 import { isSsh, SessionState, useStore } from "../store";
 import { confirm } from "./ui";
 
-const ALL_ON = { disk: true, memory: true, load: true, services: true, containers: true, restart: true, certificates: true };
+const ALL_ON = { disk: true, memory: true, load: true, services: true, containers: true, restart: true, certificates: true, backups: true, configs: true };
 
 /**
  * Settings → Monitoring: alerts above come from Orbital, so only while it's

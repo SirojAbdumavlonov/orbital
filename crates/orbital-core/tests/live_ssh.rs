@@ -2473,6 +2473,40 @@ async fn server_alerts_install_check_and_remove() {
     limits.disk_warn = 10.0;
     assert!(matches!(engine.watch_set_limits(&s.id, &limits).await, Err(Error::InvalidInput(_))));
 
+    // After an Orbital update: an older watcher is brought up to date, its
+    // settings kept, with one line in the Activity log; a current one is left alone.
+    root(format!(
+        "sed -i 's/^VERSION = \"{}\"/VERSION = \"1.3.0\"/' /opt/orbital-watch/watch.py",
+        w::VERSION
+    ))
+    .await;
+    assert!(engine.watch_status(&s.id).await.unwrap().update_available);
+    let up = engine.watch_auto_update(&s.id, false).await.unwrap();
+    assert!(up.installed && up.updated && up.error.is_none(), "{up:?}");
+    assert_eq!(up.note, Some(format!("Updated the alert script (1.3.0 → {})", w::VERSION)));
+    let st = engine.watch_status(&s.id).await.unwrap();
+    assert_eq!(st.version.as_deref(), Some(w::VERSION));
+    assert_eq!(st.thresholds.unwrap().disk_warn, 70.0, "the update kept the settings");
+    let again = engine.watch_auto_update(&s.id, true).await.unwrap();
+    assert!(!again.updated && again.note.is_none(), "{again:?}");
+    let missed = engine.watch_update_missed(&s.profile_id, "it needs a password typed in").unwrap();
+    assert!(
+        missed.starts_with("Couldn't open a connection to update the alert script"),
+        "{missed}"
+    );
+    let shown = engine
+        .audit_query(&AuditFilter {
+            hide_routine: true,
+            ..Default::default()
+        })
+        .unwrap();
+    let notes: Vec<_> = shown
+        .iter()
+        .filter(|e| e.action == "alerts.update")
+        .filter_map(|e| e.target.clone())
+        .collect();
+    assert_eq!(notes.len(), 2, "shown in Activity even with routine entries hidden: {notes:?}");
+
     // Pause and resume.
     let st = engine.watch_set_active(&s.id, false).await.unwrap();
     assert!(st.installed && !st.active);

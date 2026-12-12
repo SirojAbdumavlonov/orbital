@@ -6,21 +6,24 @@ import { api, asApiError, NotifyChannel, WatchChecks, WatchSetup, WatchStatus, W
 import { runJob, useRunningJob } from "../lib/jobs";
 import { useRemote } from "../lib/remote";
 import { deliveryView, keyLabel, useWatched, watchActivity, watchedChannel } from "../lib/serverWatch";
+import { useWatcherUpdates } from "../lib/watcherUpdates";
 import { openSetting } from "../lib/settingsSearch";
 import { DEFAULT_THRESHOLDS, useSettings } from "../lib/settings";
 import { SessionState, useStore } from "../store";
 
 const CHECKS: { id: keyof WatchChecks; label: string; hint: string }[] = [
-  { id: "disk", label: "Disks filling up", hint: "every local disk, and running out of file entries" },
+  { id: "disk", label: "Disks filling up or failing", hint: "every local disk, running out of file entries, and SMART health" },
   { id: "memory", label: "Memory running out", hint: "when it stays that way" },
   { id: "load", label: "CPU overloaded", hint: "when it stays that way" },
-  { id: "services", label: "Failed services", hint: "at once" },
-  { id: "containers", label: "Containers in trouble", hint: "restarting, unhealthy or dead" },
+  { id: "services", label: "Services down", hint: "failed (at once), or set to start but not running; a firewall that didn't start" },
+  { id: "containers", label: "Containers in trouble", hint: "restarting, unhealthy, dead, or stopped with an error" },
   { id: "restart", label: "The server restarted", hint: "noticed on its first check after starting" },
   { id: "certificates", label: "HTTPS certificates about to expire", hint: "Let's Encrypt, less than 14 days left" },
+  { id: "backups", label: "Backups that failed", hint: "scheduled in Orbital's Backups tab" },
+  { id: "configs", label: "Web server configs with errors", hint: "nginx, Apache, HAProxy: the next reload would fail" },
 ];
 
-const ALL_ON: WatchChecks = { disk: true, memory: true, load: true, services: true, containers: true, restart: true, certificates: true };
+const ALL_ON: WatchChecks = { disk: true, memory: true, load: true, services: true, containers: true, restart: true, certificates: true, backups: true, configs: true };
 
 const clean = (e: unknown) => asApiError(e).message.replace(/^Invalid input: /, "");
 
@@ -35,7 +38,11 @@ export function ServerAlertsView({ s }: { s: SessionState }) {
   const [editing, setEditing] = useState(false);
   const note = useWatched((w) => w.note);
   useEffect(() => {
-    if (st) note(s.profile.id, watchedChannel(st));
+    if (!st) return;
+    note(s.profile.id, watchedChannel(st));
+    const w = useWatcherUpdates.getState();
+    w.seen(s.profile.id, st.installed ? st.version ?? "unknown" : null);
+    if (!st.installed || !st.updateAvailable) w.notice(s.profile.id, null);
   }, [st, s.profile.id]);
 
   if (error) return <div className="empty"><div><h3>Couldn't read the server alerts' state</h3><p>{error.message}</p><button className="btn" onClick={reload}>Try again</button></div></div>;
@@ -68,7 +75,7 @@ function Setup({ s, st, onDone, onCancel }: { s: SessionState; st: WatchStatus; 
   const { data: all, reload: reloadChannels } = useRemote(() => api.notifyChannels(), []);
   const channels = useMemo(() => (all ?? []).filter((c: NotifyChannel) => c.config.kind === "telegram"), [all]);
   const [channelId, setChannelId] = useState(st.channelId ?? "");
-  const [checks, setChecks] = useState<WatchChecks>(st.checks ?? ALL_ON);
+  const [checks, setChecks] = useState<WatchChecks>({ ...ALL_ON, ...st.checks });
   const [limits, setLimits] = useState<WatchThresholds>(st.thresholds ?? appLimits);
   const [err, setErr] = useState<string | null>(null);
   const [interval, setCheckEvery] = useState(st.interval || 5);

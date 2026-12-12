@@ -1259,7 +1259,9 @@ export interface UpdatesReport {
 
 // ---------- Server alerts (a watcher on the server sends Telegram alerts itself) ----------
 
-export interface WatchChecks { disk: boolean; memory: boolean; load: boolean; services: boolean; containers: boolean; restart: boolean; certificates: boolean }
+export interface WatchChecks { disk: boolean; memory: boolean; load: boolean; services: boolean; containers: boolean; restart: boolean; certificates: boolean; backups: boolean; configs: boolean }
+/** What updating a server's watcher after an Orbital update did (`note` is the Activity log line). */
+export interface WatchAutoUpdate { installed: boolean; updated: boolean; from: string | null; to: string; note: string | null; error: string | null }
 export interface WatchThresholds { diskWarn: number; diskBad: number; memWarn: number; memBad: number; loadWarn: number; loadBad: number }
 /** The bot token comes from the Telegram channel (Settings → Notifications); it goes to the server only. */
 export interface WatchSetup { channelId: string; checks: WatchChecks; thresholds: WatchThresholds ; interval: number }
@@ -1451,6 +1453,11 @@ export const api = {
   watchSetActive: (sessionId: string, on: boolean) => invoke<WatchStatus>("watch_set_active", { sessionId, on }),
   watchUpdate: (sessionId: string, onProgress?: OnProgress) => invoke<WatchStatus>("watch_update", { sessionId, progress: progressChannel(onProgress) }),
   watchRemove: (sessionId: string) => invoke<void>("watch_remove", { sessionId }),
+  /** After an Orbital update: update this server's watcher if it's older; `opened`: Orbital opened the connection for it. */
+  watchAutoUpdate: (sessionId: string, opened: boolean, onProgress?: OnProgress) => invoke<WatchAutoUpdate>("watch_auto_update", { sessionId, opened, progress: progressChannel(onProgress) }),
+  /** No connection could be opened for that update: written to the Activity log; returns the line. */
+  watchUpdateMissed: (profileId: string, reason: string) => invoke<string>("watch_update_missed", { profileId, reason }),
+  watchLatestVersion: () => invoke<string>("watch_latest_version"),
   /** No more messages about one problem (true), or watch it again (false). */
   watchIgnore: (sessionId: string, key: string, ignore: boolean) => invoke<WatchStatus>("watch_ignore", { sessionId, key, ignore }),
   watchSetDaily: (sessionId: string, time: string | null) => invoke<WatchStatus>("watch_set_daily", { sessionId, time }),

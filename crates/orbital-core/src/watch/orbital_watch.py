@@ -37,7 +37,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 
 # Tests point everything at a scratch folder; the installed service never sets this.
 _BASE = os.environ.get("ORBITAL_WATCH_DIR")
@@ -61,12 +61,11 @@ FLAP_EXTRA = 3
 LOG_MAX = 512 * 1024
 CERT_WARN_DAYS = 14
 CERT_BAD_DAYS = 3
-CERT_EVERY = 3600  # expiry is counted in days: once an hour is plenty
 
 # Checks in a row before a problem is reported.
-NEED = {"disk": 2, "inode": 2, "memory": 3, "load": 5, "service": 1, "container": 2, "cert": 1}
+NEED = {"disk": 2, "inode": 2, "memory": 3, "load": 5, "service": 1, "stopped": 2, "firewall": 2, "container": 2, "cert": 1, "backup": 1, "config": 1, "smart": 1}
 
-DEFAULT_CHECKS = {"disk": True, "memory": True, "load": True, "services": True, "containers": True, "restart": True, "certificates": True}
+DEFAULT_CHECKS = {"disk": True, "memory": True, "load": True, "services": True, "containers": True, "restart": True, "certificates": True, "backups": True, "configs": True}
 DEFAULT_THRESHOLDS = {"diskWarn": 85, "diskBad": 95, "memWarn": 90, "memBad": 95, "loadWarn": 1.2, "loadBad": 2.0}
 
 IGNORED_FS = re.compile(r"^(tmpfs|devtmpfs|overlay|squashfs|iso9660|udf|efivarfs|ramfs|nsfs|autofs|proc|sysfs|cgroup2?|fuse\..*)$")
@@ -367,6 +366,8 @@ def container_problems():
             found["container:" + name] = ("bad", "Container %s is unhealthy" % name, "Container " + name)
         elif st == "dead":
             found["container:" + name] = ("bad", "Container %s is dead" % name, "Container " + name)
+    for k, v in crashed_containers().items():
+        found.setdefault(k, v)
     return found, None
 
 
@@ -397,6 +398,226 @@ def cert_problems(at):
     return found, None
 
 
+# ---------------------------------------------------------------- Orbital's tools
+#
+# What Orbital sets up or offers (tools.rs CATALOG, units.rs, backups.rs,
+# agent.rs) is watched too: a service that should run but doesn't, a config
+# that would no longer load, a backup that failed, a container that crashed
+# for good, a firewall that didn't come up, a disk that says it's failing.
+
+# Services Orbital knows (its "+" menu); enabled but not running is a problem.
+# Patterns are fnmatch-style. Oneshot units (ufw, the postgresql wrapper) are
+# left out: "inactive" is normal for them.
+TOOL_UNITS = (
+    "nginx.service", "openresty.service", "apache2.service", "httpd.service", "caddy.service",
+    "haproxy.service", "docker.service", "postgresql@*.service", "mysql.service", "mariadb.service",
+    "mysqld.service", "redis-server.service", "redis.service", "redis-server@*.service", "valkey-server.service",
+    "valkey.service", "mongod.service", "mongodb.service", "ssh.service", "sshd.service", "fail2ban.service",
+    "cron.service", "crond.service", "memcached.service", "supervisor.service", "supervisord.service",
+    "chrony.service", "chronyd.service", "php-fpm.service", "php*-fpm.service", "rabbitmq-server.service", "mosquitto.service",
+    "varnish.service", "squid.service", "netdata.service", "prometheus-node-exporter.service",
+    "node_exporter.service", "orbital-agent.service",
+)
+UNIT_MARK = "# Created by Orbital"  # units.rs MARK: services made in Orbital (New service)
+UNIT_DIR = (_BASE + "/systemd") if _BASE else "/etc/systemd/system"
+BACKUP_SCRIPTS = (_BASE + "/orbital-lib") if _BASE else "/usr/local/lib/orbital"
+BACKUP_DIR = (_BASE + "/backups") if _BASE else "/var/backups/orbital"
+SLOW_EVERY = {"cert": 3600, "smart": 3600, "config": 600}
+# Exit codes of a container someone stopped (docker stop: SIGTERM, then SIGKILL).
+STOP_CODES = (0, 137, 143)
+
+
+def is_tool_unit(name):
+    import fnmatch
+
+    return any(fnmatch.fnmatchcase(name, p) for p in TOOL_UNITS)
+
+
+def orbital_units():
+    """Services made in Orbital (New service): marked in their first lines."""
+    found = []
+    try:
+        names = sorted(os.listdir(UNIT_DIR))
+    except OSError:
+        return found
+    for n in names:
+        if not n.endswith(".service"):
+            continue
+        try:
+            with open(os.path.join(UNIT_DIR, n)) as f:
+                head = f.read(400)
+        except OSError:
+            continue
+        if UNIT_MARK in head:
+            found.append(n)
+    return found
+
+
+def parse_unit_show(out):
+    """`systemctl show -p Id -p ActiveState -p SubState -p Type -p UnitFileState` for
+    several units → the ones enabled but not running. Pure; the selftest feeds it."""
+    found = {}
+    for block in out.strip().split("\n\n"):
+        v = dict(l.split("=", 1) for l in block.splitlines() if "=" in l)
+        unit = v.get("Id", "")
+        if not unit or v.get("UnitFileState") not in ("enabled", "enabled-runtime"):
+            continue
+        if v.get("Type") == "oneshot" or v.get("ActiveState") != "inactive":
+            continue  # running, starting, or failed (told as a failed service)
+        name = unit[:-8] if unit.endswith(".service") else unit
+        found["stopped:" + unit] = ("bad", "%s is set to start with the server but isn't running" % name, name)
+    return found
+
+
+def stopped_services():
+    if not os.path.isdir("/run/systemd/system"):
+        return {}, None
+    code, out = run(["systemctl", "list-unit-files", "--type=service", "--state=enabled", "--no-legend", "--no-pager"])
+    if code != 0:
+        return {}, "systemctl: %s" % (out or "").strip()[:200]
+    units = [l.split()[0] for l in out.splitlines() if l.split() and is_tool_unit(l.split()[0])]
+    units += [u for u in orbital_units() if u not in units]
+    if not units:
+        return {}, None
+    args = ["systemctl", "show", "-p", "Id", "-p", "ActiveState", "-p", "Type", "-p", "UnitFileState", "--no-pager"]
+    code, out = run(args + units[:80])
+    if code != 0:
+        return {}, "systemctl: %s" % (out or "").strip()[:200]
+    return parse_unit_show(out), None
+
+
+def parse_ufw(conf, status):
+    """The firewall is turned on (ENABLED=yes) but isn't filtering. Pure."""
+    on = re.search(r"^\s*ENABLED\s*=\s*yes\s*$", conf, re.M | re.I)
+    if on and "Status: inactive" in status:
+        return {"firewall": ("bad", "The firewall (ufw) is turned on but isn't running: nothing is filtered (sudo ufw enable starts it again)", "Firewall")}
+    return {}
+
+
+def firewall_problem():
+    try:
+        with open("/etc/ufw/ufw.conf") as f:
+            conf = f.read()
+    except OSError:
+        return {}, None
+    code, out = run(["ufw", "status"])
+    if code is None:
+        return {}, None
+    return parse_ufw(conf, out or ""), None
+
+
+def parse_crashed(out):
+    """`docker inspect` lines name<TAB>restart policy<TAB>exit code<TAB>OOM killed for
+    exited containers → those meant to run that stopped with an error. Pure."""
+    found = {}
+    for line in out.splitlines():
+        f = line.split("\t")
+        if len(f) < 4:
+            continue
+        name, policy, code, oom = f[0].lstrip("/"), f[1], f[2], f[3] == "true"
+        try:
+            code = int(code)
+        except ValueError:
+            continue
+        if policy in ("", "no") and not oom:
+            continue  # not meant to keep running: exiting is its business
+        if oom:
+            found["container:" + name] = ("bad", "Container %s stopped: it ran out of memory" % name, "Container " + name)
+        elif code not in STOP_CODES:
+            found["container:" + name] = ("bad", "Container %s stopped with an error (exit code %d)" % (name, code), "Container " + name)
+    return found
+
+
+def crashed_containers():
+    code, ids = run(["docker", "ps", "-a", "-q", "--filter", "status=exited"], timeout=20)
+    if code != 0 or not ids.split():
+        return {}
+    fmt = "{{.Name}}\t{{.HostConfig.RestartPolicy.Name}}\t{{.State.ExitCode}}\t{{.State.OOMKilled}}"
+    code, out = run(["docker", "inspect", "--format", fmt] + ids.split()[:100], timeout=20)
+    return parse_crashed(out) if code == 0 else {}
+
+
+def backup_problems():
+    """Backups scheduled in Orbital (Backups): the last run failed."""
+    found = {}
+    try:
+        names = sorted(os.listdir(BACKUP_SCRIPTS))
+    except OSError:
+        return found, None
+    for n in names:
+        m = re.match(r"^backup-([a-z0-9-]{1,40})\.sh$", n)
+        if not m:
+            continue
+        bid, name, folder = m.group(1), m.group(1), None
+        try:
+            with open(os.path.join(BACKUP_SCRIPTS, n)) as f:
+                head = f.read(4000).splitlines()
+            if len(head) > 1 and head[1].startswith("# orbital-backup "):
+                name = str(json.loads(head[1][len("# orbital-backup "):]).get("name") or bid)[:80]
+            for l in head[:4]:
+                if l.startswith("# orbital-dir "):
+                    folder = l[len("# orbital-dir "):].strip()
+        except (OSError, ValueError):
+            continue
+        log_file = os.path.join(folder or os.path.join(BACKUP_DIR, bid), "backup.log")
+        try:
+            with open(log_file, "rb") as f:
+                f.seek(0, 2)
+                f.seek(max(0, f.tell() - 2000))
+                last = f.read().decode("utf-8", "replace").strip().splitlines()[-1]
+        except (OSError, IndexError):
+            continue
+        parts = last.split(" ", 2)
+        if len(parts) >= 2 and parts[1] == "failed":
+            why = (parts[2] if len(parts) > 2 else "").strip()[:200]
+            found["backup:" + bid] = ("bad", "Backup %s failed%s" % (name, ": " + why if why else ""), "Backup " + name)
+    return found, None
+
+
+# Config tests: the service runs, but its next reload or restart would fail.
+CONFIG_TESTS = (
+    ("nginx", ("nginx.service", "openresty.service"), ["nginx", "-t", "-q"]),
+    ("apache", ("apache2.service", "httpd.service"), ["apachectl", "configtest"]),
+    ("haproxy", ("haproxy.service",), ["haproxy", "-c", "-q", "-f", "/etc/haproxy/haproxy.cfg"]),
+)
+
+
+def config_problems():
+    if not os.path.isdir("/run/systemd/system"):
+        return {}, None
+    found = {}
+    for name, units, test in CONFIG_TESTS:
+        code, out = run(["systemctl", "is-active"] + list(units))
+        if code is None or "active" not in [l.strip() for l in (out or "").splitlines()]:
+            continue
+        code, out = run(test, timeout=20)
+        if code not in (0, None):
+            why = " ".join((out or "").strip().splitlines()[-2:])[:240]
+            found["config:" + name] = ("bad", "The %s configuration has an error: its next reload or restart will fail (%s)" % (name, why), name + " configuration")
+    return found, None
+
+
+def parse_smart(dev, out):
+    """`smartctl -H` says the disk itself expects to fail. Pure."""
+    if re.search(r"self-assessment test result:\s*FAILED|SMART Health Status:\s*(?!OK)\S", out):
+        return {"smart:" + dev: ("bad", "Disk %s reports it is failing (SMART): back up what's on it and plan to replace it" % dev, "Disk health " + dev)}
+    return {}
+
+
+def smart_problems():
+    code, out = run(["smartctl", "--scan"])
+    if code != 0:
+        return {}, None  # not installed, or nothing it can read (virtual disks)
+    found = {}
+    for line in out.splitlines()[:16]:
+        dev = line.split()[0] if line.split() else ""
+        if not dev.startswith("/dev/"):
+            continue
+        _, h = run(["smartctl", "-H", dev], timeout=20)
+        found.update(parse_smart(dev, h or ""))
+    return found, None
+
+
 def collect(cfg, at, skip=()):
     """(problems {key: (level, text, label)}, kinds that couldn't be checked {kind: error}).
     Kinds in `skip` aren't looked at this time."""
@@ -424,8 +645,17 @@ def collect(cfg, at, skip=()):
         guard("service", failed_services)
     if checks.get("containers"):
         guard("container", container_problems)
+    if checks.get("services"):
+        guard("stopped", stopped_services)
+        guard("firewall", firewall_problem)
     if checks.get("certificates") and "cert" not in skip:
         guard("cert", lambda: cert_problems(at))
+    if checks.get("backups"):
+        guard("backup", backup_problems)
+    if checks.get("configs") and "config" not in skip:
+        guard("config", config_problems)
+    if checks.get("disk") and "smart" not in skip:
+        guard("smart", smart_problems)
     if "disk" in errors:
         errors["inode"] = errors["disk"]
     return problems, errors
@@ -722,7 +952,7 @@ class Lock:
         os.close(self.fd)
 
 
-KEY_RE = re.compile(r"^(disk|inode|memory|load|service|container|cert)(:[^\x00-\x1f]{1,200})?$")
+KEY_RE = re.compile(r"^(disk|inode|memory|load|service|stopped|firewall|container|cert|backup|config|smart)(:[^\x00-\x1f]{1,200})?$")
 DAILY_RE = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
 
 
@@ -813,11 +1043,14 @@ def cmd_run():
             state["boot_id"] = boot
         except (OSError, ValueError, IndexError):
             pass
+        # Slow checks (certificates, disk health, config tests) run less often.
         skip = set()
-        if at - state.get("cert_checked", 0) < CERT_EVERY:
-            skip.add("cert")
-        else:
-            state["cert_checked"] = at
+        checked = state.setdefault("slow_checked", {"cert": state.get("cert_checked", 0)})
+        for kind, every in SLOW_EVERY.items():
+            if at - checked.get(kind, 0) < every:
+                skip.add(kind)
+            else:
+                checked[kind] = at
         problems, errors = collect(cfg, at, skip)
         problems = without_ignored(cfg, state, problems)
         for kind, err in errors.items():
@@ -1187,6 +1420,44 @@ def selftest():
     s["keys"]["disk:/"] = {"alerted": "bad", "text": "Disk / is 97% full"}
     s["last_daily"] = "1999-01-01"
     assert "1 open problem:\n\u2022 Disk / is 97% full" in daily_text(dcfg, s, T0)
+
+    # Orbital's tools: enabled services that don't run (not oneshot, not failed).
+    show = "Id=nginx.service\nActiveState=inactive\nType=forking\nUnitFileState=enabled\n\nId=ufw.service\nActiveState=inactive\nType=oneshot\nUnitFileState=enabled\n\nId=redis-server.service\nActiveState=failed\nType=notify\nUnitFileState=enabled\n\nId=mysql.service\nActiveState=inactive\nType=notify\nUnitFileState=disabled\n\nId=myapp.service\nActiveState=active\nType=simple\nUnitFileState=enabled\n"
+    assert list(parse_unit_show(show)) == ["stopped:nginx.service"], parse_unit_show(show)
+    assert is_tool_unit("php8.2-fpm.service") and is_tool_unit("postgresql@16-main.service") and not is_tool_unit("ufw.service")
+    # The firewall: on in its settings but not filtering.
+    assert parse_ufw("ENABLED=yes\n", "Status: inactive\n") and not parse_ufw("ENABLED=no\n", "Status: inactive")
+    assert not parse_ufw("ENABLED=yes\n", "Status: active\n")
+    # Containers meant to run that stopped with an error; someone's docker stop isn't one.
+    crashed = parse_crashed("/api\tunless-stopped\t1\tfalse\n/worker\talways\t137\tfalse\n/job\tno\t2\tfalse\n/cache\tno\t137\ttrue\n")
+    assert sorted(crashed) == ["container:api", "container:cache"] and "exit code 1" in crashed["container:api"][1] and "memory" in crashed["container:cache"][1]
+    # Orbital's scheduled backups: the last run failed.
+    global BACKUP_SCRIPTS, BACKUP_DIR, UNIT_DIR
+    BACKUP_SCRIPTS, BACKUP_DIR, UNIT_DIR = tmp + "/lib", tmp + "/backups", tmp + "/units"
+    for d in (BACKUP_SCRIPTS, BACKUP_DIR + "/site", BACKUP_DIR + "/db", tmp + "/elsewhere", UNIT_DIR):
+        os.makedirs(d)
+    with open(BACKUP_SCRIPTS + "/backup-site.sh", "w") as f:
+        f.write('#!/bin/sh\n# orbital-backup {"id": "site", "name": "Site files"}\n')
+    with open(BACKUP_SCRIPTS + "/backup-db.sh", "w") as f:
+        f.write('#!/bin/sh\n# orbital-backup {"id": "db", "name": "Shop database"}\n# orbital-dir %s/elsewhere\n' % tmp)
+    with open(BACKUP_DIR + "/site/backup.log", "w") as f:
+        f.write("1 failed old\n2 ok /x 10\n")
+    with open(tmp + "/elsewhere/backup.log", "w") as f:
+        f.write("1 ok /x 10\n2 failed pg_dump: connection refused\n")
+    found, _ = backup_problems()
+    assert list(found) == ["backup:db"] and "Shop database failed: pg_dump: connection refused" in found["backup:db"][1], found
+    # Services made in Orbital are found by their mark.
+    with open(UNIT_DIR + "/myapp.service", "w") as f:
+        f.write("# Created by Orbital\n[Unit]\n")
+    with open(UNIT_DIR + "/other.service", "w") as f:
+        f.write("[Unit]\n")
+    assert orbital_units() == ["myapp.service"]
+    # A disk that says it's failing.
+    assert parse_smart("/dev/sda", "SMART overall-health self-assessment test result: FAILED!\n")
+    assert not parse_smart("/dev/sda", "SMART overall-health self-assessment test result: PASSED\n")
+    assert parse_smart("/dev/sdb", "SMART Health Status: FIRMWARE IMPENDING FAILURE\n") and not parse_smart("/dev/sdb", "SMART Health Status: OK\n")
+    for k in ("stopped:nginx.service", "firewall", "backup:db", "config:nginx", "smart:/dev/sda"):
+        assert KEY_RE.match(k), k
 
     print("ok")
     return 0

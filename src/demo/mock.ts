@@ -461,8 +461,15 @@ const stopped = new Set<number>();
 const demoWatch: Record<string, any> = {};
 const nowS = () => Date.now() / 1000;
 const watchLine = (event: string, extra: any = {}, agoS = 0) => JSON.stringify({ time: new Date(Date.now() - agoS * 1000).toISOString().slice(0, 19), event, ...extra });
+const DEMO_WATCHER = "1.4.0";
+/** An Activity line for the alert script's update after an Orbital update. */
+function demoAuditNote(profileId: string, note: string, outcome: string) {
+  const p = profiles.find((x) => x.id === profileId);
+  const seq = Math.max(0, ...audit.map((e) => e.seq)) + 1;
+  (audit as any[]).unshift({ seq, id: `ev-${seq}`, ts: new Date().toISOString(), profileId: p?.id ?? null, server: p ? `${p.username}@${p.host}` : null, actor: "alex", category: "command", action: "alerts.update", target: note, command: null, outcome, exitCode: null, durationMs: 1300, details: null, prevHash: "5be0…", hash: "77a1…" });
+}
 function demoWatchState(sid: string) {
-  const empty = { installed: false, scheduler: null, active: false, lastResult: null, version: null, latestVersion: "1.3.0", interval: 5, updateAvailable: false, server: null, channel: null, channelId: null, checks: null, thresholds: null, ignore: [], daily: null, configError: null, delivery: { state: "ok", reason: null, words: null, since: null, nextTry: null }, outbox: 0, held: 0, dropped: 0, lastRun: null, lastSent: null, now: null, checkErrors: [], problems: [], recent: [], broken: null };
+  const empty = { installed: false, scheduler: null, active: false, lastResult: null, version: null, latestVersion: DEMO_WATCHER, interval: 5, updateAvailable: false, server: null, channel: null, channelId: null, checks: null, thresholds: null, ignore: [], daily: null, configError: null, delivery: { state: "ok", reason: null, words: null, since: null, nextTry: null }, outbox: 0, held: 0, dropped: 0, lastRun: null, lastSent: null, now: null, checkErrors: [], problems: [], recent: [], broken: null };
   if (!demoWatch[sid]) {
     demoWatch[sid] = sid === "s-p2"
       ? { ...empty, installed: true, scheduler: "systemd", active: true, version: "1.3.0", server: "db-primary", channel: "My Telegram", channelId: notifyChannels.find((c) => c.config.kind === "telegram")?.id ?? null, checks: { disk: true, memory: true, load: true, services: true, containers: true, restart: true, certificates: true }, thresholds: { diskWarn: 85, diskBad: 95, memWarn: 90, memBad: 95, loadWarn: 1.2, loadBad: 2 }, delivery: { state: "stopped", reason: "blocked", words: "the bot was blocked in Telegram", since: nowS() - 7200, nextTry: null }, dropped: 3, lastSent: nowS() - 86400 * 2, problems: [{ key: "disk:/var", level: "warn", text: "Disk /var is 88% full (5.8 GB free)", alerted: true }, { key: "cert:old.example.com", level: "warn", text: "Certificate old.example.com expires in 9 days: renewing it seems to fail", alerted: true }],
@@ -471,7 +478,7 @@ function demoWatchState(sid: string) {
   }
   const w = demoWatch[sid];
   if (w.installed && w.active) w.lastRun = nowS() - 20;
-  return { ...w, now: nowS() };
+  return { ...w, latestVersion: DEMO_WATCHER, updateAvailable: w.installed && w.version !== DEMO_WATCHER, now: nowS() };
 }
 
 async function progress(ch: any, events: ([number, any] | [number, "step" | "line", string])[]) {
@@ -1516,7 +1523,22 @@ export function install() {
       }
       case "watch_set_daily": demoWatch[args.sessionId].daily = args.time; demoWatch[args.sessionId].recent.push(watchLine("daily_set", { at: args.time ?? "off" })); return demoWatchState(args.sessionId);
       case "watch_set_active": demoWatch[args.sessionId].active = args.on; return demoWatchState(args.sessionId);
-      case "watch_update": await progress(args.progress, [[0, "step", "Updating the watcher …"], [1200, "step", "Starting the checks …"]]); return demoWatchState(args.sessionId);
+      case "watch_update": await progress(args.progress, [[0, "step", "Updating the watcher …"], [1200, "step", "Starting the checks …"]]); demoWatch[args.sessionId].version = DEMO_WATCHER; return demoWatchState(args.sessionId);
+      case "watch_latest_version": return DEMO_WATCHER;
+      case "watch_auto_update": {
+        const before = demoWatchState(args.sessionId);
+        if (!before.installed || !before.updateAvailable) return { installed: before.installed, updated: false, from: before.version, to: DEMO_WATCHER, note: null, error: null };
+        await progress(args.progress, [[0, "step", "Updating the watcher …"], [1200, "step", "Starting the checks …"]]);
+        demoWatch[args.sessionId].version = DEMO_WATCHER;
+        const note = `${args.opened ? "Opened connection to update" : "Updated"} the alert script (${before.version} → ${DEMO_WATCHER})`;
+        demoAuditNote(String(args.sessionId).split("-")[1], note, "success");
+        return { installed: true, updated: true, from: before.version, to: DEMO_WATCHER, note, error: null };
+      }
+      case "watch_update_missed": {
+        const note = `Couldn't open a connection to update the alert script (${DEMO_WATCHER}): ${args.reason}. It must be updated to apply the changes: connect, then open Server alerts and click Update`;
+        demoAuditNote(args.profileId, note, "failure");
+        return note;
+      }
       case "watch_remove": delete demoWatch[args.sessionId]; demoWatch[args.sessionId] = { ...demoWatchState("none"), installed: false }; return null;
       case "agent_status": return { ...agent, recent: agentLog.map((l) => JSON.stringify(l)) };
       case "agent_check":

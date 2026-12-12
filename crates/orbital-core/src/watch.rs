@@ -3,8 +3,11 @@
 //!
 //! The watcher is `watch/orbital_watch.py`: one file, Python's standard
 //! library only, started once a minute by a systemd timer (or cron where
-//! there's no systemd). It checks disks, memory, load, failed services,
-//! containers, restarts and certificates, reports each problem once (and
+//! there's no systemd). It checks disks (and their SMART health), memory,
+//! load, failed services, services Orbital knows that are enabled but not
+//! running, the firewall, containers (crashed ones too), restarts,
+//! certificates, Orbital's scheduled backups and nginx/Apache/HAProxy
+//! config tests, reports each problem once (and
 //! when it's fixed), and stops sending by itself when Telegram says the bot
 //! was blocked, removed or revoked. Files: `/opt/orbital-watch/watch.py`,
 //! `/etc/orbital-watch/config.json` (root only, holds the bot token),
@@ -19,7 +22,7 @@ use serde::{Deserialize, Serialize};
 
 pub const WATCH_PY: &str = include_str!("watch/orbital_watch.py");
 /// Kept equal to `VERSION` in the script.
-pub const VERSION: &str = "1.3.0";
+pub const VERSION: &str = "1.4.0";
 /// Minutes between checks that can be chosen.
 pub const INTERVALS: [u32; 5] = [1, 2, 5, 10, 15];
 
@@ -38,6 +41,16 @@ pub struct WatchChecks {
     pub containers: bool,
     pub restart: bool,
     pub certificates: bool,
+    /// Orbital's scheduled backups that failed (watchers from before 1.4.0 lack it: on).
+    #[serde(default = "on")]
+    pub backups: bool,
+    /// nginx, Apache and HAProxy configs that would no longer load.
+    #[serde(default = "on")]
+    pub configs: bool,
+}
+
+fn on() -> bool {
+    true
 }
 
 impl Default for WatchChecks {
@@ -50,6 +63,8 @@ impl Default for WatchChecks {
             containers: true,
             restart: true,
             certificates: true,
+            backups: true,
+            configs: true,
         }
     }
 }
@@ -100,9 +115,19 @@ pub fn validate(s: &WatchSetup) -> Result<()> {
     }
     validate_thresholds(&s.thresholds)?;
     let c = &s.checks;
-    if ![c.disk, c.memory, c.load, c.services, c.containers, c.restart, c.certificates]
-        .iter()
-        .any(|x| *x)
+    if ![
+        c.disk,
+        c.memory,
+        c.load,
+        c.services,
+        c.containers,
+        c.restart,
+        c.certificates,
+        c.backups,
+        c.configs,
+    ]
+    .iter()
+    .any(|x| *x)
     {
         return Err(Error::InvalidInput("turn on at least one check".into()));
     }
@@ -200,7 +225,20 @@ pub struct Kept {
 pub fn check_key(key: &str) -> Result<&str> {
     let k = key.trim();
     let (kind, rest) = k.split_once(':').unwrap_or((k, ""));
-    let kinds = ["disk", "inode", "memory", "load", "service", "container", "cert"];
+    let kinds = [
+        "disk",
+        "inode",
+        "memory",
+        "load",
+        "service",
+        "stopped",
+        "firewall",
+        "container",
+        "cert",
+        "backup",
+        "config",
+        "smart",
+    ];
     let ok =
         kinds.contains(&kind) && rest.chars().count() <= 200 && !rest.chars().any(char::is_control) && (k.contains(':') != rest.is_empty());
     if ok {
@@ -542,6 +580,41 @@ pub fn parse_status(out: &str) -> WatchStatus {
     st
 }
 
+/// The Activity log line for an update made because Orbital itself was updated.
+/// `opened`: Orbital opened the connection for it (else the server was already
+/// connected, and the line doesn't mention a connection). Pure; tested.
+pub fn auto_update_note(opened: bool, from: Option<&str>, outcome: std::result::Result<(), &str>) -> String {
+    let versions = format!("{} → {VERSION}", from.unwrap_or("an older version"));
+    match (opened, outcome) {
+        (true, Ok(())) => format!("Opened connection to update the alert script ({versions})"),
+        (false, Ok(())) => format!("Updated the alert script ({versions})"),
+        (true, Err(e)) => format!("Opened connection to update the alert script ({versions}), but the update failed: {e}"),
+        (false, Err(e)) => format!("Couldn't update the alert script ({versions}): {e}"),
+    }
+}
+
+/// The Activity log line when no connection could be opened for the update.
+pub fn missed_note(reason: &str) -> String {
+    let r: String = reason.chars().filter(|c| !c.is_control()).take(300).collect();
+    format!("Couldn't open a connection to update the alert script ({VERSION}): {r}. It must be updated to apply the changes: connect, then open Server alerts and click Update")
+}
+
+/// What `Engine::watch_auto_update` did.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoUpdate {
+    /// The watcher is on this server.
+    pub installed: bool,
+    /// It was outdated and is now this Orbital's version.
+    pub updated: bool,
+    pub from: Option<String>,
+    pub to: String,
+    /// The line written to the Activity log (None when nothing needed doing).
+    pub note: Option<String>,
+    /// Why the update failed (the watcher keeps running its old version).
+    pub error: Option<String>,
+}
+
 /// The test message's answer from the server.
 pub fn parse_test(stdout: &str, stderr: &str) -> Result<bool> {
     let line = stdout.lines().rev().find(|l| l.trim_start().starts_with('{')).unwrap_or("");
@@ -596,6 +669,34 @@ mod tests {
         assert!(WATCH_PY.contains(&format!("VERSION = \"{VERSION}\"")));
     }
 
+    /// Every long-running service in Orbital's "+" menu is watched when it should run but doesn't.
+    #[test]
+    fn the_watcher_knows_every_tool_service() {
+        // Oneshot or timer-driven ones: "inactive" is their normal state.
+        let not_daemons = [
+            "ufw.service",
+            "postgresql.service",
+            "unattended-upgrades.service",
+            "wg-quick@wg0.service",
+        ];
+        let start = WATCH_PY.find("TOOL_UNITS = (").unwrap();
+        let list = &WATCH_PY[start..start + WATCH_PY[start..].find("\n)\n").unwrap()];
+        let patterns: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
+        // fnmatch with at most one '*', as the patterns are written.
+        let matches = |p: &str, u: &str| match p.split_once('*') {
+            Some((a, b)) => u.starts_with(a) && u.ends_with(b) && u.len() >= a.len() + b.len(),
+            None => p == u,
+        };
+        for t in crate::tools::CATALOG {
+            for u in t.units.iter().filter(|u| u.ends_with(".service") && !not_daemons.contains(u)) {
+                assert!(patterns.iter().any(|p| matches(p, u)), "{u} ({}) is missing from TOOL_UNITS", t.id);
+            }
+        }
+        assert!(WATCH_PY.contains(&format!("UNIT_MARK = \"{}\"", crate::units::MARK)));
+        assert!(WATCH_PY.contains(&format!("\"{}\"", crate::backups::BACKUP_DIR)));
+        assert!(WATCH_PY.contains(&format!("\"{}\"", crate::backups::SCRIPT_DIR)));
+    }
+
     #[test]
     fn limits_and_checks_are_validated() {
         assert!(validate(&setup()).is_ok());
@@ -618,6 +719,8 @@ mod tests {
             containers: false,
             restart: false,
             certificates: false,
+            backups: false,
+            configs: false,
         };
         assert!(validate(&s).is_err());
     }
@@ -700,7 +803,7 @@ mod tests {
 @@scheduler systemd
 @@active active
 @@result success
-@@json {"version": "1.3.0", "interval": 5, "server": "web-1", "channel": "My phone", "channelId": "c1", "checks": {"disk": true, "memory": true, "load": false, "services": true, "containers": true, "restart": true, "certificates": true}, "thresholds": {"diskWarn": 85, "diskBad": 95, "memWarn": 90, "memBad": 95, "loadWarn": 1.2, "loadBad": 2.0}, "ignore": ["cert:old.example.com"], "daily": "09:00", "delivery": {"state": "stopped", "reason": "blocked", "words": "the bot was blocked in Telegram", "since": 1800000000.0}, "outbox": 0, "held": 0, "dropped": 2, "lastRun": 1800000100.0, "lastSent": null, "checkErrors": {"container": "docker: Cannot connect to the Docker daemon"}, "problems": [{"key": "disk:/", "level": "bad", "text": "Disk / is 97% full", "alerted": true}], "now": 1800000130.0}
+@@json {"version": "1.4.0", "interval": 5, "server": "web-1", "channel": "My phone", "channelId": "c1", "checks": {"disk": true, "memory": true, "load": false, "services": true, "containers": true, "restart": true, "certificates": true}, "thresholds": {"diskWarn": 85, "diskBad": 95, "memWarn": 90, "memBad": 95, "loadWarn": 1.2, "loadBad": 2.0}, "ignore": ["cert:old.example.com"], "daily": "09:00", "delivery": {"state": "stopped", "reason": "blocked", "words": "the bot was blocked in Telegram", "since": 1800000000.0}, "outbox": 0, "held": 0, "dropped": 2, "lastRun": 1800000100.0, "lastSent": null, "checkErrors": {"container": "docker: Cannot connect to the Docker daemon"}, "problems": [{"key": "disk:/", "level": "bad", "text": "Disk / is 97% full", "alerted": true}], "now": 1800000130.0}
 @@log {"time": "2026-12-02T10:00:00", "event": "stopped", "reason": "blocked"}
 "#;
         let st = parse_status(out);
@@ -730,6 +833,26 @@ mod tests {
         assert!(!none.installed && none.broken.is_none());
         let failing = parse_status("@@installed\n@@result exit-code\n");
         assert_eq!(failing.last_result.as_deref(), Some("exit-code"));
+    }
+
+    #[test]
+    fn auto_update_notes_mention_a_connection_only_when_one_was_opened() {
+        assert_eq!(
+            auto_update_note(true, Some("1.3.0"), Ok(())),
+            format!("Opened connection to update the alert script (1.3.0 → {VERSION})")
+        );
+        let here = auto_update_note(false, Some("1.3.0"), Ok(()));
+        assert!(
+            here.starts_with("Updated the alert script") && !here.contains("connection"),
+            "{here}"
+        );
+        assert!(auto_update_note(true, None, Err("no python3")).ends_with("but the update failed: no python3"));
+        assert!(auto_update_note(false, Some("1.2.0"), Err("x")).starts_with("Couldn't update the alert script (1.2.0"));
+        let missed = missed_note("needs a password\nnow");
+        assert!(
+            missed.contains("needs a passwordnow") && missed.contains("must be updated"),
+            "{missed}"
+        );
     }
 
     #[test]

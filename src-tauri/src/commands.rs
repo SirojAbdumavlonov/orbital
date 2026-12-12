@@ -1752,6 +1752,29 @@ pub async fn watch_update(engine: Eng<'_>, session_id: String, progress: Channel
     progress::run_job(progress.id(), sink(progress), engine.watch_update(&session_id)).await
 }
 
+/// After an Orbital update: bring this server's watcher up to date if it's older (logged in Activity).
+#[tauri::command]
+pub async fn watch_auto_update(
+    engine: Eng<'_>,
+    session_id: String,
+    opened: bool,
+    progress: Channel<ProgressEvent>,
+) -> R<orbital_core::watch::AutoUpdate> {
+    progress::run_job(progress.id(), sink(progress), engine.watch_auto_update(&session_id, opened)).await
+}
+
+/// The watcher version this Orbital installs (servers running another one get updated).
+#[tauri::command]
+pub fn watch_latest_version() -> &'static str {
+    orbital_core::watch::VERSION
+}
+
+/// No connection could be opened to update a server's watcher: logged in Activity.
+#[tauri::command]
+pub fn watch_update_missed(engine: Eng, profile_id: String, reason: String) -> R<String> {
+    engine.watch_update_missed(&profile_id, &reason)
+}
+
 #[tauri::command]
 pub async fn watch_ignore(engine: Eng<'_>, session_id: String, key: String, ignore: bool) -> R<orbital_core::watch::WatchStatus> {
     engine.watch_ignore(&session_id, &key, ignore).await
