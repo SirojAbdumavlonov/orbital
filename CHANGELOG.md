@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 1.24.0 (2026-12-12)
+
 - **Undo in Activity**: recent service start/stop/enable/disable, container start/stop/pause and firewall on/off entries get a button that does the opposite, after saying in plain words what it will do. Restarts, deletions and anything about ssh itself have no undo.
 - **Interrupted downloads continue**: a download that was stopped or failed carries on from where it ended if the file on the server hasn't changed; a changed file starts over.
 - **Drag files onto a server**: drag a file or folder from the Files list onto another server in the sidebar to send it there.
