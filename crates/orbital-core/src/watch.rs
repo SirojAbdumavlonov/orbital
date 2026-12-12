@@ -679,8 +679,9 @@ mod tests {
             "unattended-upgrades.service",
             "wg-quick@wg0.service",
         ];
-        let start = WATCH_PY.find("TOOL_UNITS = (").unwrap();
-        let list = &WATCH_PY[start..start + WATCH_PY[start..].find("\n)\n").unwrap()];
+        let py = WATCH_PY.replace("\r\n", "\n");
+        let start = py.find("TOOL_UNITS = (").unwrap();
+        let list = &py[start..start + py[start..].find("\n)\n").unwrap()];
         let patterns: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
         // fnmatch with at most one '*', as the patterns are written.
         let matches = |p: &str, u: &str| match p.split_once('*') {
