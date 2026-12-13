@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 1.27.2 (2026-12-13)
+
 - **Light with many servers**: a server you have left for a minute takes its header and Files page down (open files, edits, folders and filters are kept, and terminals stay alive), so 100 connected servers draw about 6,800 elements instead of 116,000 and use about a tenth of the memory and a quarter of the script time. Coming back to a server rebuilds the page at once.
 
 ## 1.27.1 (2026-12-13)
