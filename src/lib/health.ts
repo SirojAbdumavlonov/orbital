@@ -100,13 +100,16 @@ export function useFailedPolling() {
     void tick();
     const t = setInterval(tick, FAILED_EVERY_MS);
     // A newly connected server is checked soon, not a minute later.
+    // Servers connecting one after another (restoring a session) share one check, not one each.
     let count = Object.keys(useStore.getState().sessions).length;
+    let soon: number | undefined;
     const unsub = useStore.subscribe((st) => {
       const n = Object.keys(st.sessions).length;
-      if (n > count) setTimeout(tick, 3000);
+      if (n > count) { clearTimeout(soon); soon = window.setTimeout(tick, 3000); }
       count = n;
     });
     return () => {
+      clearTimeout(soon);
       stop = true;
       clearInterval(t);
       unsub();

@@ -1,7 +1,7 @@
 import { closing } from "./lib/closing";
 import { ShortcutSheet } from "./components/Shortcuts";
 import { ArrowLeft, PanelRightClose } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { Modal } from "./components/ui";
 import { useNavigationGestures } from "./lib/navigation";
 import { CommandMenu } from "./components/CommandMenu";
@@ -82,6 +82,7 @@ const HandbookView = lazyView(() => import("./views/HandbookView").then((m) => m
 const HelpView = lazyView(() => import("./views/HelpView").then((m) => m.HelpView));
 const KernelView = lazyView(() => import("./views/KernelView").then((m) => m.KernelView));
 const KnownHostsView = lazyView(() => import("./views/KnownHostsView").then((m) => m.KnownHostsView));
+const RequestsView = lazyView(() => import("./views/RequestsView").then((m) => m.RequestsView));
 const LoginsView = lazyView(() => import("./views/LoginsView").then((m) => m.LoginsView));
 const MonitorView = lazyView(() => import("./views/MonitorView").then((m) => m.MonitorView));
 const NetworkView = lazyView(() => import("./views/NetworkView").then((m) => m.NetworkView));
@@ -165,6 +166,7 @@ const TOOL_VIEWS: Record<string, (p: { s: SessionState }) => JSX.Element> = {
   notes: NotesView,
   stacks: StacksView,
   logins: LoginsView,
+  requests: RequestsView,
 };
 
 const EDITS_KEPT = "Files you have open keep their unsaved edits.";
@@ -222,9 +224,25 @@ function ReconnectPrompt() {
 }
 
 /** One mounted workspace per open server. Files and terminals stay alive when hidden. */
-function Workspace({ s, visible }: { s: SessionState; visible: boolean }) {
+/**
+ * A hidden workspace doesn't need to redraw for each metrics sample: with many
+ * servers connected, that was every sample of every server redrawing every page.
+ * It catches up when it is shown (the flip re-renders it).
+ */
+const Workspace = memo(WorkspaceBody, (a, b) => {
+  if (a.visible !== b.visible) return false;
+  if (a.s === b.s) return true;
+  if (b.visible) return false;
+  for (const k of Object.keys(b.s) as (keyof SessionState)[]) if (k !== "metrics" && a.s[k] !== b.s[k]) return false;
+  return true;
+});
+
+function WorkspaceBody({ s, visible }: { s: SessionState; visible: boolean }) {
   useMetricsPoller(s, visible);
   const tabPaneHidden = usePanes((p) => paneHidden(p, s.tab));
+  // Leaving a tab (or this server) closes its side panel; it opens again when something is picked.
+  // (Files keeps its editor: the open files live there.)
+  useEffect(() => { const tab = s.tab; return () => { if (tab !== "files") usePanes.getState().hide(tab); }; }, [s.tab, visible]);
   // Whether this tab has a right-hand pane to hide (some tool tabs are one page).
   const ref = useRef<HTMLDivElement>(null);
   const [hasPane, setHasPane] = useState(false);
@@ -324,6 +342,7 @@ export default function App() {
     return () => window.removeEventListener("keydown", keys);
   }, []);
 
+  useEffect(() => { const key = globalView ? `page:${globalView}` : null; return () => { if (key) usePanes.getState().hide(key); }; }, [globalView]);
   const pagePaneHidden = usePanes((p) => !!globalView && paneHidden(p, `page:${globalView}`));
   const explaining = useExplain((x) => !!x.subject);
   const showWorkspace = !globalView && active;

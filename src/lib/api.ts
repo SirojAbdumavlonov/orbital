@@ -651,6 +651,10 @@ export interface MovePreview { plan: MovePlan; clashes: { noDocker: boolean; nam
 export interface LoginSession { user: string; tty: string; from: string; when: string }
 export interface Count { key: string; count: number }
 export interface LoginsReport { now: LoginSession[]; recent: LoginSession[]; failed: number; topAddresses: Count[]; topUsers: Count[]; source: string }
+export interface TrafficRequest { time: string; ts: number | null; ip: string; user: string; host: string; method: string; path: string; protocol: string; status: number; bytes: number; referer: string; agent: string; source: string; raw: string }
+export interface TrafficConnection { local: string; localPort: number; remote: string; remotePort: number; direction: "in" | "out"; process: string; name: string; loopback: boolean }
+export interface TrafficSource { path: string; host: string; lines: number }
+export interface TrafficReport { requests: TrafficRequest[]; connections: TrafficConnection[]; sources: TrafficSource[]; truncated: boolean }
 export type SearchSource = "journal" | "files";
 export interface LogSearch { hits: { file: string; line: string }[]; truncated: boolean; total: number }
 
@@ -1677,6 +1681,7 @@ export const api = {
   metrics: (sessionId: string) => invoke<Metrics>("metrics", { sessionId }),
   stacks: (sessionId: string) => invoke<Stack[]>("stacks", { sessionId }),
   logins: (sessionId: string) => invoke<LoginsReport>("logins", { sessionId }),
+  traffic: (sessionId: string) => invoke<TrafficReport>("traffic", { sessionId }),
   searchLogs: (sessionId: string, term: string, hours: number, source: SearchSource) => invoke<LogSearch>("search_logs", { sessionId, term, hours, source }),
   /** A new stack in /opt/stacks/<name>/compose.yaml (checked by docker compose config); deployed with `deploy`. */
   createStack: (sessionId: string, name: string, content: string, deploy: boolean, onProgress?: OnProgress) =>

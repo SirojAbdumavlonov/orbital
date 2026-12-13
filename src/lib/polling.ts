@@ -5,9 +5,10 @@ import { useEffect, useRef } from "react";
  * in view, 30 s for the others, and 60 s for all while the window is hidden
  * (still fresh enough for health alerts, which need numbers under 3 min old). Pure; tested.
  */
-export function metricsDelay(inView: boolean, windowHidden: boolean, refreshSecs: number): number {
+export function metricsDelay(inView: boolean, windowHidden: boolean, refreshSecs: number, servers = 1): number {
   if (windowHidden) return 60_000;
-  return inView ? Math.max(1, refreshSecs) * 1000 : 30_000;
+  // With many servers open, the ones out of view are read less often (still well inside health alerts' 3 minutes).
+  return inView ? Math.max(1, refreshSecs) * 1000 : servers > 8 ? 60_000 : 30_000;
 }
 
 /** Whether a poll paused while the window was hidden should run at once on return. Pure; tested. */

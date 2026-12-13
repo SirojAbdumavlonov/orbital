@@ -3206,6 +3206,13 @@ impl Engine {
         Ok(crate::logins::parse(&o.stdout))
     }
 
+    /// Requests from the web servers' access logs and the open TCP connections (read-only).
+    pub async fn traffic(&self, sid: &str) -> Result<crate::traffic::TrafficReport> {
+        let s = self.session(sid).await?;
+        let (o, _) = s.exec_inspect(crate::traffic::SCRIPT).await?;
+        Ok(crate::traffic::parse(&o.stdout))
+    }
+
     /// A fixed-string, case-insensitive search through the journal or /var/log.
     pub async fn search_logs(
         &self,

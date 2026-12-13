@@ -81,6 +81,7 @@ pub mod terminal;
 pub mod timers;
 pub mod tlsinspect;
 pub mod tools;
+pub mod traffic;
 pub mod tunnels;
 pub mod units;
 pub mod updates;

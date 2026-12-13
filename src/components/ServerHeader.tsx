@@ -1,5 +1,5 @@
 import { closing } from "../lib/closing";
-import { AppWindow, Archive, History, DatabaseZap, BellRing, X as CloseIcon, Unplug, Bot, Layers, LogIn, NotebookPen, HardDrive, PackageCheck, Stethoscope, ArrowLeftRight, Rocket, ScrollText, Users as UsersIcon, KeyRound, Radar, Download, ListTree, PackageSearch, Settings2, ShieldHalf } from "lucide-react";
+import { AppWindow, Archive, History, DatabaseZap, BellRing, X as CloseIcon, Unplug, Bot, Layers, LogIn, NotebookPen, HardDrive, PackageCheck, Stethoscope, ArrowLeftRight, Rocket, ScrollText, Users as UsersIcon, KeyRound, Radar, Download, ListTree, PackageSearch, Settings2, ShieldHalf, Waypoints } from "lucide-react";
 import { AREAS, Area, areaOfCategory, suggestTools, TOOL_AREA } from "../lib/toolAreas";
 import { moveInGrid } from "../lib/gridKeys";
 import { useFailed } from "../lib/health";
@@ -47,6 +47,7 @@ const BUILTIN: Record<string, { name: string; hint: string; icon: typeof Gauge }
   logs: { name: "Logs", hint: "Follow a log live, or find a word or error in the journal and /var/log", icon: ScrollText },
   tunnels: { name: "Port forwarding", hint: "Use a server port (or a container on 127.0.0.1) at localhost here", icon: ArrowLeftRight },
   ports: { name: "Open ports", hint: "What listens where, and who can reach it", icon: Cable },
+  requests: { name: "Requests", hint: "Who is asking this server for what: web requests by site and address, and its open connections", icon: Waypoints },
   logins: { name: "Logins", hint: "Who is signed in, recent sign-ins and failed SSH attempts (ban attackers)", icon: LogIn },
   stacks: { name: "Compose stacks", hint: "Docker Compose projects: create, deploy, pull and redeploy, logs", icon: Layers },
   notes: { name: "Notes", hint: "Your notes about this server: what runs where, how to deploy, who to call", icon: NotebookPen },
@@ -266,7 +267,7 @@ export function useMetricsPoller(s: SessionState, visible: boolean) {
           return;
         }
       }
-      if (!stop) timer = window.setTimeout(tick, metricsDelay(visible, document.visibilityState === "hidden", useSettings.getState().refreshSecs));
+      if (!stop) timer = window.setTimeout(tick, metricsDelay(visible, document.visibilityState === "hidden", useSettings.getState().refreshSecs, Object.keys(useStore.getState().sessions).length));
     };
     tick();
     // Back from a hidden window: fresh numbers now, not after the slow wait.

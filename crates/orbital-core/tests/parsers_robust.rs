@@ -207,6 +207,17 @@ fn parsers_never_panic_on_odd_output() {
         ("limits::parse_dropin", Box::new(|s| drop(limits::parse_dropin(s)))),
         ("logs::parse_files", Box::new(|s| drop(logs::parse_files(s)))),
         ("migrate::parse_preflight", Box::new(|s| drop(migrate::parse_preflight(s)))),
+        ("traffic::parse_line", Box::new(|s| drop(traffic::parse_line(s, "f", "h")))),
+        (
+            "traffic::parse",
+            Box::new(|s| {
+                drop(traffic::parse(s));
+                drop(traffic::parse(&format!(
+                    "@@token t\n@@t file f\n{s}\n@@t conns\n{s}\n@@t nginx\n{s}"
+                )));
+            }),
+        ),
+        ("traffic::parse_time", Box::new(|s| { let _ = traffic::parse_time(s); })),
         ("keyaudit::parse", Box::new(|s| drop(keyaudit::parse(s)))),
         (
             "databases::parse_list",

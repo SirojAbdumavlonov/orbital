@@ -373,6 +373,7 @@ pub fn run() {
             commands::add_swap,
             commands::stacks,
             commands::logins,
+            commands::traffic,
             commands::key_audit,
             commands::remove_user_key,
             commands::package_holds,

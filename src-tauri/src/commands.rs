@@ -365,6 +365,11 @@ pub async fn net_info(engine: Eng<'_>, session_id: String) -> R<orbital_core::ne
 }
 
 #[tauri::command]
+pub async fn traffic(engine: Eng<'_>, session_id: String) -> R<orbital_core::traffic::TrafficReport> {
+    engine.traffic(&session_id).await
+}
+
+#[tauri::command]
 pub async fn logins(engine: Eng<'_>, session_id: String) -> R<orbital_core::logins::LoginsReport> {
     engine.logins(&session_id).await
 }

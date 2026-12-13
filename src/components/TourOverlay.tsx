@@ -46,15 +46,35 @@ export function TourOverlay() {
     let alive = true;
     const find = FINDERS[step.target];
     const started = Date.now();
+    // A control that is still sliding or fading in is not ringed until it has held
+    // still for a few frames (or 700 ms passed), then the ring follows it every frame.
+    let stillSince = 0;
+    let last = "";
+    let shown = false;
+    let foundAt = 0;
+    let lastEl: Element | null = null;
     const tick = () => {
       if (!alive) return;
       const el = find();
-      if (el) {
-        el.scrollIntoView({ block: "nearest" });
-        const r = el.getBoundingClientRect();
+      const r = el?.getBoundingClientRect();
+      if (el && r && r.width > 0 && r.height > 0) {
+        // A different element (the finder matched another one first) starts the wait over.
+        if (el !== lastEl) { lastEl = el; foundAt = Date.now(); stillSince = foundAt; shown = false; }
+        if (!shown) el.scrollIntoView({ block: "nearest" });
         const next = { x: r.left, y: r.top, w: r.width, h: r.height };
-        setBox((b) => (b && b.x === next.x && b.y === next.y && b.w === next.w && b.h === next.h ? b : next));
-        setMissing(false);
+        const sig = `${next.x}|${next.y}|${next.w}|${next.h}`;
+        // Still sliding or fading in (the control or a dialog around it)? Then it isn't there yet.
+        const animating = document.getAnimations().some((a) => {
+          const t = (a.effect as KeyframeEffect | null)?.target;
+          return a.playState === "running" && !!t && t.contains(el) && !t.closest(".tour");
+        });
+        if (sig !== last || animating) stillSince = Date.now();
+        last = sig;
+        if (shown || Date.now() - stillSince >= 200 || Date.now() - foundAt > 900) {
+          shown = true;
+          setBox((b) => (b && b.x === next.x && b.y === next.y && b.w === next.w && b.h === next.h ? b : next));
+          setMissing(false);
+        }
       } else if (Date.now() - started > 2000) {
         setBox(null);
         setMissing(true);

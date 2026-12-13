@@ -1878,7 +1878,7 @@ body.file-dragging { user-select: none; cursor: grabbing; }
 
 /* Guided tours: a ring around the real control, a card that explains it */
 .tour { position: fixed; inset: 0; z-index: 9000; pointer-events: none; }
-.tour-ring { position: fixed; border-radius: 10px; border: 2px solid var(--amber); box-shadow: 0 0 0 9999px rgba(8, 11, 18, 0.58); transition: left var(--dur) var(--ease-out), top var(--dur) var(--ease-out), width var(--dur) var(--ease-out), height var(--dur) var(--ease-out); }
+.tour-ring { position: fixed; border-radius: 10px; border: 2px solid var(--amber); box-shadow: 0 0 0 9999px rgba(8, 11, 18, 0.58) }
 .tour-dim { position: fixed; inset: 0; background: rgba(8, 11, 18, 0.58); }
 .tour-card { position: fixed; width: 340px; pointer-events: auto; display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border-radius: var(--radius-m); background: var(--slate-3); border: 1px solid var(--line); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45); outline: none; }
 .tour-card p { margin: 0; color: var(--ink-2); font-size: 13px; line-height: 1.5; }
@@ -1899,3 +1899,11 @@ body.file-dragging { user-select: none; cursor: grabbing; }
 .tool-hintbar { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--slate-2); color: var(--ink-2); font-size: 12.5px; }
 .tool-hintbar svg:first-child { color: var(--accent-text); flex: none; }
 .tool-hintbar span { flex: 1; min-width: 0; }
+.req-filters { flex-wrap: wrap; row-gap: 6px; }
+.req-filters .input { height: 28px; }
+.req-filters select.input { max-width: 200px; }
+.req-top { padding: 10px 16px 0; font-size: 12.5px; }
+.req-top .chip { margin: 2px 4px 2px 0; }
+.req-table .req-path { max-width: 0; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.req-note { padding: 8px 16px 16px; font-size: 12px; line-height: 1.5; }
+.req-raw { white-space: pre-wrap; word-break: break-all; font-size: 12px; background: var(--slate-3); border: 1px solid var(--line); border-radius: var(--radius-s, 6px); padding: 8px 10px; margin: 0 0 8px; }

@@ -11,7 +11,11 @@ const profiles: any[] = [
   { id: "p2", name: "db-primary", host: "10.0.4.21", port: 22, username: "ops", authMethod: "key", keyPath: "~/.ssh/id_ed25519", sudoMode: "noPassword", groupName: "Production", color: "#8fb4ff", initialPath: null, jumpProfileId: "p1", protocol: "sftp", region: null, pathStyle: false, createdAt: "2026-10-01T10:00:00Z", lastConnectedAt: "2026-11-12T08:00:00Z" },
   { id: "p3", name: "staging", host: "staging.example.dev", port: 2222, username: "alex", authMethod: "password", keyPath: null, sudoMode: "auto", groupName: "Staging", color: null, initialPath: null, jumpProfileId: null, protocol: "sftp", region: null, pathStyle: false, createdAt: "2026-10-01T10:00:00Z", lastConnectedAt: null },
 ];
-const trusted = new Set(["p1", "p2"]);
+// Many servers for profiling: localStorage orbital.demoServers = "40" adds that many copies of db-primary.
+for (let i = 0; i < Math.min(200, Number(localStorage.getItem("orbital.demoServers")) || 0); i++) {
+  profiles.push({ ...profiles.find((x) => x.id === "p2"), id: `p${100 + i}`, name: `load-${String(i + 1).padStart(2, "0")}`, host: `198.51.100.${(i % 250) + 1}`, groupName: "Load test", jumpProfileId: null });
+}
+const trusted = new Set(["p1", "p2", ...profiles.filter((x) => x.id.startsWith("p1") && x.id.length > 2).map((x) => x.id)]);
 
 // Snippets: saved commands; runs answer with plausible output per server.
 let snippetList: any[] = [];
@@ -1241,6 +1245,36 @@ export function install() {
         };
       }
       case "stacks": return demoStacks.map((x) => ({ ...x }));
+      case "traffic": {
+        const now = Math.floor(Date.now() / 1000);
+        const ips = ["198.51.100.23", "203.0.113.77", "192.0.2.41", "198.51.100.9", "203.0.113.5"];
+        const hostsList = ["shop.example.com", "api.example.com", "blog.example.com", ""];
+        const paths = ["/", "/api/v1/orders", "/login", "/static/app.js", "/boaform/admin/login.asp", "/.env", "/wp-login.php", "/health", "/products?page=2"];
+        const agents = ["Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 Safari/605.1.15", "curl/8.4.0", "Mozilla/5.0 (compatible; Googlebot/2.1)", "python-requests/2.31"];
+        const requests = Array.from({ length: 160 }, (_, i) => {
+          const host = hostsList[i % 4];
+          const path = paths[(i * 7) % paths.length];
+          const bad = path.includes("boaform") || path === "/.env" || path === "/wp-login.php";
+          const status = bad ? (host ? 404 : 502) : i % 23 === 0 ? 500 : i % 11 === 0 ? 304 : 200;
+          const ts = now - i * 37;
+          const method = path === "/login" || path === "/api/v1/orders" ? "POST" : "GET";
+          const agent = agents[i % agents.length];
+          const ip = ips[(i * 3) % ips.length];
+          const time = new Date(ts * 1000).toUTCString().slice(5, 25).replace(/ /g, "/").replace(/\/(\d\d:)/, ":$1") + " +0000";
+          return { time, ts, ip, user: "", host, method, path, protocol: "HTTP/1.1", status, bytes: bad ? 166 : 400 + ((i * 977) % 90000), referer: i % 5 === 0 ? "https://www.example.org/" : "", agent, source: host ? `/var/log/nginx/${host}.access.log` : "/var/log/nginx/access.log", raw: `${ip} - - [${time}] "${method} ${path} HTTP/1.1" ${status} 512 "-" "${agent}"` };
+        });
+        return {
+          requests, truncated: false,
+          sources: [{ path: "/var/log/nginx/access.log", host: "", lines: 40 }, { path: "/var/log/nginx/shop.example.com.access.log", host: "shop.example.com", lines: 40 }],
+          connections: [
+            { local: "10.0.4.21", localPort: 443, remote: "198.51.100.23", remotePort: 51514, direction: "in", process: "nginx", name: "", loopback: false },
+            { local: "10.0.4.21", localPort: 22, remote: "203.0.113.5", remotePort: 50022, direction: "in", process: "sshd", name: "office.example.org", loopback: false },
+            { local: "10.0.4.21", localPort: 40222, remote: "192.0.2.80", remotePort: 443, direction: "out", process: "docker", name: "registry.example.net", loopback: false },
+            { local: "10.0.4.21", localPort: 38100, remote: "198.51.100.200", remotePort: 5432, direction: "out", process: "app", name: "db.example.com", loopback: false },
+            { local: "127.0.0.1", localPort: 5432, remote: "127.0.0.1", remotePort: 41000, direction: "in", process: "postgres", name: "", loopback: true },
+          ],
+        };
+      }
       case "logins": return {
         now: [{ user: "deploy", tty: "pts/0", from: "203.0.113.5", when: "2026-11-25 09:12" }],
         recent: [

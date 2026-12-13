@@ -3165,6 +3165,32 @@ async fn app_installs_privately_with_secrets_only_in_env() {
         .unwrap();
 }
 
+/// The Requests tab reads a real server: our own SSH sign-in is an incoming connection,
+/// and every request read from a log has an address and a status.
+#[tokio::test]
+async fn traffic_lists_connections_and_reads_access_logs() {
+    let Some(e) = env() else { return };
+    let Some(key) = e.key.clone() else { return };
+    let engine = engine();
+    let p = engine.create_profile(profile(&e, AuthMethod::Key, Some(key))).unwrap();
+    let a = connect(&engine, &p.id, None).await;
+    let r = engine.traffic(&a.id).await.unwrap();
+    // `ss` is missing on very small images: only then may the list be empty.
+    let has_ss = engine
+        .run_command(&a.id, "command -v ss >/dev/null && echo yes", false)
+        .await
+        .unwrap()
+        .stdout
+        .contains("yes");
+    if has_ss {
+        assert!(
+            r.connections.iter().any(|c| c.direction == "in"),
+            "our own SSH connection is an incoming one"
+        );
+    }
+    assert!(r.requests.iter().all(|q| !q.ip.is_empty() && (100..=599).contains(&q.status)));
+}
+
 /// Logins and log search read a real server: the test's own SSH sign-in is
 /// among the recent ones, and a search finds a line written to the journal.
 #[tokio::test]

@@ -6,6 +6,8 @@ describe("metrics polling", () => {
     expect(metricsDelay(true, false, 3)).toBe(3000);
     expect(metricsDelay(false, false, 3)).toBe(30_000);
     expect(metricsDelay(true, false, 0)).toBe(1000);
+    expect(metricsDelay(false, false, 3, 20)).toBe(60_000);
+    expect(metricsDelay(true, false, 3, 20)).toBe(3000);
   });
   it("slows down while the window is hidden, still under the 3 min health alerts need", () => {
     expect(metricsDelay(true, true, 2)).toBe(60_000);
