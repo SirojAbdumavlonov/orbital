@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { TrafficConnection, TrafficRequest } from "./api";
 import { asCurl, filterConnections, filterRequests, NO_FILTER, tally, UNKNOWN_HOST } from "./requestFilter";
 
-const r = (o: Partial<TrafficRequest>): TrafficRequest => ({ time: "", ts: 1000, ip: "203.0.113.9", user: "", host: "a.example.com", method: "GET", path: "/", protocol: "HTTP/1.1", status: 200, bytes: 1, referer: "", agent: "", source: "f", raw: "", ...o });
+const r = (o: Partial<TrafficRequest>): TrafficRequest => ({ time: "", ts: 1000, ip: "203.0.113.9", user: "", host: "a.example.com", method: "GET", path: "/", protocol: "HTTP/1.1", status: 200, bytes: 1, referer: "", agent: "", durationMs: null, upstream: "", upstreamStatus: "", source: "f", raw: "", ...o });
 const list = [r({}), r({ ip: "198.51.100.2", host: "", status: 502, path: "/boaform/x" }), r({ host: "b.example.com", method: "POST", status: 404, ts: 10 })];
 
 describe("request filters", () => {

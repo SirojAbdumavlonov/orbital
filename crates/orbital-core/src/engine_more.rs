@@ -30,6 +30,61 @@ pub struct ConnectionTest {
 }
 
 impl Engine {
+    /// Turns on nginx's extra access log with the site name (Requests tab). Only Orbital's own
+    /// conf.d file is written; nginx -t checks it, and it is removed again if nginx refuses it.
+    pub async fn enable_request_logging(&self, sid: &str) -> Result<()> {
+        let s = self.session(sid).await?;
+        let o = self
+            .system_exec_quiet(&s, "nginx.sitelog", "on", &crate::traffic::enable_site_log_script(), SHORT)
+            .await?;
+        self.sitelog_result(o)
+    }
+
+    pub async fn disable_request_logging(&self, sid: &str) -> Result<()> {
+        let s = self.session(sid).await?;
+        let o = self
+            .system_exec_quiet(&s, "nginx.sitelog", "off", crate::traffic::DISABLE_SITE_LOG_SCRIPT, SHORT)
+            .await?;
+        self.sitelog_result(o)
+    }
+
+    fn sitelog_result(&self, o: ExecOutput) -> Result<()> {
+        if o.ok() {
+            return Ok(());
+        }
+        let text = o.stderr.trim().to_string();
+        match o.exit_code {
+            3..=8 if !text.is_empty() => Err(Error::InvalidInput(text)),
+            code => Err(Error::Remote {
+                code,
+                stderr: o.combined().trim().to_string(),
+            }),
+        }
+    }
+
+    /// Watches the names in HTTPS handshakes and HTTP requests on ports 443 and 80 for a while (tcpdump, root).
+    /// Only the names, directions and addresses are kept: no payload beyond the Host header and request line.
+    pub async fn capture_domains(&self, sid: &str, seconds: u32) -> Result<crate::traffic::CaptureReport> {
+        let secs = seconds.clamp(crate::traffic::MIN_CAPTURE, crate::traffic::MAX_CAPTURE);
+        let s = self.session(sid).await?;
+        let script = crate::traffic::capture_script(secs);
+        let timeout = std::time::Duration::from_secs(u64::from(secs) + 30);
+        let o = self
+            .system_exec_quiet(&s, "traffic.capture", &format!("{secs}s"), &script, timeout)
+            .await?;
+        if !o.ok() {
+            let text = o.stderr.trim().to_string();
+            return Err(match o.exit_code {
+                3 if !text.is_empty() => Error::InvalidInput(text),
+                code => Error::Remote {
+                    code,
+                    stderr: o.combined().trim().to_string(),
+                },
+            });
+        }
+        Ok(crate::traffic::parse_capture(&o.stdout, secs))
+    }
+
     // ---------- Docker images and volumes ----------
 
     pub async fn docker_storage(&self, sid: &str) -> Result<Storage> {

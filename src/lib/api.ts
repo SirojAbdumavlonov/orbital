@@ -651,10 +651,12 @@ export interface MovePreview { plan: MovePlan; clashes: { noDocker: boolean; nam
 export interface LoginSession { user: string; tty: string; from: string; when: string }
 export interface Count { key: string; count: number }
 export interface LoginsReport { now: LoginSession[]; recent: LoginSession[]; failed: number; topAddresses: Count[]; topUsers: Count[]; source: string }
-export interface TrafficRequest { time: string; ts: number | null; ip: string; user: string; host: string; method: string; path: string; protocol: string; status: number; bytes: number; referer: string; agent: string; source: string; raw: string }
+export interface TrafficRequest { time: string; ts: number | null; ip: string; user: string; host: string; method: string; path: string; protocol: string; status: number; bytes: number; referer: string; agent: string; durationMs: number | null; upstream: string; upstreamStatus: string; source: string; raw: string }
 export interface TrafficConnection { local: string; localPort: number; remote: string; remotePort: number; direction: "in" | "out"; process: string; name: string; loopback: boolean }
 export interface TrafficSource { path: string; host: string; lines: number }
-export interface TrafficReport { requests: TrafficRequest[]; connections: TrafficConnection[]; sources: TrafficSource[]; truncated: boolean }
+export interface TrafficReport { requests: TrafficRequest[]; connections: TrafficConnection[]; sources: TrafficSource[]; truncated: boolean; nginx: boolean; siteLogging: boolean }
+export interface SeenName { name: string; kind: "tls" | "http"; direction: "in" | "out"; count: number; addresses: string[]; sample: string; last: number | null }
+export interface CaptureReport { names: SeenName[]; packets: number; seconds: number; problem: string }
 export type SearchSource = "journal" | "files";
 export interface LogSearch { hits: { file: string; line: string }[]; truncated: boolean; total: number }
 
@@ -1682,6 +1684,9 @@ export const api = {
   stacks: (sessionId: string) => invoke<Stack[]>("stacks", { sessionId }),
   logins: (sessionId: string) => invoke<LoginsReport>("logins", { sessionId }),
   traffic: (sessionId: string) => invoke<TrafficReport>("traffic", { sessionId }),
+  enableRequestLogging: (sessionId: string) => invoke<void>("enable_request_logging", { sessionId }),
+  disableRequestLogging: (sessionId: string) => invoke<void>("disable_request_logging", { sessionId }),
+  captureDomains: (sessionId: string, seconds: number, onProgress?: OnProgress) => invoke<CaptureReport>("capture_domains", { sessionId, seconds, progress: progressChannel(onProgress) }),
   searchLogs: (sessionId: string, term: string, hours: number, source: SearchSource) => invoke<LogSearch>("search_logs", { sessionId, term, hours, source }),
   /** A new stack in /opt/stacks/<name>/compose.yaml (checked by docker compose config); deployed with `deploy`. */
   createStack: (sessionId: string, name: string, content: string, deploy: boolean, onProgress?: OnProgress) =>

@@ -1,8 +1,9 @@
-import { ArrowDownLeft, ArrowUpRight, Copy, Globe, RefreshCw, Search } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, Copy, Globe, Radio, RefreshCw, Search, Square } from "lucide-react";
 import { useMemo, useState } from "react";
 import { PaneClose } from "../components/PaneClose";
 import { DrawerClose, Skeleton } from "../components/ui";
-import { api, TrafficConnection, TrafficReport, TrafficRequest } from "../lib/api";
+import { api, asApiError, CaptureReport, SeenName, TrafficConnection, TrafficReport, TrafficRequest } from "../lib/api";
+import { runJob, stopJob, useRunningJob } from "../lib/jobs";
 import { bytes } from "../lib/format";
 import { useKept } from "../lib/kept";
 import { useRemote } from "../lib/remote";
@@ -21,7 +22,7 @@ const when = (r: TrafficRequest) => (r.ts != null ? new Date(r.ts * 1000).toLoca
 
 export function RequestsView({ s }: { s: SessionState }) {
   const sid = s.info.id;
-  const [mode, setMode] = useKept<"in" | "conns">(`${sid}:requests:mode`, "in");
+  const [mode, setMode] = useKept<"in" | "conns" | "names">(`${sid}:requests:mode`, "in");
   const { data, error, loading, reload } = useRemote<TrafficReport>(() => api.traffic(sid), [sid]);
   return (
     <div className="view">
@@ -29,19 +30,19 @@ export function RequestsView({ s }: { s: SessionState }) {
         <div className="segmented">
           <button className={mode === "in" ? "on" : ""} onClick={() => setMode("in")}>Web requests{data ? ` · ${data.requests.length}` : ""}</button>
           <button className={mode === "conns" ? "on" : ""} onClick={() => setMode("conns")}>Connections{data ? ` · ${data.connections.length}` : ""}</button>
+          <button className={mode === "names" ? "on" : ""} onClick={() => setMode("names")}>Domains seen</button>
         </div>
         <span className="faint" style={{ fontSize: 12.5 }}>What reaches {s.profile.name}, and what it reaches out to.</span>
         <span className="spacer" />
         <button className="icon-btn" aria-label="Refresh" onClick={() => void reload()}><RefreshCw size={14} className={loading ? "spin" : ""} /></button>
       </div>
       {error && <div className="alert" style={{ margin: 16 }}>{error.message}</div>}
-      {!data && !error && <Skeleton />}
-      {data && (mode === "in" ? <Incoming sid={sid} data={data} /> : <Connections data={data} />)}
+      {mode === "names" ? <Names sid={sid} /> : !data && !error ? <Skeleton /> : data && (mode === "in" ? <Incoming sid={sid} data={data} reload={reload} /> : <Connections data={data} />)}
     </div>
   );
 }
 
-function Incoming({ sid, data }: { sid: string; data: TrafficReport }) {
+function Incoming({ sid, data, reload }: { sid: string; data: TrafficReport; reload: () => Promise<void> | void }) {
   const toast = useStore((x) => x.toast);
   const [f, setF] = useKept<RequestFilter>(`${sid}:requests:filter`, NO_FILTER);
   const [sel, setSel] = useState<TrafficRequest | null>(null);
@@ -52,6 +53,20 @@ function Incoming({ sid, data }: { sid: string; data: TrafficReport }) {
   const ips = useMemo(() => tally(shown, (r) => r.ip).slice(0, 8), [shown]);
   const methods = useMemo(() => tally(data.requests, (r) => r.method).filter((m) => m.key), [data.requests]);
   const filtered = JSON.stringify(f) !== JSON.stringify(NO_FILTER);
+  const [busy, setBusy] = useState(false);
+  const noSite = data.requests.filter((r) => !r.host).length;
+  async function siteLogging(on: boolean) {
+    setBusy(true);
+    try {
+      await (on ? api.enableRequestLogging(sid) : api.disableRequestLogging(sid));
+      toast({ kind: "success", title: on ? "nginx now logs the site name" : "Site name logging is off", body: on ? "New requests show their site; earlier ones keep what their log said." : undefined });
+      await reload();
+    } catch (e) {
+      toast({ kind: "error", title: on ? "Couldn't turn it on" : "Couldn't turn it off", body: asApiError(e).message });
+    } finally {
+      setBusy(false);
+    }
+  }
   const copy = (text: string, what: string) => navigator.clipboard.writeText(text).then(() => toast({ kind: "success", title: `${what} copied` }), () => toast({ kind: "error", title: "Couldn't copy" }));
 
   if (data.sources.length === 0) {
@@ -64,6 +79,15 @@ function Incoming({ sid, data }: { sid: string; data: TrafficReport }) {
   }
   return (
     <>
+      {data.nginx && !data.siteLogging && noSite > 0 && (
+        <div className="notice req-banner">
+          <span><b>{noSite} of these requests don't say which site they were for.</b> Orbital can make nginx also write a log with the site name, how long it took and which backend answered. It adds one file of its own in /etc/nginx/conf.d, checks nginx first, and undoes it if nginx refuses. Only new requests get the names.</span>
+          <button className="btn primary" disabled={busy} onClick={() => void siteLogging(true)}>{busy ? "Working…" : "Log the site name"}</button>
+        </div>
+      )}
+      {data.siteLogging && (
+        <div className="req-banner-slim faint">nginx is also writing Orbital's log with site names, timings and backends. <button className="link" disabled={busy} onClick={() => void siteLogging(false)}>Turn it off</button></div>
+      )}
       <div className="toolbar view-toolbar req-filters">
         <select className="input" aria-label="Site" value={f.host} onChange={(e) => set({ host: e.target.value })}>
           <option value="">All sites ({data.requests.length})</option>
@@ -132,6 +156,8 @@ function Incoming({ sid, data }: { sid: string; data: TrafficReport }) {
             <dl className="kv">
               <dt>Status</dt><dd className="mono">{sel.status} ({statusClass(sel.status)})</dd>
               <dt>Size</dt><dd>{bytes(sel.bytes)} ({sel.bytes} bytes)</dd>
+              {sel.durationMs != null && <><dt>Took</dt><dd>{sel.durationMs} ms</dd></>}
+              {sel.upstream && <><dt>Backend</dt><dd className="mono">{sel.upstream}{sel.upstreamStatus ? ` answered ${sel.upstreamStatus}` : ""}</dd></>}
               <dt>Time</dt><dd>{sel.time}</dd>
               <dt>Logged in</dt><dd className="mono">{sel.source}</dd>
             </dl>
@@ -186,6 +212,72 @@ function Connections({ data }: { data: TrafficReport }) {
           </tbody>
         </table>
         <p className="faint req-note">Open TCP connections now. Names come from the server's reverse DNS lookup (many addresses have none). Programs are shown only when Orbital can use sudo here.</p>
+      </div>
+    </>
+  );
+}
+
+const SECONDS = [15, 30, 60, 120];
+
+/** Domains seen on the wire for a short while: HTTPS server names and HTTP Host headers, in and out (tcpdump). */
+function Names({ sid }: { sid: string }) {
+  const [secs, setSecs] = useKept(`${sid}:requests:secs`, 30);
+  const [result, setResult] = useKept<CaptureReport | null>(`${sid}:requests:names`, null);
+  const [dir, setDir] = useKept<"" | "in" | "out">(`${sid}:requests:namesDir`, "");
+  const [q, setQ] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const job = useRunningJob(`capture:${sid}`);
+  async function start() {
+    setError(null);
+    try {
+      setResult(await runJob((p) => api.captureDomains(sid, secs, p), { key: `capture:${sid}`, title: `Watching domains for ${secs} s`, sid, done: (r) => `${r.names.length} domains seen` }));
+    } catch (e) {
+      const m = asApiError(e).message;
+      if (!/cancel/i.test(m)) setError(m);
+    }
+  }
+  const shown = (result?.names ?? []).filter((n: SeenName) => (!dir || n.direction === dir) && (!q.trim() || `${n.name} ${n.addresses.join(" ")} ${n.sample}`.toLowerCase().includes(q.trim().toLowerCase())));
+  return (
+    <>
+      <div className="toolbar view-toolbar req-filters">
+        <select className="input" aria-label="How long" value={secs} disabled={!!job} onChange={(e) => setSecs(Number(e.target.value))}>{SECONDS.map((n) => <option key={n} value={n}>Watch for {n} s</option>)}</select>
+        {job ? <button className="btn" onClick={() => stopJob(job)}><Square size={13} /> Stop</button> : <button className="btn primary" onClick={() => void start()}><Radio size={13} /> Watch now</button>}
+        {job && <span className="faint">Listening… ({job.title})</span>}
+        <div className="segmented" aria-label="Direction">
+          {([["", "All"], ["in", "Asked of this server"], ["out", "Asked by this server"]] as const).map(([v, l]) => <button key={v} className={dir === v ? "on" : ""} onClick={() => setDir(v)}>{l}</button>)}
+        </div>
+        <div className="search"><Search size={14} /><input className="input" placeholder="Domain, address or path" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+        <span className="spacer" />
+        {result && <span className="faint">{shown.length} domains · {result.packets} requests in {result.seconds} s</span>}
+      </div>
+      <div className="scroll">
+        {error && <div className="alert" style={{ margin: 16 }}>{error}</div>}
+        {result?.problem && <div className="alert" style={{ margin: 16 }}>{result.problem}</div>}
+        {!result && !error && (
+          <div className="empty"><div>
+            <h3>See which domains this server talks to</h3>
+            <p>For a short time, Orbital listens (with tcpdump, as root) for the name in each new HTTPS connection and the Host of each plain HTTP request, on ports 443 and 80. That shows which domains visitors ask your sites for and which domains your programs call out to. Nothing else is read or kept: no page contents, no headers beyond the name. It needs tcpdump and sudo on the server.</p>
+          </div></div>
+        )}
+        {result && (
+          <table className="table req-table">
+            <thead><tr><th></th><th>Domain</th><th>Type</th><th className="num">Requests</th><th>{dir === "out" ? "Sent to" : dir === "in" ? "Came from" : "Address"}</th><th>Example</th></tr></thead>
+            <tbody>
+              {shown.length === 0 && <tr><td colSpan={6} className="faint">{result.names.length ? "Nothing matches." : `No new HTTPS or HTTP connections in ${result.seconds} s. Try a longer time.`}</td></tr>}
+              {shown.map((n, i) => (
+                <tr key={i}>
+                  <td title={n.direction === "in" ? "Asked of this server" : "Asked by this server"}>{n.direction === "in" ? <ArrowDownLeft size={14} /> : <ArrowUpRight size={14} />}</td>
+                  <td className="mono">{n.name}</td>
+                  <td className="faint">{n.kind === "tls" ? "HTTPS" : "HTTP"}</td>
+                  <td className="num">{n.count}</td>
+                  <td className="mono muted">{n.addresses.join(", ")}</td>
+                  <td className="mono faint req-path">{n.sample}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <p className="faint req-note">IPv4 only. Only connections that start while watching are seen, and a visitor's HTTPS request shows as one handshake however many pages they load; the Web requests view counts every request. The name is what the client asked for, so a program that connects without a name isn't listed.</p>
       </div>
     </>
   );

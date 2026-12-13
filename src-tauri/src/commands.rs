@@ -365,6 +365,26 @@ pub async fn net_info(engine: Eng<'_>, session_id: String) -> R<orbital_core::ne
 }
 
 #[tauri::command]
+pub async fn enable_request_logging(engine: Eng<'_>, session_id: String) -> R<()> {
+    engine.enable_request_logging(&session_id).await
+}
+
+#[tauri::command]
+pub async fn disable_request_logging(engine: Eng<'_>, session_id: String) -> R<()> {
+    engine.disable_request_logging(&session_id).await
+}
+
+#[tauri::command]
+pub async fn capture_domains(
+    engine: Eng<'_>,
+    session_id: String,
+    seconds: u32,
+    progress: Channel<ProgressEvent>,
+) -> R<orbital_core::traffic::CaptureReport> {
+    progress::run_job(progress.id(), sink(progress), engine.capture_domains(&session_id, seconds)).await
+}
+
+#[tauri::command]
 pub async fn traffic(engine: Eng<'_>, session_id: String) -> R<orbital_core::traffic::TrafficReport> {
     engine.traffic(&session_id).await
 }

@@ -34,6 +34,11 @@ pub struct Request {
     pub bytes: u64,
     pub referer: String,
     pub agent: String,
+    /// Milliseconds nginx took (only in Orbital's own request log).
+    pub duration_ms: Option<u64>,
+    /// The backend nginx passed the request to ("127.0.0.1:4280"), and what it answered (only in Orbital's own log).
+    pub upstream: String,
+    pub upstream_status: String,
     /// The log file, or "container:NAME".
     pub source: String,
     pub raw: String,
@@ -73,6 +78,10 @@ pub struct TrafficReport {
     pub sources: Vec<Source>,
     /// More lines were read than are kept.
     pub truncated: bool,
+    /// nginx is installed here.
+    pub nginx: bool,
+    /// Orbital's own nginx log (with the site name, time and backend) is switched on.
+    pub site_logging: bool,
 }
 
 pub const SCRIPT: &str = r#"export LC_ALL=C
@@ -93,6 +102,9 @@ if command -v nginx >/dev/null 2>&1; then
   echo "@@$T nginx"
   nginx -T 2>/dev/null | grep -E '^[[:space:]]*(server[[:space:]]*\{|server_name[[:space:]]|access_log[[:space:]])'
 fi
+echo "@@$T site"
+command -v nginx >/dev/null 2>&1 && echo nginx
+[ -f /etc/nginx/conf.d/orbital-requests.conf ] && echo on
 echo "@@$T listen"
 ss -H -tln 2>/dev/null
 echo "@@$T conns"
@@ -194,7 +206,8 @@ pub fn parse_line(line: &str, source: &str, default_host: &str) -> Option<Reques
         r.split_once(char::is_whitespace).map(|x| x.1).unwrap_or("")
     };
     let (referer, after_ref) = quoted(after_bytes).unwrap_or_default();
-    let (agent, _) = quoted(after_ref).unwrap_or_default();
+    let (agent, after_agent) = quoted(after_ref).unwrap_or_default();
+    let (duration_ms, upstream, upstream_status) = extras(after_agent);
     let mut parts = request.splitn(3, ' ');
     let (method, path, protocol) = match (parts.next(), parts.next(), parts.next()) {
         (Some(m), Some(p), Some(v)) if !m.is_empty() && m.chars().all(|c| c.is_ascii_uppercase()) => {
@@ -224,9 +237,32 @@ pub fn parse_line(line: &str, source: &str, default_host: &str) -> Option<Reques
         bytes,
         referer: if referer == "-" { String::new() } else { referer },
         agent: if agent == "-" { String::new() } else { agent },
+        duration_ms,
+        upstream,
+        upstream_status,
         source: source.to_string(),
         raw: line.chars().take(2000).collect(),
     })
+}
+
+/// `rt=0.004 ua="127.0.0.1:4280" us="502"` at the end of a line of Orbital's own nginx log.
+fn extras(rest: &str) -> (Option<u64>, String, String) {
+    let duration = rest
+        .split_whitespace()
+        .find_map(|t| t.strip_prefix("rt="))
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v >= 0.0 && *v < 1e7)
+        .map(|v| (v * 1000.0).round() as u64);
+    let field = |key: &str| -> String {
+        let Some(i) = rest.find(key) else { return String::new() };
+        let v = rest[i + key.len()..].split('"').next().unwrap_or("").trim();
+        if v == "-" {
+            String::new()
+        } else {
+            v.chars().take(120).collect()
+        }
+    };
+    (duration, field("ua=\""), field("us=\""))
 }
 
 /// A site name from a log file name: "example.com.access.log", "example.com_access.log", "example.com-access.log".
@@ -360,13 +396,14 @@ pub fn parse(out: &str) -> TrafficReport {
         None,
         File,
         Nginx,
+        Site,
         Listen,
         Conns,
         Dns,
     }
     let mut sec = Sec::None;
     let mut files: Vec<(String, Vec<String>)> = vec![];
-    let (mut nginx, mut listen, mut conns, mut dns) = (String::new(), String::new(), String::new(), String::new());
+    let (mut nginx, mut listen, mut conns, mut dns, mut site) = (String::new(), String::new(), String::new(), String::new(), String::new());
     for l in lines {
         if let Some(cmd) = l.strip_prefix(&marker) {
             sec = match cmd.split_once(' ') {
@@ -380,6 +417,7 @@ pub fn parse(out: &str) -> TrafficReport {
                     Sec::File
                 }
                 None if cmd == "nginx" => Sec::Nginx,
+                None if cmd == "site" => Sec::Site,
                 None if cmd == "listen" => Sec::Listen,
                 None if cmd == "conns" => Sec::Conns,
                 None if cmd == "dns" => Sec::Dns,
@@ -397,6 +435,7 @@ pub fn parse(out: &str) -> TrafficReport {
                 nginx.push_str(l);
                 nginx.push('\n');
             }
+            Sec::Site => site.push_str(l.trim()),
             Sec::Listen => {
                 listen.push_str(l);
                 listen.push('\n');
@@ -430,6 +469,17 @@ pub fn parse(out: &str) -> TrafficReport {
             lines: n,
         });
     }
+    // Orbital's own log repeats what the server's usual log holds, with the site name added: keep that copy.
+    let own: HashSet<(Option<i64>, String, String, String, u16, u64)> = requests
+        .iter()
+        .filter(|r| r.source.ends_with(SITE_LOG_NAME))
+        .map(|r| (r.ts, r.ip.clone(), r.method.clone(), r.path.clone(), r.status, r.bytes))
+        .collect();
+    if !own.is_empty() {
+        requests.retain(|r| {
+            r.source.ends_with(SITE_LOG_NAME) || !own.contains(&(r.ts, r.ip.clone(), r.method.clone(), r.path.clone(), r.status, r.bytes))
+        });
+    }
     requests.sort_by_key(|r| std::cmp::Reverse(r.ts));
     let truncated = requests.len() > MAX_REQUESTS;
     requests.truncate(MAX_REQUESTS);
@@ -438,6 +488,287 @@ pub fn parse(out: &str) -> TrafficReport {
         connections: parse_connections(&listen, &conns, &dns),
         sources,
         truncated,
+        nginx: site.contains("nginx"),
+        site_logging: site.ends_with("on"),
+    }
+}
+
+pub const SITE_LOG_NAME: &str = "orbital-requests.log";
+const MARK: &str = "# Written by Orbital (Requests tab).";
+
+/// nginx writes one more access log with the site name (`$host`), the time taken and
+/// the backend's answer. It sits in its own conf.d file; sites with an `access_log` of
+/// their own keep writing only there (their file name or server block already says which site).
+pub fn site_log_conf() -> String {
+    format!(
+        "{MARK}\n# Delete this file (or use Requests > Turn off) to stop it.\nlog_format orbital_requests '$host $remote_addr - $remote_user [$time_local] \"$request\" $status $body_bytes_sent \"$http_referer\" \"$http_user_agent\" rt=$request_time ua=\"$upstream_addr\" us=\"$upstream_status\"';\naccess_log /var/log/nginx/{SITE_LOG_NAME} orbital_requests;\n"
+    )
+}
+
+/// Switches the log on: only into our own file, `nginx -t` before and after, our file removed again if nginx refuses it.
+pub fn enable_site_log_script() -> String {
+    format!(
+        r#"export LC_ALL=C
+F=/etc/nginx/conf.d/orbital-requests.conf
+command -v nginx >/dev/null 2>&1 || {{ echo "nginx isn't installed here" >&2; exit 3; }}
+nginx -T 2>/dev/null | grep -Eq 'include[[:space:]]+/etc/nginx/conf\.d/\*\.conf' || {{ echo "nginx doesn't read /etc/nginx/conf.d here, so Orbital can't add its log file" >&2; exit 4; }}
+if [ -e "$F" ] && ! head -n 1 "$F" | grep -q 'Written by Orbital'; then echo "$F exists and isn't Orbital's" >&2; exit 5; fi
+nginx -t >/dev/null 2>&1 || {{ echo "nginx's configuration already has errors: fix them first" >&2; exit 6; }}
+cat > "$F" <<'ORBITAL_EOF'
+{conf}ORBITAL_EOF
+if ! nginx -t >/dev/null 2>&1; then rm -f "$F"; echo "nginx refused the new log file; nothing was changed" >&2; exit 7; fi
+(nginx -s reload 2>/dev/null || systemctl reload nginx 2>/dev/null) || {{ rm -f "$F"; nginx -s reload 2>/dev/null; echo "nginx couldn't reload; the log file was removed" >&2; exit 8; }}
+echo done"#,
+        conf = site_log_conf()
+    )
+}
+
+pub const DISABLE_SITE_LOG_SCRIPT: &str = r#"export LC_ALL=C
+F=/etc/nginx/conf.d/orbital-requests.conf
+[ -e "$F" ] || { echo done; exit 0; }
+if ! head -n 1 "$F" | grep -q 'Written by Orbital'; then echo "$F isn't Orbital's: not removed" >&2; exit 5; fi
+rm -f "$F"
+nginx -t >/dev/null 2>&1 || { echo "nginx's configuration has errors (not caused by this)" >&2; exit 6; }
+(nginx -s reload 2>/dev/null || systemctl reload nginx 2>/dev/null)
+echo done"#;
+
+// ---------- watching names (tcpdump) ----------
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SeenName {
+    /// The domain: the TLS server name (SNI) or the HTTP `Host` header.
+    pub name: String,
+    /// "tls" (HTTPS handshake) or "http".
+    pub kind: String,
+    /// "in": asked of a port on this server; "out": this server asked someone else.
+    pub direction: String,
+    pub count: u32,
+    /// A few of the addresses it was sent to (outgoing) or came from (incoming).
+    pub addresses: Vec<String>,
+    /// For plain HTTP: the first request line seen ("GET /path").
+    pub sample: String,
+    pub last: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptureReport {
+    pub names: Vec<SeenName>,
+    /// HTTPS handshakes and HTTP requests counted.
+    pub packets: u32,
+    pub seconds: u32,
+    /// What tcpdump said when it couldn't run ("" if it ran).
+    pub problem: String,
+}
+
+pub const MIN_CAPTURE: u32 = 5;
+pub const MAX_CAPTURE: u32 = 120;
+
+/// Records only the first packet of HTTPS connections (the TLS ClientHello holds the site's name) and
+/// plain HTTP requests on ports 443 and 80 (IPv4), for `secs` seconds, and prints the capture as hex.
+pub fn capture_script(secs: u32) -> String {
+    let secs = secs.clamp(MIN_CAPTURE, MAX_CAPTURE);
+    format!(
+        r#"export LC_ALL=C
+command -v tcpdump >/dev/null 2>&1 || {{ echo "tcpdump isn't installed on this server (for example: sudo apt install tcpdump)" >&2; exit 3; }}
+E=$(mktemp 2>/dev/null || echo /tmp/orbital-tcpdump.$$)
+echo "@@local"
+ip -o addr show 2>/dev/null | awk '{{print $4}}' | sed 's#/.*##'
+echo "@@pcap"
+timeout {secs} tcpdump -i any -nn -s 700 -c 6000 -U -w - 'ip and tcp and (dst port 443 or dst port 80) and ((tcp[((tcp[12:1] & 0xf0) >> 2):1] = 0x16 and tcp[((tcp[12:1] & 0xf0) >> 2)+5:1] = 0x01) or tcp[((tcp[12:1] & 0xf0) >> 2):4] = 0x47455420 or tcp[((tcp[12:1] & 0xf0) >> 2):4] = 0x504f5354 or tcp[((tcp[12:1] & 0xf0) >> 2):4] = 0x48454144)' 2>"$E" | od -An -v -tx1 | tr -d ' 
+'
+echo
+echo "@@err"
+head -n 3 "$E" 2>/dev/null
+rm -f "$E"
+true"#
+    )
+}
+
+fn hex_bytes(h: &str) -> Vec<u8> {
+    let b = h.as_bytes();
+    let val = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
+    b.windows(2).step_by(2).filter_map(|p| Some(val(p[0])? << 4 | val(p[1])?)).collect()
+}
+
+fn be16(p: &[u8], i: usize) -> Option<usize> {
+    Some((*p.get(i)? as usize) << 8 | *p.get(i + 1)? as usize)
+}
+
+fn valid_name(n: &str) -> bool {
+    !n.is_empty() && n.len() <= 253 && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_') && n.contains('.')
+}
+
+/// The server name in a TLS ClientHello (the start of a TCP payload), if there is one.
+pub fn tls_server_name(p: &[u8]) -> Option<String> {
+    if *p.first()? != 0x16 || *p.get(5)? != 1 {
+        return None;
+    }
+    let mut i = 5 + 4 + 2 + 32;
+    i += 1 + *p.get(i)? as usize; // session id
+    i += 2 + be16(p, i)?; // cipher suites
+    i += 1 + *p.get(i)? as usize; // compression
+    let end = (i + 2 + be16(p, i)?).min(p.len());
+    i += 2;
+    while i + 4 <= end {
+        let ty = be16(p, i)?;
+        let len = be16(p, i + 2)?;
+        if ty == 0 {
+            // server_name_list: list length (2), name type (1), name length (2), name
+            let nl = be16(p, i + 7)?;
+            let name = p.get(i + 9..i + 9 + nl)?;
+            let name = std::str::from_utf8(name).ok()?.to_ascii_lowercase();
+            return valid_name(&name).then_some(name);
+        }
+        i += 4 + len;
+    }
+    None
+}
+
+/// `Host` and the request line of a plain HTTP request.
+pub fn http_host(p: &[u8]) -> Option<(String, String)> {
+    let text = String::from_utf8_lossy(p.get(..p.len().min(700))?);
+    let first = text.lines().next()?.trim().to_string();
+    let host = text
+        .lines()
+        .find_map(|l| l.strip_prefix("Host:").or_else(|| l.strip_prefix("host:")))?
+        .trim()
+        .to_ascii_lowercase();
+    let host = host
+        .rsplit_once(':')
+        .filter(|(_, p)| p.chars().all(|c| c.is_ascii_digit()))
+        .map(|x| x.0.to_string())
+        .unwrap_or(host);
+    valid_name(&host).then_some((host, first.chars().take(120).collect()))
+}
+
+/// Reads a classic pcap file (as tcpdump -w writes it) and counts the names in it.
+pub fn parse_pcap(data: &[u8], local: &HashSet<String>) -> (Vec<SeenName>, u32) {
+    if data.len() < 24 {
+        return (vec![], 0);
+    }
+    let (big, ok) = match data[..4] {
+        [0xa1, 0xb2, 0xc3, 0xd4] | [0xa1, 0xb2, 0x3c, 0x4d] => (true, true),
+        [0xd4, 0xc3, 0xb2, 0xa1] | [0x4d, 0x3c, 0xb2, 0xa1] => (false, true),
+        _ => (false, false),
+    };
+    if !ok {
+        return (vec![], 0);
+    }
+    let u32at = |i: usize| -> Option<u32> {
+        let b: [u8; 4] = data.get(i..i + 4)?.try_into().ok()?;
+        Some(if big { u32::from_be_bytes(b) } else { u32::from_le_bytes(b) })
+    };
+    let link = u32at(20).unwrap_or(0);
+    let l2 = match link {
+        1 => 14,
+        113 => 16,
+        276 => 20,
+        101 | 12 | 228 => 0,
+        _ => return (vec![], 0),
+    };
+    let mut seen: HashMap<(String, String, String), SeenName> = HashMap::new();
+    let mut total = 0u32;
+    let mut pos = 24;
+    while let (Some(ts), Some(incl)) = (u32at(pos), u32at(pos + 8)) {
+        let start = pos + 16;
+        let Some(pkt) = data.get(start..start.saturating_add(incl as usize)) else {
+            break;
+        };
+        pos = start + incl as usize;
+        let Some(ip) = pkt.get(l2..) else { continue };
+        if ip.first().map(|b| b >> 4) != Some(4) {
+            continue;
+        }
+        let ihl = (ip[0] & 0x0f) as usize * 4;
+        if ip.len() < ihl + 20 || ip[9] != 6 || ihl < 20 {
+            continue;
+        }
+        let addr = |o: usize| format!("{}.{}.{}.{}", ip[o], ip[o + 1], ip[o + 2], ip[o + 3]);
+        let (src, dst) = (addr(12), addr(16));
+        let tcp = &ip[ihl..];
+        let off = (tcp[12] >> 4) as usize * 4;
+        let Some(payload) = tcp.get(off..) else { continue };
+        if payload.is_empty() {
+            continue;
+        }
+        let dport = be16(tcp, 2).unwrap_or(0);
+        let (name, kind, sample) = if dport == 443 {
+            match tls_server_name(payload) {
+                Some(n) => (n, "tls", String::new()),
+                None => continue,
+            }
+        } else {
+            match http_host(payload) {
+                Some((h, line)) => (h, "http", line),
+                None => continue,
+            }
+        };
+        let incoming = local.contains(&dst);
+        let direction = if incoming { "in" } else { "out" };
+        let other = if incoming { src } else { dst };
+        total += 1;
+        let e = seen
+            .entry((name.clone(), kind.to_string(), direction.to_string()))
+            .or_insert_with(|| SeenName {
+                name,
+                kind: kind.to_string(),
+                direction: direction.to_string(),
+                count: 0,
+                addresses: vec![],
+                sample,
+                last: None,
+            });
+        e.count += 1;
+        if e.addresses.len() < 3 && !e.addresses.contains(&other) {
+            e.addresses.push(other);
+        }
+        e.last = Some(ts as i64).max(e.last);
+    }
+    let mut names: Vec<SeenName> = seen.into_values().collect();
+    names.sort_by(|a, b| {
+        b.count
+            .cmp(&a.count)
+            .then(a.name.cmp(&b.name))
+            .then(a.kind.cmp(&b.kind))
+            .then(a.direction.cmp(&b.direction))
+    });
+    (names, total)
+}
+
+pub fn parse_capture(out: &str, seconds: u32) -> CaptureReport {
+    let (mut local, mut hex, mut err) = (HashSet::new(), String::new(), String::new());
+    let mut sec = 0;
+    for l in out.lines() {
+        match l.trim() {
+            "@@local" => sec = 1,
+            "@@pcap" => sec = 2,
+            "@@err" => sec = 3,
+            t => match sec {
+                1 => {
+                    local.insert(t.to_string());
+                }
+                2 => hex.push_str(t),
+                3 => {
+                    err.push_str(t);
+                    err.push('\n');
+                }
+                _ => {}
+            },
+        }
+    }
+    let (names, packets) = parse_pcap(&hex_bytes(&hex), &local);
+    let problem = if packets == 0 && (err.contains("ermission") || err.contains("not permitted") || err.contains("No such device")) {
+        err.trim().to_string()
+    } else {
+        String::new()
+    };
+    CaptureReport {
+        names,
+        packets,
+        seconds,
+        problem,
     }
 }
 
@@ -545,5 +876,161 @@ mod tests {
         assert_eq!(r.connections.len(), 1);
         assert_eq!(r.connections[0].name, "client.example.org");
         assert!(parse("no token here\n").requests.is_empty());
+    }
+
+    /// A TLS ClientHello carrying `name` as its server name.
+    fn client_hello(name: &str) -> Vec<u8> {
+        let mut ext = vec![];
+        let n = name.as_bytes();
+        let list_len = (n.len() + 3) as u16;
+        ext.extend([0, 0]); // type: server_name
+        ext.extend((list_len + 2).to_be_bytes());
+        ext.extend(list_len.to_be_bytes());
+        ext.push(0);
+        ext.extend((n.len() as u16).to_be_bytes());
+        ext.extend(n);
+        let mut body = vec![3, 3];
+        body.extend([7u8; 32]);
+        body.push(0); // session id
+        body.extend([0, 2, 0x13, 0x01]); // one cipher suite
+        body.extend([1, 0]); // compression
+        body.extend((ext.len() as u16).to_be_bytes());
+        body.extend(ext);
+        let mut hs = vec![1, 0, (body.len() >> 8) as u8, body.len() as u8];
+        hs.extend(body);
+        let mut rec = vec![0x16, 3, 1, (hs.len() >> 8) as u8, hs.len() as u8];
+        rec.extend(hs);
+        rec
+    }
+
+    /// A pcap file (Linux "cooked" link type) with one IPv4 TCP packet per payload.
+    fn pcap(packets: &[(&str, &str, u16, Vec<u8>)]) -> Vec<u8> {
+        let mut f = vec![0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0];
+        f.extend(113u32.to_le_bytes());
+        for (i, (src, dst, port, payload)) in packets.iter().enumerate() {
+            let ip = |a: &str| a.split('.').map(|x| x.parse::<u8>().unwrap()).collect::<Vec<_>>();
+            let mut pkt = vec![0u8; 16]; // cooked header
+            pkt.extend([0x45, 0, 0, 0, 0, 0, 0, 0, 64, 6, 0, 0]);
+            pkt.extend(ip(src));
+            pkt.extend(ip(dst));
+            pkt.extend([0xc0, 0x01]);
+            pkt.extend(port.to_be_bytes());
+            pkt.extend([0u8; 8]);
+            pkt.extend([0x50, 0x18, 0, 0, 0, 0, 0, 0]);
+            pkt.extend(payload);
+            f.extend((1_800_000_000u32 + i as u32).to_le_bytes());
+            f.extend(0u32.to_le_bytes());
+            f.extend((pkt.len() as u32).to_le_bytes());
+            f.extend((pkt.len() as u32).to_le_bytes());
+            f.extend(pkt);
+        }
+        f
+    }
+
+    #[test]
+    fn server_names_are_read_from_tls_and_http() {
+        assert_eq!(
+            tls_server_name(&client_hello("Shop.Example.com")).as_deref(),
+            Some("shop.example.com")
+        );
+        assert_eq!(tls_server_name(&client_hello("nodots")), None, "not a domain");
+        let hello = client_hello("a.example.com");
+        for cut in 0..hello.len() {
+            let _ = tls_server_name(&hello[..cut]); // cut anywhere: no panic
+        }
+        let (h, line) = http_host(b"GET /x?y=1 HTTP/1.1\r\nHost: Api.Example.com:8080\r\nAccept: */*\r\n\r\n").unwrap();
+        assert_eq!((h.as_str(), line.as_str()), ("api.example.com", "GET /x?y=1 HTTP/1.1"));
+        assert!(http_host(b"GET / HTTP/1.1\r\n\r\n").is_none());
+    }
+
+    #[test]
+    fn a_capture_is_counted_by_name_and_direction() {
+        let file = pcap(&[
+            ("192.0.2.10", "198.51.100.4", 443, client_hello("api.example.net")),
+            ("192.0.2.10", "198.51.100.4", 443, client_hello("api.example.net")),
+            ("203.0.113.8", "192.0.2.10", 443, client_hello("shop.example.com")),
+            (
+                "203.0.113.9",
+                "192.0.2.10",
+                80,
+                b"GET /cart HTTP/1.1\r\nHost: shop.example.com\r\n\r\n".to_vec(),
+            ),
+            ("203.0.113.9", "192.0.2.10", 443, b"not tls".to_vec()),
+        ]);
+        let hex: String = file.iter().map(|b| format!("{b:02x}")).collect();
+        let out = format!("@@local\n192.0.2.10\n127.0.0.1\n@@pcap\n{hex}\n@@err\n");
+        let r = parse_capture(&out, 30);
+        assert_eq!(r.packets, 4);
+        assert_eq!(r.seconds, 30);
+        let get = |n: &str, d: &str| r.names.iter().find(|x| x.name == n && x.direction == d && x.kind == "tls").unwrap();
+        assert_eq!(get("api.example.net", "out").count, 2);
+        assert_eq!(get("api.example.net", "out").addresses, ["198.51.100.4"]);
+        assert_eq!(get("shop.example.com", "in").kind, "tls");
+        assert_eq!(get("shop.example.com", "in").addresses, ["203.0.113.8"]);
+        assert_eq!(r.names.iter().find(|x| x.kind == "http").unwrap().sample, "GET /cart HTTP/1.1");
+        assert!(parse_capture(
+            "@@pcap\n\n@@err\ntcpdump: any: You don't have permission to capture on that device\n",
+            5
+        )
+        .problem
+        .contains("permission"));
+        assert!(parse_pcap(&[1, 2, 3], &HashSet::new()).0.is_empty());
+    }
+
+    #[test]
+    fn orbital_own_log_adds_site_time_and_backend_and_hides_the_duplicate() {
+        let own = r#"shop.example.com 203.0.113.9 - - [13/Dec/2026:10:09:52 +0000] "GET /a HTTP/1.1" 502 166 "-" "Mozilla/5.0" rt=0.004 ua="127.0.0.1:4280" us="502""#;
+        let plain = r#"203.0.113.9 - - [13/Dec/2026:10:09:52 +0000] "GET /a HTTP/1.1" 502 166 "-" "Mozilla/5.0""#;
+        let other = r#"203.0.113.7 - - [13/Dec/2026:10:09:53 +0000] "GET /b HTTP/1.1" 200 1 "-" "x""#;
+        let r = parse_line(own, "f", "").unwrap();
+        assert_eq!(
+            (r.host.as_str(), r.upstream.as_str(), r.upstream_status.as_str(), r.duration_ms),
+            ("shop.example.com", "127.0.0.1:4280", "502", Some(4))
+        );
+        let out = format!("@@token t\n@@t file /var/log/nginx/access.log\n{plain}\n{other}\n@@t file /var/log/nginx/{SITE_LOG_NAME}\n{own}\n@@t site\nnginx\non\n");
+        let rep = parse(&out);
+        assert_eq!(rep.requests.len(), 2, "the plain copy of the same request is dropped");
+        assert!(rep.requests.iter().any(|q| q.path == "/a" && q.host == "shop.example.com"));
+        assert!(rep.nginx && rep.site_logging);
+        assert!(!parse("@@token t\n@@t site\nnginx\n").site_logging);
+    }
+
+    #[test]
+    fn the_nginx_log_file_and_scripts_are_ours_only() {
+        let conf = site_log_conf();
+        assert!(conf.starts_with("# Written by Orbital"));
+        assert!(
+            conf.contains("log_format orbital_requests")
+                && conf.contains("access_log /var/log/nginx/orbital-requests.log orbital_requests;")
+        );
+        let on = enable_site_log_script();
+        assert!(on.contains("nginx -t") && on.contains("rm -f \"$F\"") && on.contains(&conf));
+        assert!(
+            !on.contains("nginx.conf") && !on.contains("sites-enabled"),
+            "stock files are never touched"
+        );
+        assert!(DISABLE_SITE_LOG_SCRIPT.contains("Written by Orbital"));
+        assert!(capture_script(1).contains("timeout 5 ") && capture_script(9999).contains("timeout 120 "));
+    }
+
+    #[test]
+    fn the_scripts_are_valid_sh() {
+        for (name, script) in [
+            ("read", SCRIPT.to_string()),
+            ("enable", enable_site_log_script()),
+            ("disable", DISABLE_SITE_LOG_SCRIPT.to_string()),
+            ("capture", capture_script(30)),
+        ] {
+            let mut c = std::process::Command::new("sh")
+                .arg("-n")
+                .stdin(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            use std::io::Write;
+            c.stdin.take().unwrap().write_all(script.as_bytes()).unwrap();
+            let o = c.wait_with_output().unwrap();
+            assert!(o.status.success(), "{name}: {}", String::from_utf8_lossy(&o.stderr));
+        }
     }
 }

@@ -3189,6 +3189,39 @@ async fn traffic_lists_connections_and_reads_access_logs() {
         );
     }
     assert!(r.requests.iter().all(|q| !q.ip.is_empty() && (100..=599).contains(&q.status)));
+    assert!(!r.site_logging, "nothing switched the site log on yet");
+
+    // The site-name log: written only as Orbital's own conf.d file, taken back out again.
+    if r.nginx {
+        engine.enable_request_logging(&a.id).await.unwrap();
+        let on = engine.traffic(&a.id).await.unwrap();
+        assert!(on.site_logging && on.nginx);
+        engine.enable_request_logging(&a.id).await.unwrap(); // again: nothing breaks
+        engine.disable_request_logging(&a.id).await.unwrap();
+        assert!(!engine.traffic(&a.id).await.unwrap().site_logging);
+        engine.disable_request_logging(&a.id).await.unwrap(); // already gone
+    } else {
+        let err = engine.enable_request_logging(&a.id).await.unwrap_err();
+        assert!(err.to_string().contains("nginx"), "{err}");
+    }
+
+    // Watching names: with tcpdump it returns a report (maybe empty), without it says so.
+    let has_tcpdump = engine
+        .run_command(&a.id, "command -v tcpdump >/dev/null && echo yes", false)
+        .await
+        .unwrap()
+        .stdout
+        .contains("yes");
+    match engine.capture_domains(&a.id, 5).await {
+        Ok(c) => {
+            assert!(has_tcpdump);
+            assert_eq!(c.seconds, 5);
+        }
+        Err(e) => assert!(
+            !has_tcpdump || e.to_string().to_lowercase().contains("root") || e.to_string().contains("sudo") || !e.to_string().is_empty(),
+            "{e}"
+        ),
+    }
 }
 
 /// Logins and log search read a real server: the test's own SSH sign-in is

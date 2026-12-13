@@ -2,10 +2,10 @@ import { HistoryChart } from "../components/HistoryChart";
 import { RangePicker } from "../components/RangePicker";
 import { diskForecast, useRangeHistory } from "../lib/metricHistory";
 import { AlertTriangle, ArrowUp, CheckCircle2, File, Folder, FolderOpen, RefreshCw } from "lucide-react";
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Bar, confirm, LiveNumber, Modal, Sparkline } from "../components/ui";
 import { runJob } from "../lib/jobs";
-import { api, DiskSeries, DiskUsage, Metrics, ProcessReport } from "../lib/api";
+import { api, DiskSeries, DiskUsage, Metrics, Moment, ProcessReport } from "../lib/api";
 import { asApiError } from "../lib/api";
 import { useRemote } from "../lib/remote";
 import { bytes, duration, rate } from "../lib/format";
@@ -39,13 +39,55 @@ async function stopProcess(sid: string, pid: number, name: string) {
   }
 }
 
+/** A `datetime-local` value for a time, in this computer's zone. */
+function toLocalInput(ms: number): string {
+  const d = new Date(ms - new Date(ms).getTimezoneOffset() * 60000);
+  return d.toISOString().slice(0, 16);
+}
+
 /** What is using the CPU and memory right now, by program, service, user or process. */
-const UsageByProgram = memo(function UsageByProgram({ sid, memTotal }: { sid: string; memTotal: number }) {
+const UsageByProgram = memo(function UsageByProgram({ sid, profileId, memTotal }: { sid: string; profileId: string; memTotal: number }) {
   const [r, setR] = useState<ProcessReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useKept<UsageView>(`${sid}:usage:view`, "byProgram");
   const [sort, setSort] = useKept<"cpu" | "memory">(`${sid}:usage:sort`, "cpu");
+  // An earlier minute (datetime-local text, in this computer's time) from Orbital's own history; "" = now.
+  const [at, setAt] = useKept<string>(`${sid}:usage:at`, "");
+  const [past, setPast] = useState<Moment | null | undefined>(undefined);
+  const atSecs = at ? Math.floor(new Date(at).getTime() / 1000) : 0;
   useEffect(() => {
+    if (!atSecs || Number.isNaN(atSecs)) { setPast(undefined); return; }
+    let stop = false;
+    setPast(undefined);
+    api.metricMoment(profileId, atSecs, 15 * 60).then((m) => { if (!stop) setPast(m); }, () => { if (!stop) setPast(null); });
+    return () => { stop = true; };
+  }, [profileId, atSecs]);
+  // The section never gets shorter than it has been, so switching to a shorter list doesn't pull the page up:
+  // a spacer fills the difference, and the scroll position noted at the click is put back.
+  const box = useRef<HTMLElement>(null);
+  const pad = useRef<HTMLDivElement>(null);
+  const tallest = useRef(0);
+  const saved = useRef<{ el: HTMLElement; top: number } | null>(null);
+  const keepScroll = () => {
+    let el: HTMLElement | null = box.current?.parentElement ?? null;
+    while (el && !/(auto|scroll)/.test(getComputedStyle(el).overflowY)) el = el.parentElement;
+    saved.current = el ? { el, top: el.scrollTop } : null;
+  };
+  useLayoutEffect(() => {
+    const el = box.current;
+    const sp = pad.current;
+    if (!el || !sp) return;
+    sp.style.height = "0px";
+    const natural = el.offsetHeight;
+    tallest.current = Math.max(tallest.current, natural);
+    sp.style.height = `${tallest.current - natural}px`;
+    if (saved.current) {
+      saved.current.el.scrollTop = saved.current.top;
+      saved.current = null;
+    }
+  });
+  useEffect(() => {
+    if (atSecs) return;
     let stop = false;
     let timer: number;
     const tick = async () => {
@@ -61,31 +103,52 @@ const UsageByProgram = memo(function UsageByProgram({ sid, memTotal }: { sid: st
     };
     tick();
     return () => { stop = true; clearTimeout(timer); };
-  }, [sid]);
+  }, [sid, atSecs]);
 
-  const rows = !r ? [] : view === "processes"
+  const earlier = atSecs > 0;
+  const pastRows = (() => {
+    if (!past) return [];
+    if (view === "processes") return past.procs.map((p) => ({ key: `${p.name}:${p.pid}`, pid: null as number | null, name: p.name, detail: `PID ${p.pid} · ${p.user}`, cpu: p.cpu, rss: p.rssKb * 1024, count: 1 }));
+    const by = new Map<string, { cpu: number; rss: number; count: number }>();
+    for (const p of past.procs) {
+      const key = view === "byUser" ? p.user : p.name;
+      const g = by.get(key) ?? { cpu: 0, rss: 0, count: 0 };
+      g.cpu += p.cpu; g.rss += p.rssKb * 1024; g.count += 1;
+      by.set(key, g);
+    }
+    return [...by].map(([name, g]) => ({ key: name, pid: null as number | null, name, detail: `${g.count} process${g.count === 1 ? "" : "es"}`, cpu: g.cpu, rss: g.rss, count: g.count }));
+  })();
+  const rows = earlier ? pastRows : !r ? [] : view === "processes"
     ? r.processes.map((p) => ({ key: String(p.pid), pid: p.pid as number | null, name: p.command, detail: `PID ${p.pid} · ${p.user}${p.unit ? ` · ${p.unit}` : ""}`, cpu: p.cpu, rss: p.rssBytes, count: 1 }))
     : r[view].map((g) => ({ key: g.name, pid: null as number | null, name: g.name, detail: `${g.processes} process${g.processes === 1 ? "" : "es"}`, cpu: g.cpu, rss: g.rssBytes, count: g.processes }));
   const sorted = [...rows].sort((a, b) => (sort === "cpu" ? b.cpu - a.cpu || b.rss - a.rss : b.rss - a.rss)).slice(0, 15);
   const capacity = (r?.cores ?? 1) * 100;
   return (
-    <section className="panel span-12">
+    <section className="panel span-12" ref={box}>
       <h4>What uses the CPU and memory
-        <span className="faint">{r ? (r.method === "sampled" ? "measured over the last second" : "as reported by ps") : ""}</span>
+        <span className="faint">{earlier ? (past ? `as recorded at ${new Date(past.t * 1000).toLocaleString()}` : "") : r ? (r.method === "sampled" ? "measured over the last second" : "as reported by ps") : ""}</span>
         <span style={{ flex: 1 }} />
+        <label className="faint" style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12 }}>
+          When
+          <input className="input" type="datetime-local" aria-label="Show an earlier time" value={at} max={toLocalInput(Date.now())} min={toLocalInput(Date.now() - 30 * 86400_000)} onChange={(e) => { keepScroll(); setAt(e.target.value); }} style={{ height: 26 }} />
+        </label>
+        {earlier && <button className="btn ghost" style={{ height: 26 }} onClick={() => { keepScroll(); setAt(""); }}>Now</button>}
         <div className="segmented">
-          {([["byProgram", "Programs"], ["byService", "Services"], ["byUser", "Users"], ["processes", "Processes"]] as [UsageView, string][]).map(([id, label]) => (
-            <button key={id} className={view === id ? "on" : ""} onClick={() => setView(id)}>{label}</button>
+          {([["byProgram", "Programs"], ["byService", "Services"], ["byUser", "Users"], ["processes", "Processes"]] as [UsageView, string][]).filter(([id]) => !earlier || id !== "byService").map(([id, label]) => (
+            <button key={id} className={view === id ? "on" : ""} onClick={() => { keepScroll(); setView(id); }}>{label}</button>
           ))}
         </div>
         <div className="segmented">
-          <button className={sort === "cpu" ? "on" : ""} onClick={() => setSort("cpu")}>By CPU</button>
-          <button className={sort === "memory" ? "on" : ""} onClick={() => setSort("memory")}>By memory</button>
+          <button className={sort === "cpu" ? "on" : ""} onClick={() => { keepScroll(); setSort("cpu"); }}>By CPU</button>
+          <button className={sort === "memory" ? "on" : ""} onClick={() => { keepScroll(); setSort("memory"); }}>By memory</button>
         </div>
       </h4>
-      {error && <p className="faint">{error}</p>}
-      {!r && !error && <p className="faint">Measuring…</p>}
-      {r && (
+      {earlier && view === "byService" && <p className="faint">Services aren't recorded in the history; showing programs.</p>}
+      {earlier && past === undefined && <p className="faint">Looking it up…</p>}
+      {earlier && past === null && <p className="faint">Nothing was recorded within 15 minutes of that time. Orbital records a snapshot a minute while it is connected to this server, for 30 days.</p>}
+      {!earlier && error && <p className="faint">{error}</p>}
+      {!earlier && !r && !error && <p className="faint">Measuring…</p>}
+      {((earlier && past) || (!earlier && r)) && (
         <table className="table">
           <thead><tr><th>{view === "byService" ? "Service" : view === "byUser" ? "User" : "Program"}</th><th style={{ width: "28%" }}>CPU</th><th style={{ width: "28%" }}>Memory</th>{view === "processes" && <th />}</tr></thead>
           <tbody>
@@ -100,8 +163,9 @@ const UsageByProgram = memo(function UsageByProgram({ sid, memTotal }: { sid: st
           </tbody>
         </table>
       )}
-      {r && view === "byService" && r.byService.length === 0 && <p className="faint">Services can only be told apart on Linux with systemd.</p>}
+      {!earlier && r && view === "byService" && r.byService.length === 0 && <p className="faint">Services can only be told apart on Linux with systemd.</p>}
       {r && <p className="faint" style={{ margin: "8px 0 0", fontSize: 12 }}>CPU is in percent of one core; this server has {r.cores}, so up to {r.cores * 100}% in total. Memory is resident memory; shared pages count for every process using them.</p>}
+      <div ref={pad} aria-hidden />
     </section>
   );
 });
@@ -503,7 +567,7 @@ export function MonitorView({ s }: { s: SessionState }) {
       <TunnelsPanel s={s} />
         <ServerDetails s={s} />
 
-      <UsageByProgram sid={s.info.id} memTotal={m.memTotal} />
+      <UsageByProgram sid={s.info.id} profileId={s.profile.id} memTotal={m.memTotal} />
       <DiskByFolder s={s} mounts={m.disks.map((d) => d.mount)} />
     </div>
   );

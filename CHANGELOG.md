@@ -4,6 +4,10 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **Site names for every web request**: in Requests, one click makes nginx also write a log with the site name, how long each request took and which backend answered (and with what status). It adds one file of its own in /etc/nginx/conf.d, checks nginx before and after, and takes it back out if nginx refuses it; stock nginx files are never touched. Turn it off again from the same page.
+- **Domains seen**: a new Requests view that listens for 15 to 120 seconds (tcpdump, as root) and lists the domains in new HTTPS connections and HTTP requests, in and out, with counts, addresses and the first request line. Only names are read, never page contents. Needs tcpdump on the server.
+- **Monitor: What uses the CPU and memory**: switching Programs, Services, Users, Processes or the sort no longer pulls the page up, and a new When box shows what was running at an earlier time (from Orbital's own history, up to 30 days).
+
 ## 1.26.1 (2026-12-13)
 
 - **Russian and Uzbek for the new screens**: the Requests tab, the Handbook and its tours, tool tips and the log-access notice are translated.

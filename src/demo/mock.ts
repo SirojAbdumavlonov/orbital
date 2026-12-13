@@ -289,6 +289,7 @@ const DEMO_APPS = [
   { id: "metabase", name: "Metabase", category: "Analytics", hint: "Charts and dashboards over your PostgreSQL or MySQL data, no SQL needed", port: 3004, firstSteps: "Create the admin account. Databases on this server are at host.docker.internal.", memoryMb: 1024, images: ["metabase/metabase:latest"] },
   { id: "adminer", name: "Adminer", category: "Databases", hint: "One-page database browser for MySQL, PostgreSQL and SQLite", port: 8083, firstSteps: "Sign in with a database user. Databases on this server are at host.docker.internal; keep it private (no New website).", memoryMb: 30, images: ["adminer:latest"] },
 ];
+let demoSiteLog = false;
 const demoStacks: any[] = [
   { name: "observability", status: "running(2)", files: ["/srv/obs/docker-compose.yml"], running: true, ours: false },
   { name: "shop", status: "running(3)", files: ["/opt/stacks/shop/compose.yaml"], running: true, ours: true },
@@ -1245,6 +1246,20 @@ export function install() {
         };
       }
       case "stacks": return demoStacks.map((x) => ({ ...x }));
+      case "enable_request_logging": await new Promise((r) => setTimeout(r, 700)); demoSiteLog = true; return null;
+      case "disable_request_logging": demoSiteLog = false; return null;
+      case "capture_domains": {
+        await progress(args.progress, [[0, "step", "Listening with tcpdump …"], [600, "step", "Reading the capture …"]]);
+        const n = (name: string, kind: string, direction: string, count: number, addresses: string[], sample = "") => ({ name, kind, direction, count, addresses, sample, last: Math.floor(Date.now() / 1000) });
+        return { packets: 88, seconds: args.seconds, problem: "", names: [
+          n("shop.example.com", "tls", "in", 41, ["198.51.100.23", "203.0.113.77", "192.0.2.41"]),
+          n("api.example.com", "tls", "in", 17, ["203.0.113.5"]),
+          n("api.payments.example.net", "tls", "out", 12, ["192.0.2.80"]),
+          n("registry.example.net", "tls", "out", 6, ["192.0.2.81"]),
+          n("old.example.org", "http", "in", 5, ["198.51.100.9", "203.0.113.150"], "GET /wp-login.php HTTP/1.1"),
+          n("169.254.169.254.example.com", "http", "out", 2, ["198.51.100.99"], "GET /latest/meta-data/ HTTP/1.1"),
+        ] };
+      }
       case "traffic": {
         const now = Math.floor(Date.now() / 1000);
         const ips = ["198.51.100.23", "203.0.113.77", "192.0.2.41", "198.51.100.9", "203.0.113.5"];
@@ -1261,10 +1276,10 @@ export function install() {
           const agent = agents[i % agents.length];
           const ip = ips[(i * 3) % ips.length];
           const time = new Date(ts * 1000).toUTCString().slice(5, 25).replace(/ /g, "/").replace(/\/(\d\d:)/, ":$1") + " +0000";
-          return { time, ts, ip, user: "", host, method, path, protocol: "HTTP/1.1", status, bytes: bad ? 166 : 400 + ((i * 977) % 90000), referer: i % 5 === 0 ? "https://www.example.org/" : "", agent, source: host ? `/var/log/nginx/${host}.access.log` : "/var/log/nginx/access.log", raw: `${ip} - - [${time}] "${method} ${path} HTTP/1.1" ${status} 512 "-" "${agent}"` };
+          return { time, ts, ip, user: "", host: demoSiteLog && !host && i % 8 !== 0 ? "shop.example.com" : host, method, path, protocol: "HTTP/1.1", status, bytes: bad ? 166 : 400 + ((i * 977) % 90000), referer: i % 5 === 0 ? "https://www.example.org/" : "", agent, durationMs: demoSiteLog ? 3 + ((i * 53) % 900) : null, upstream: demoSiteLog && status >= 500 ? "127.0.0.1:4280" : "", upstreamStatus: demoSiteLog && status >= 500 ? String(status) : "", source: host ? `/var/log/nginx/${host}.access.log` : "/var/log/nginx/access.log", raw: `${ip} - - [${time}] "${method} ${path} HTTP/1.1" ${status} 512 "-" "${agent}"` };
         });
         return {
-          requests, truncated: false,
+          requests, truncated: false, nginx: true, siteLogging: demoSiteLog,
           sources: [{ path: "/var/log/nginx/access.log", host: "", lines: 40 }, { path: "/var/log/nginx/shop.example.com.access.log", host: "shop.example.com", lines: 40 }],
           connections: [
             { local: "10.0.4.21", localPort: 443, remote: "198.51.100.23", remotePort: 51514, direction: "in", process: "nginx", name: "", loopback: false },
