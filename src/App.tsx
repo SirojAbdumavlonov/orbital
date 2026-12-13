@@ -237,8 +237,25 @@ const Workspace = memo(WorkspaceBody, (a, b) => {
   return true;
 });
 
+/** How long a server's heavy pages (header, Files) stay built after you leave it, for a quick return. */
+const WARM_MS = 45_000;
+
+/** True while the server is shown, and for a while after; then its pages are taken down (what they keep
+ *  lives in the store and in `useKept`, so coming back looks the same). With 100 servers connected, only
+ *  the one in use and the ones just left are drawn. */
+function useWarm(visible: boolean): boolean {
+  const [warm, setWarm] = useState(visible);
+  useEffect(() => {
+    if (visible) { setWarm(true); return; }
+    const t = window.setTimeout(() => setWarm(false), WARM_MS);
+    return () => clearTimeout(t);
+  }, [visible]);
+  return visible || warm;
+}
+
 function WorkspaceBody({ s, visible }: { s: SessionState; visible: boolean }) {
   useMetricsPoller(s, visible);
+  const warm = useWarm(visible);
   const tabPaneHidden = usePanes((p) => paneHidden(p, s.tab));
   // Leaving a tab (or this server) closes its side panel; it opens again when something is picked.
   // (Files keeps its editor: the open files live there.)
@@ -265,10 +282,10 @@ function WorkspaceBody({ s, visible }: { s: SessionState; visible: boolean }) {
       // Picking a row brings a hidden panel back, to show what was picked.
       onClickCapture={(e) => { if (s.tab !== "files" && (e.target as Element).closest?.("tr.click")) usePanes.getState().show(s.tab); }}
     >
-      <CrashGuard name="Server header" wrap={(m) => m}><ServerHeader s={s} hasPane={hasPane} /></CrashGuard>
-      <div className="view" style={{ display: s.tab === "files" ? "flex" : "none" }}><CrashGuard name="Files" note={EDITS_KEPT}><FilesView s={s} /></CrashGuard></div>
+      {warm && <CrashGuard name="Server header" wrap={(m) => m}><ServerHeader s={s} hasPane={hasPane} /></CrashGuard>}
+      {warm && <div className="view" style={{ display: s.tab === "files" ? "flex" : "none" }}><CrashGuard name="Files" note={EDITS_KEPT}><FilesView s={s} /></CrashGuard></div>}
       {/* On its own, so no other page's crash can close the shells. */}
-      <div className="view" style={{ display: s.tab === "terminal" ? "flex" : "none" }}><CrashGuard name="Terminal" note="This server's terminals on this page closed; tmux sessions keep running on the server."><TerminalView s={s} /></CrashGuard></div>
+      {(warm || s.terminals.length > 0) && <div className="view" style={{ display: s.tab === "terminal" ? "flex" : "none" }}><CrashGuard name="Terminal" note="This server's terminals on this page closed; tmux sessions keep running on the server."><TerminalView s={s} /></CrashGuard></div>}
       {visible && s.tab === "services" && <CrashGuard name="Services"><ServicesView s={s} /></CrashGuard>}
       {visible && s.tab.startsWith("tool:") && <ToolTab s={s} id={s.tab.slice(5)} />}
       {visible && s.tab === "monitor" && <CrashGuard name="Monitor"><MonitorView s={s} /></CrashGuard>}
