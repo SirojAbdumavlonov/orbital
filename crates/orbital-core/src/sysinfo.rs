@@ -76,7 +76,12 @@ p=$(ps -eo args= 2>/dev/null | grep -c -E '^sshd(-session)?: [^ ]+@pts/')
 kv users "$w"
 kv procs "$(ps -e 2>/dev/null | tail -n +2 | wc -l)"
 command -v systemctl >/dev/null 2>&1 && systemctl --failed --no-legend --plain 2>/dev/null | awk '{print "failed=" $1}'
-if [ -x /usr/lib/update-notifier/apt-check ]; then kv apt "$(/usr/lib/update-notifier/apt-check 2>&1)"; fi
+# The counts apt's own hook wrote after its last refresh: reading a small file costs nothing.
+# (Running the update-notifier checker here took 10-15 s of a small server's CPU on every visit.)
+UPDATES_FILE=/var/lib/update-notifier/updates-available
+if [ -r "$UPDATES_FILE" ]; then
+  awk '/^[0-9]+ updates? can be (applied|installed)/ { u = $1 } /^[0-9]+ of these updates? (is|are)/ { sec = $1 } END { if (u != "" || sec != "") printf "apt=%d;%d\n", u + 0, sec + 0 }' "$UPDATES_FILE"
+fi
 [ -f /var/run/reboot-required ] && kv reboot yes
 for m in apt dnf yum zypper pacman apk; do command -v "$m" >/dev/null 2>&1 && { kv pkg "$m"; break; }; done
 if command -v aa-enabled >/dev/null 2>&1; then kv lsm "AppArmor $(aa-enabled 2>/dev/null)"
@@ -184,5 +189,32 @@ mod tests {
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let i = parse(&String::from_utf8_lossy(&out.stdout));
         assert!(i.hostname.is_some() && i.kernel.is_some());
+    }
+
+    #[test]
+    fn update_counts_come_from_the_hooks_file_not_apt_check() {
+        assert!(!SCRIPT.contains("apt-check"), "apt-check costs 10-15 s of CPU on a small server");
+        let dir = std::env::temp_dir().join(format!("orbital-sysinfo-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let run = |content: Option<&str>| {
+            let f = dir.join("updates-available");
+            let _ = std::fs::remove_file(&f);
+            if let Some(c) = content {
+                std::fs::write(&f, c).unwrap();
+            }
+            let script = SCRIPT.replace("/var/lib/update-notifier/updates-available", f.to_str().unwrap());
+            let out = std::process::Command::new("sh").arg("-c").arg(script).output().unwrap();
+            parse(&String::from_utf8_lossy(&out.stdout))
+        };
+        let i = run(Some("\n12 updates can be applied immediately.\n3 of these updates are standard security updates.\nTo see these additional updates run: apt list --upgradable\n"));
+        assert_eq!((i.updates, i.security_updates), (Some(12), Some(3)));
+        let i = run(Some(
+            "\n1 update can be applied immediately.\n1 of these updates is a standard security update.\n",
+        ));
+        assert_eq!((i.updates, i.security_updates), (Some(1), Some(1)));
+        let i = run(Some("\n0 updates can be applied immediately.\n"));
+        assert_eq!((i.updates, i.security_updates), (Some(0), Some(0)));
+        assert_eq!(run(None).updates, None, "no file: no count, no work");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

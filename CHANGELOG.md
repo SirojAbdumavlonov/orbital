@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **Monitor no longer loads the server**: opening Monitor ran Ubuntu's update checker (apt-check), which kept a small server's CPU near 70% for 10 to 15 seconds. The pending-updates count now comes from the small file apt itself keeps up to date, so it costs nothing; it shows the numbers from the last time apt refreshed, and the Updates tab still refreshes on demand. The AI agent's status check on the server still runs it when asked.
+
 ## 1.27.2 (2026-12-13)
 
 - **Light with many servers**: a server you have left for a minute takes its header and Files page down (open files, edits, folders and filters are kept, and terminals stay alive), so 100 connected servers draw about 6,800 elements instead of 116,000 and use about a tenth of the memory and a quarter of the script time. Coming back to a server rebuilds the page at once.
