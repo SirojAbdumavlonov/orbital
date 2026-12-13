@@ -3170,10 +3170,8 @@ async fn app_installs_privately_with_secrets_only_in_env() {
 #[tokio::test]
 async fn traffic_lists_connections_and_reads_access_logs() {
     let Some(e) = env() else { return };
-    let Some(key) = e.key.clone() else { return };
     let engine = engine();
-    let p = engine.create_profile(profile(&e, AuthMethod::Key, Some(key))).unwrap();
-    let a = connect(&engine, &p.id, None).await;
+    let a = sudo_session(&engine, &e).await;
     let r = engine.traffic(&a.id).await.unwrap();
     // `ss` is missing on very small images: only then may the list be empty.
     let has_ss = engine

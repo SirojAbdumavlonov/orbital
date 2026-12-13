@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **Steadier checks**: the live test for the new site-name log signs in with sudo like the other server tests.
+
 ## 1.27.0 (2026-12-13)
 
 - **Site names for every web request**: in Requests, one click makes nginx also write a log with the site name, how long each request took and which backend answered (and with what status). It adds one file of its own in /etc/nginx/conf.d, checks nginx before and after, and takes it back out if nginx refuses it; stock nginx files are never touched. Turn it off again from the same page.
