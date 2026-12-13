@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 1.27.1 (2026-12-13)
+
 - **Steadier checks**: the live test for the new site-name log signs in with sudo like the other server tests.
 
 ## 1.27.0 (2026-12-13)
