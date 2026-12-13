@@ -191,9 +191,15 @@ mod tests {
         assert!(i.hostname.is_some() && i.kernel.is_some());
     }
 
+    // Runs the script under sh with a temp path: Unix only (Windows paths are not sh paths).
     #[test]
-    fn update_counts_come_from_the_hooks_file_not_apt_check() {
+    fn the_monitor_script_never_runs_apt_check() {
         assert!(!SCRIPT.contains("apt-check"), "apt-check costs 10-15 s of CPU on a small server");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn update_counts_come_from_the_hooks_file() {
         let dir = std::env::temp_dir().join(format!("orbital-sysinfo-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let run = |content: Option<&str>| {

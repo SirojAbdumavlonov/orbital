@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **Steadier checks**: the new update-count test runs only where a Unix shell is native.
+
 ## 1.27.3 (2026-12-13)
 
 - **Monitor no longer loads the server**: opening Monitor ran Ubuntu's update checker (apt-check), which kept a small server's CPU near 70% for 10 to 15 seconds. The pending-updates count now comes from the small file apt itself keeps up to date, so it costs nothing; it shows the numbers from the last time apt refreshed, and the Updates tab still refreshes on demand. The AI agent's status check on the server still runs it when asked.
