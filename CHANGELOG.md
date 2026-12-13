@@ -4,6 +4,7 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **Russian and Uzbek for the new screens**: the Requests tab, the Handbook and its tours, tool tips and the log-access notice are translated.
 ## 1.26.0 (2026-12-13)
 
 - **Requests tab**: see who asks your server for what. Web requests from nginx, Apache, Caddy and Traefik access logs (also from such containers) with site, address, method, path, status, size and the raw line, filtered by site, address (or range), status class, method, time and text; click a request for the full request and response details, copy the line or a curl command. A second view lists open connections, incoming and outgoing, with the program and the remote name. Headers and bodies aren't in access logs, and HTTPS is encrypted, so those can't be shown.
