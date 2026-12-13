@@ -50,8 +50,8 @@ export function ActivityView({ profileId }: { profileId?: string }) {
   const toast = useStore((x) => x.toast);
   const sessions = useStore((x) => x.sessions);
   const [events, setEvents] = useState<AuditEvent[]>([]);
-  const [cat, setCat] = useState<AuditCategory | "all">("all");
-  const [q, setQ] = useState("");
+  const [cat, setCat] = useKept<AuditCategory | "all">(`${profileId ?? "all"}:activity:cat`, "all");
+  const [q, setQ] = useKept(`${profileId ?? "all"}:activity:q`, "");
   const [when, setWhen] = useState<ActivityWhen>("any");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");

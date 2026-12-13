@@ -9,6 +9,7 @@ import { api, DiskSeries, DiskUsage, Metrics, ProcessReport } from "../lib/api";
 import { asApiError } from "../lib/api";
 import { useRemote } from "../lib/remote";
 import { bytes, duration, rate } from "../lib/format";
+import { useSettings } from "../lib/settings";
 import { isSsh, SessionState, useStore } from "../store";
 import { useKept } from "../lib/kept";
 
@@ -43,7 +44,7 @@ const UsageByProgram = memo(function UsageByProgram({ sid, memTotal }: { sid: st
   const [r, setR] = useState<ProcessReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useKept<UsageView>(`${sid}:usage:view`, "byProgram");
-  const [sort, setSort] = useState<"cpu" | "memory">("cpu");
+  const [sort, setSort] = useKept<"cpu" | "memory">(`${sid}:usage:sort`, "cpu");
   useEffect(() => {
     let stop = false;
     let timer: number;
@@ -56,7 +57,7 @@ const UsageByProgram = memo(function UsageByProgram({ sid, memTotal }: { sid: st
       } catch (e) {
         if (!stop) setError(asApiError(e).message);
       }
-      if (!stop) timer = window.setTimeout(tick, 5000);
+      if (!stop) timer = window.setTimeout(tick, Math.max(5, useSettings.getState().refreshSecs) * 1000);
     };
     tick();
     return () => { stop = true; clearTimeout(timer); };

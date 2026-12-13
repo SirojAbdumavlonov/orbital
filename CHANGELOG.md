@@ -4,6 +4,12 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **Handbook with guided tours**: a Handbook page (sidebar, Help and ⌘K) with short tours that point at the real buttons and explain each step: first server, server alerts, safe editing, Docker, a website with HTTPS, finding and undoing changes, and Monitor. Tours that need a server wait until one is connected.
+- **One-line tips on tool tabs**: each tool opens with a short "what is this for" bar (dismiss it once and it stays away) and, where a tour exists, a "Show me how" button.
+- **Service and container logs for users without journal access**: when the system journal answers with its "you can't see messages" hint, Orbital reads it again with sudo, and says what to change if it can't.
+- **Your place is kept in Logs and elsewhere**: followed logs, their lines, search and filters in Logs, the log pane's search and range in Services/Docker/tools, Files find, Config history, Domains, Uptime, Activity filters and the Monitor sort are kept when you switch tabs and come back. Log search remembers recent searches per server.
+- **Touch ID once per launch**: with the sign-in check on, Orbital asks once after you open it, when the first saved credential is needed. Reconnecting a dropped connection or opening other servers no longer asks again. Turning the check on or off, revealing host fingerprints and using DNS or AI keys still ask every time.
+- **Gentler Monitor sampling**: the commands Orbital runs to measure CPU and processes now run at the lowest priority on the server, so they yield to your own services, and the live usage list follows your refresh setting (never faster than every 5 seconds).
 ## 1.24.0 (2026-12-12)
 
 - **Undo in Activity**: recent service start/stop/enable/disable, container start/stop/pause and firewall on/off entries get a button that does the opposite, after saying in plain words what it will do. Restarts, deletions and anything about ssh itself have no undo.

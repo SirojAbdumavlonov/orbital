@@ -2,6 +2,7 @@ import { Search } from "lucide-react";
 import { useState } from "react";
 import { api, asApiError, LogSearch, SearchSource } from "../lib/api";
 import { useKept } from "../lib/kept";
+import { loadRecent, remember, saveRecent } from "../lib/recentList";
 import { SessionState, useStore } from "../store";
 
 // Search logs: a word or an error message across the journal or /var/log,
@@ -34,11 +35,16 @@ export function LogSearchView({ s }: { s: SessionState }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const openFile = useStore((x) => x.openFile);
-  const go = async () => {
+  const recentKey = `orbital.logsearch.recent.${s.profile.id}`;
+  const [recent, setRecent] = useState(() => loadRecent(recentKey));
+  const go = async (use?: string) => {
+    const q = use ?? term;
+    if (use !== undefined) setTerm(use);
+    setRecent((r) => { const n = remember(r, q); saveRecent(recentKey, n); return n; });
     setBusy(true);
     setError(null);
     try {
-      setResult({ r: await api.searchLogs(sid, term, hours, source), term });
+      setResult({ r: await api.searchLogs(sid, q, hours, source), term: q });
     } catch (e) {
       setError(asApiError(e).message.replace(/^Invalid input: /, ""));
     } finally {
@@ -57,6 +63,13 @@ export function LogSearchView({ s }: { s: SessionState }) {
           <button type="button" className={source === "journal" ? "on" : ""} onClick={() => setSource("journal")}>System journal</button>
           <button type="button" className={source === "files" ? "on" : ""} onClick={() => setSource("files")}>Files in /var/log</button>
         </div>
+        {recent.length > 0 && (
+          <div className="chips" aria-label="Recent searches">
+            <span className="faint" style={{ fontSize: 12 }}>Recent:</span>
+            {recent.map((r) => <button key={r} type="button" className="chip mono" disabled={busy} onClick={() => void go(r)}>{r}</button>)}
+            <button type="button" className="chip" title="Forget the recent searches" onClick={() => { setRecent([]); saveRecent(recentKey, []); }}>Clear</button>
+          </div>
+        )}
         <p className="faint net-hint">Finds the text as typed (not a pattern), in any case. {source === "files" ? "Searches .log files, syslog and messages changed in that time." : "Includes every service that logs to systemd."}</p>
       </form>
       <div className="scroll">

@@ -104,6 +104,10 @@ pub struct Engine {
     storage: RwLock<HashMap<String, Arc<StorageSession>>>,
     terminals: Mutex<HashMap<String, (String, Arc<Terminal>)>>,
     last_metrics: Mutex<HashMap<String, Metrics>>,
+    /// The user has been verified since Orbital started: saved credentials are used
+    /// for later connections (reconnects, other servers) without asking again.
+    /// Turning the gate on or off forgets it.
+    launch_verified: std::sync::atomic::AtomicBool,
     tunnels: Mutex<HashMap<String, Tunnel>>,
     log_streams: Mutex<HashMap<String, (String, Stream)>>,
     deploying: Mutex<HashSet<String>>,
@@ -178,6 +182,7 @@ impl Engine {
             storage: RwLock::new(HashMap::new()),
             terminals: Mutex::new(HashMap::new()),
             last_metrics: Mutex::new(HashMap::new()),
+            launch_verified: std::sync::atomic::AtomicBool::new(false),
             tunnels: Mutex::new(HashMap::new()),
             log_streams: Mutex::new(HashMap::new()),
             deploying: Mutex::new(HashSet::new()),
@@ -771,7 +776,10 @@ impl Engine {
             "stop requiring authentication for saved server credentials"
         };
         let r = match self.verify_presence(reason.into()).await {
-            Ok(()) => self.secrets.set_gate(enabled),
+            Ok(()) => {
+                self.launch_verified.store(false, std::sync::atomic::Ordering::SeqCst);
+                self.secrets.set_gate(enabled)
+            }
             Err(e) => Err(e),
         };
         self.record(
@@ -835,9 +843,14 @@ impl Engine {
         if !needed {
             return Ok(None);
         }
-        let target = &route[last];
-        self.verify_presence(format!("connect to {}@{} with saved credentials", target.username, target.host))
-            .await?;
+        // Asked once per launch: a reconnect after a dropped connection, or the next server,
+        // doesn't ask again. (Quitting Orbital, or switching the gate, makes it ask afresh.)
+        if !self.launch_verified.load(std::sync::atomic::Ordering::SeqCst) {
+            let target = &route[last];
+            self.verify_presence(format!("connect to {}@{} with saved credentials", target.username, target.host))
+                .await?;
+            self.launch_verified.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
         Ok(Some(self.secrets.unlock()))
     }
 
@@ -5331,8 +5344,32 @@ mod tests {
                 ..input(AuthMethod::Agent)
             })
             .unwrap();
+        // Verified once since launch: a jump host's saved credentials, a reconnect and the next
+        // server go through without asking again.
         presence.approve.store(false, Ordering::SeqCst);
-        assert!(matches!(engine.connect(&via.id, quick()).await, Err(Error::PresenceRequired(_))));
+        let _ = engine.connect(&via.id, quick()).await;
+        assert_eq!(presence.asked.load(Ordering::SeqCst), asked + 2, "asked once per launch");
+        // A fresh launch asks again, for a jump host's credentials too.
+        let relaunched = Engine::with_presence(
+            Arc::new(Database::in_memory().unwrap()),
+            Arc::new(MemoryStore::default()),
+            presence.clone(),
+        );
+        let pj = relaunched.create_profile(input(AuthMethod::Password)).unwrap();
+        relaunched.set_secret(&pj.id, SecretKind::Password, Some("pw")).unwrap();
+        presence.approve.store(true, Ordering::SeqCst);
+        relaunched.set_presence_gate(true).await.unwrap();
+        presence.approve.store(false, Ordering::SeqCst);
+        let jumped = relaunched
+            .create_profile(ProfileInput {
+                jump_profile_id: Some(pj.id.clone()),
+                ..input(AuthMethod::Agent)
+            })
+            .unwrap();
+        assert!(matches!(
+            relaunched.connect(&jumped.id, quick()).await,
+            Err(Error::PresenceRequired(_))
+        ));
 
         // Turning the gate off needs the user as well.
         assert!(matches!(engine.set_presence_gate(false).await, Err(Error::PresenceRequired(_))));

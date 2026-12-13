@@ -147,6 +147,8 @@ pub struct ProcessReport {
 }
 
 pub(crate) const PROC_SCRIPT: &str = r#"export LC_ALL=C
+# Measuring must not compete with the server's own work: lowest priority.
+renice -n 19 -p $$ >/dev/null 2>&1
 echo "@@cores $(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null)"
 if [ -r /proc/stat ]; then
   echo "@@hz $(getconf CLK_TCK)"

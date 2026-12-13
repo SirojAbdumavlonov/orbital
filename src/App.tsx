@@ -47,6 +47,9 @@ import { useExitFade } from "./lib/exitFade";
 import { useCloseGuard } from "./lib/closeGuard";
 import { useExplain } from "./lib/explain";
 import { lazyView } from "./lib/lazyView";
+import { ToolHint } from "./components/ToolHint";
+import { TourOverlay } from "./components/TourOverlay";
+import { useTour } from "./lib/tour";
 import { CrashGuard } from "./components/CrashGuard";
 import { useGuideTracking } from "./lib/guide";
 
@@ -74,6 +77,7 @@ const ExplainDialog = lazyView(() => import("./components/ExplainDialog").then((
 const FeedbackView = lazyView(() => import("./views/FeedbackView").then((m) => m.FeedbackView));
 const FirewallView = lazyView(() => import("./views/FirewallView").then((m) => m.FirewallView));
 const HaproxyView = lazyView(() => import("./views/WebServerViews").then((m) => m.HaproxyView));
+const HandbookView = lazyView(() => import("./views/HandbookView").then((m) => m.HandbookView));
 const HelpView = lazyView(() => import("./views/HelpView").then((m) => m.HelpView));
 const KernelView = lazyView(() => import("./views/KernelView").then((m) => m.KernelView));
 const KnownHostsView = lazyView(() => import("./views/KnownHostsView").then((m) => m.KnownHostsView));
@@ -114,6 +118,7 @@ const GLOBAL_TITLES = {
   settings: ["Settings", "Preferences for Orbital on this computer"],
   domains: ["Domains", "DNS records at your provider, and whether the world sees them yet"],
   changes: ["Changes", "What's new and fixed in each version of Orbital"],
+  handbook: ["Handbook", "Short guided tours: Orbital points at the real buttons and explains each step"],
   help: ["Help", "Getting started, common tasks and what to do when something goes wrong"],
   feedback: ["Feedback", "Report a problem, suggest an idea or tell us what works"],
 } as const;
@@ -178,7 +183,7 @@ function ToolTab({ s, id }: { s: SessionState; id: string }) {
   // Same tree with or without the panel, so opening it doesn't reload the view.
   return (
     <div className={`with-dock ${docked ? "docked" : ""}`}>
-      <div className="dock-main">{view}</div>
+      <div className="dock-main"><CrashGuard name="Tip" layer onDismiss={() => {}}><ToolHint id={id} /></CrashGuard>{view}</div>
       {docked && <div className={`dock ${folder && editor ? "dock-both" : ""}`}>
         {folder && <CrashGuard name="Folder panel"><FolderPanel s={s} path={folder} /></CrashGuard>}
         {editor && <>
@@ -325,6 +330,7 @@ export default function App() {
     <div className={`app ${sidebarHidden ? "no-sidebar" : ""}`}>
       <CrashGuard name="Sidebar" wrap={(m) => <aside className="sidebar crashed-side">{m}</aside>}><Sidebar /></CrashGuard>
       <CrashGuard name="Back and forward buttons" layer><NavButtons /></CrashGuard>
+      <CrashGuard name="Guided tour" layer onDismiss={() => useTour.getState().stop()}><TourOverlay /></CrashGuard>
       {globalView && (
         <PaneKey.Provider value={`page:${globalView}`}>
         <div
@@ -346,7 +352,7 @@ export default function App() {
             </div>
           </header>
           <CrashGuard key={globalView} name={GLOBAL_TITLES[globalView][0]} note="Text you were typing on this page may be lost.">
-            {globalView === "activity" ? <ActivityView /> : globalView === "uptime" ? <UptimeView /> : globalView === "snippets" ? <SnippetsView /> : globalView === "settings" ? <SettingsView /> : globalView === "domains" ? <DomainsView /> : globalView === "changes" ? <ChangesView /> : globalView === "help" ? <HelpView /> : globalView === "recordings" ? <RecordingsView /> : globalView === "tls" ? <TlsView /> : globalView === "feedback" ? <FeedbackView /> : <KnownHostsView />}
+            {globalView === "activity" ? <ActivityView /> : globalView === "uptime" ? <UptimeView /> : globalView === "snippets" ? <SnippetsView /> : globalView === "settings" ? <SettingsView /> : globalView === "domains" ? <DomainsView /> : globalView === "changes" ? <ChangesView /> : globalView === "help" ? <HelpView /> : globalView === "handbook" ? <HandbookView /> : globalView === "recordings" ? <RecordingsView /> : globalView === "tls" ? <TlsView /> : globalView === "feedback" ? <FeedbackView /> : <KnownHostsView />}
           </CrashGuard>
         </div>
         </PaneKey.Provider>

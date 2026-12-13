@@ -167,6 +167,7 @@ function ContainersView({ s, modeSwitch }: { s: SessionState; modeSwitch: ReactN
   }, [sel, !!cur]);
 
   const log = useLogPane({
+    keep: "docker",
     sid,
     id: cur?.id ?? null,
     name: cur?.names.split(",")[0] ?? "container",

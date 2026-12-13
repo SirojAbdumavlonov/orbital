@@ -17,6 +17,7 @@ export function ToolView({ s, toolId }: { s: SessionState; toolId: string }) {
   const [busy, setBusy] = useState<ServiceAction | null>(null);
   const [loading, setLoading] = useState(false);
   const log = useLogPane({
+    keep: `tool:${toolId}`,
     sid,
     id: unit,
     name: (unit ?? "service").replace(/\.service$/, ""),

@@ -3,7 +3,8 @@ import { CalendarClock, Download, Filter, Play, X, Sparkles } from "lucide-react
 import { useExplain } from "../lib/explain";
 import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { api, asApiError, LogSource } from "../lib/api";
-import { filterLines, keepTail } from "../lib/logs";
+import { useKept } from "../lib/kept";
+import { filterLines, journalDenied, keepTail } from "../lib/logs";
 import { useStore } from "../store";
 
 /** From/to as `datetime-local` values (this computer's time zone); either may be empty. */
@@ -24,8 +25,10 @@ function rangeLabel(r: LogRange) {
  * written between two times (`load(range)`); search and "errors only" on top.
  * Returns the header buttons and the body, so it fits a VSplit pane or a drawer.
  */
-export function useLogPane({ sid, id, follow, load, name, facts }: {
+export function useLogPane({ sid, id, follow, load, name, facts, keep }: {
   sid: string;
+  /** Which view this is (services, docker, tool:x): its pane's search, pause and "errors only" are kept for the server while Orbital runs. */
+  keep?: string;
   /** What is shown (container id, unit); null shows nothing. */
   id: string | null;
   follow: LogSource | null;
@@ -37,17 +40,20 @@ export function useLogPane({ sid, id, follow, load, name, facts }: {
 }): { text: string; extra: ReactNode; body: ReactNode } {
   const toast = useStore((st) => st.toast);
   const [text, setText] = useState("");
-  const [live, setLive] = useState(true);
-  const [range, setRange] = useState<LogRange | null>(null);
+  const scope = `${sid}:logpane:${keep ?? "-"}`;
+  const [live, setLive] = useKept(`${scope}:live`, true);
+  const [range, setRange] = useKept<LogRange | null>(`${scope}:range`, null);
   const [rangeOpen, setRangeOpen] = useState(false);
-  const [filterOpen, setFilterOpen] = useState(false);
-  const [q, setQ] = useState("");
-  const [problems, setProblems] = useState(false);
+  const [filterOpen, setFilterOpen] = useKept(`${scope}:filterOpen`, false);
+  const [q, setQ] = useKept(`${scope}:q`, "");
+  const [problems, setProblems] = useKept(`${scope}:problems`, false);
+  const shownId = useRef(id);
   const fetched = useRef<string | null>(null);
   const box = useRef<HTMLPreElement>(null);
   const stick = useRef(true);
 
-  useEffect(() => { setRange(null); setRangeOpen(false); }, [id]);
+  // Another service or container starts with the recent lines; coming back to the same one keeps its time range.
+  useEffect(() => { if (shownId.current !== id) { shownId.current = id; setRange(null); setRangeOpen(false); } }, [id]);
   useEffect(() => {
     if (!id) return;
     let gone = false;
@@ -123,6 +129,12 @@ export function useLogPane({ sid, id, follow, load, name, facts }: {
           <input className="input" autoFocus placeholder="Show lines containing…" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Escape" && (setQ(""), setFilterOpen(false))} />
           <label className="check"><input type="checkbox" checked={problems} onChange={(e) => setProblems(e.target.checked)} /> Errors and warnings only</label>
           {filtering && <span className="faint">{lines.length} lines</span>}
+        </div>
+      )}
+      {journalDenied(text) && (
+        <div className="notice" style={{ margin: "6px 0" }}>
+          <b>Your user can't read the system journal.</b> Either allow sudo for this server (Edit server → Administrator access: Orbital then reads logs as root), or add your user to the log groups on the server and reconnect:
+          <div className="mono" style={{ marginTop: 4 }}>sudo usermod -aG systemd-journal,adm YOUR_USER</div>
         </div>
       )}
       <pre className="logs" ref={box} onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; }}>

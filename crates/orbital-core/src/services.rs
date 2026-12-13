@@ -183,9 +183,7 @@ impl SshSession {
     pub async fn unit_logs(&self, unit: &str, tail: u32, since: Option<i64>, until: Option<i64>) -> Result<String> {
         let jcmd = journal_command(unit, tail, since, until)?;
         let mut logs = self.exec(&jcmd).await?.stdout;
-        if (logs.contains("No journal files") || logs.contains("insufficient permissions") || logs.trim().is_empty())
-            && self.elevation_needed()
-        {
+        if journal_unreadable(&logs) && self.elevation_needed() {
             if let Ok(o) = self.exec_privileged(&jcmd).await {
                 logs = o.stdout;
             }
@@ -218,6 +216,17 @@ impl SshSession {
 }
 
 /// `journalctl` for one unit; times are Unix seconds (`@N`, understood by every systemd).
+/// journalctl ran as a user who can't see the system journal: it prints a hint
+/// (or "No journal files", or nothing) instead of the unit's lines.
+pub fn journal_unreadable(out: &str) -> bool {
+    let t = out.trim();
+    t.is_empty()
+        || t.contains("No journal files")
+        || t.contains("insufficient permissions")
+        || t.contains("not seeing messages from other users")
+        || t.contains("can see all messages")
+}
+
 pub fn journal_command(unit: &str, tail: u32, since: Option<i64>, until: Option<i64>) -> Result<String> {
     validate_unit(unit)?;
     let mut c = format!("journalctl -u {} -n {} --no-pager -o short-iso", quote(unit), tail.min(5000));
@@ -235,6 +244,21 @@ pub fn journal_command(unit: &str, tail: u32, since: Option<i64>, until: Option<
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_journal_the_user_cannot_read_is_recognised() {
+        let hint = "Hint: You are currently not seeing messages from other users and the system.\n      Users in groups 'adm', 'systemd-journal' can see all messages.\n      Pass -q to turn off this notice.\n-- No entries --\n";
+        assert!(journal_unreadable(hint));
+        assert!(journal_unreadable("\n"));
+        assert!(journal_unreadable(
+            "Hint: ... No journal files were opened due to insufficient permissions."
+        ));
+        assert!(!journal_unreadable("2026-12-13T07:00:00+0000 host nginx[1]: started\n"));
+        assert!(
+            !journal_unreadable("-- No entries --\n"),
+            "an empty unit log is not a permission problem"
+        );
+    }
+
     #[test]
     fn failed_units_are_read_from_systemctl() {
         let out = "\u{25cf} mysql.service loaded failed failed MySQL Community Server\nnginx.service      loaded failed failed A high performance web server\n\n0 loaded units listed.\n";

@@ -1,5 +1,10 @@
 /** Helpers for log panes: how bad a line looks, keeping the newest lines, filtering. */
 
+/** The journal answered with its "you can't see this" hint rather than lines. */
+export function journalDenied(text: string): boolean {
+  return /not seeing messages from other users|can see all messages|No journal files were opened/.test(text);
+}
+
 export type Level = "error" | "warn" | null;
 
 /** How bad a line looks, for colouring and "errors only". */

@@ -3,7 +3,7 @@ import { labelStyle } from "../lib/labelColour";
 import { useOfferSshImport } from "../lib/sshImportable";
 import { Animated } from "./ui";
 import { JobsMenu } from "./JobsMenu";
-import { Activity, AppWindow, HeartPulse, SquareCode, ChevronDown, ChevronLeft, ChevronRight, FileInput, Globe, Home, KeyRound, LifeBuoy, Loader2, MessageSquare, Moon, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Settings, Sparkles, SquareTerminal, Sun, Unplug } from "lucide-react";
+import { Activity, AppWindow, BookOpen, HeartPulse, SquareCode, ChevronDown, ChevronLeft, ChevronRight, FileInput, Globe, Home, KeyRound, LifeBuoy, Loader2, MessageSquare, Moon, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Settings, Sparkles, SquareTerminal, Sun, Unplug } from "lucide-react";
 import { isMac, KEYS } from "../lib/platform";
 import { useResolvedTheme, useSettings } from "../lib/settings";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -167,6 +167,9 @@ export function Sidebar() {
         </button>
         <button title={rail ? "Settings" : undefined} className={`nav-item ${globalView === "settings" ? "on" : ""}`} onClick={() => setGlobalView("settings")}>
           <Settings size={15} /> Settings
+        </button>
+        <button title={rail ? "Handbook" : undefined} className={`nav-item ${globalView === "handbook" ? "on" : ""}`} onClick={() => setGlobalView("handbook")}>
+            <BookOpen size={15} /> Handbook
         </button>
         <div className="nav-pair">
           <button title={rail ? "Help" : undefined} className={`nav-item ${globalView === "help" ? "on" : ""}`} onClick={() => setGlobalView("help")}>

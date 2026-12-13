@@ -1,0 +1,108 @@
+import { X } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { cardPlace, FINDERS, Go, useTour, Box } from "../lib/tour";
+import { useStore } from "../store";
+
+let closing = false;
+
+/** Applies a step's `go`: open the place the step is about. */
+function arrive(go: Go | undefined) {
+  if (!go) return;
+  const st = useStore.getState();
+  const sid = st.active && st.sessions[st.active] ? st.active : Object.values(st.sessions).find((s) => !s.lost)?.info.id;
+  if (go.closeDialogs && document.querySelector("[role=dialog]:not(.tour-card)")) {
+    // The same Escape a person would press; our own key handler ignores it.
+    closing = true;
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    (document.activeElement as HTMLElement | null)?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    closing = false;
+  }
+  if (go.page) { st.setGlobalView(go.page === "handbook" ? "handbook" : go.page); return; }
+  if (!sid) return;
+  if (st.globalView) st.setGlobalView(null);
+  if (st.active !== sid) st.setActive(sid);
+  if (go.tab) st.setTab(sid, go.tab);
+  if (go.tool) st.openTool(sid, go.tool);
+  if (go.addServer) st.setEditing("new");
+  if (go.addTab) requestAnimationFrame(() => (FINDERS.tabAdd() as HTMLElement | null)?.click());
+}
+
+/** Rings the control a tour step is about and explains it. Clicks go through to the page. */
+export function TourOverlay() {
+  const { guide, index, go, stop } = useTour();
+  const [box, setBox] = useState<Box | null>(null);
+  const [missing, setMissing] = useState(false);
+  const step = guide?.steps[index];
+  const card = useRef<HTMLDivElement>(null);
+
+  // Go where the step is, then look for its control for a couple of seconds.
+  useEffect(() => {
+    if (!guide || !step) return;
+    setBox(null);
+    setMissing(false);
+    arrive(step.go);
+    // "page" means the screen itself: nothing to ring, the card waits in the corner.
+    if (!step.target || step.target === "page") return;
+    let alive = true;
+    const find = FINDERS[step.target];
+    const started = Date.now();
+    const tick = () => {
+      if (!alive) return;
+      const el = find();
+      if (el) {
+        el.scrollIntoView({ block: "nearest" });
+        const r = el.getBoundingClientRect();
+        const next = { x: r.left, y: r.top, w: r.width, h: r.height };
+        setBox((b) => (b && b.x === next.x && b.y === next.y && b.w === next.w && b.h === next.h ? b : next));
+        setMissing(false);
+      } else if (Date.now() - started > 2000) {
+        setBox(null);
+        setMissing(true);
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    let raf = requestAnimationFrame(tick);
+    return () => { alive = false; cancelAnimationFrame(raf); };
+  }, [guide?.id, index]);
+
+  useEffect(() => {
+    if (!guide) return;
+    const key = (e: KeyboardEvent) => {
+      if (closing) return;
+      if (e.key === "Escape") { e.preventDefault(); stop(); }
+      else if (e.key === "ArrowRight" && !(e.target as Element | null)?.closest?.("input, textarea, select")) go(1);
+      else if (e.key === "ArrowLeft" && !(e.target as Element | null)?.closest?.("input, textarea, select")) go(-1);
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, [guide?.id]);
+
+  useLayoutEffect(() => { card.current?.focus({ preventScroll: true }); }, [index, guide?.id]);
+
+  if (!guide || !step) return null;
+  const onPage = step.target === "page";
+  const view = { w: window.innerWidth, h: window.innerHeight };
+  const pos = onPage ? { left: view.w - 340 - 20, top: view.h - 200 - 20, centred: false } : cardPlace(box, view);
+  const last = index === guide.steps.length - 1;
+  const pad = 5;
+  return (
+    <div className="tour" role="presentation">
+      {onPage ? null : box ? <div className="tour-ring" style={{ left: box.x - pad, top: box.y - pad, width: box.w + pad * 2, height: box.h + pad * 2 }} /> : <div className="tour-dim" />}
+      <div ref={card} tabIndex={-1} className="tour-card" role="dialog" aria-label={guide.title} style={{ left: pos.left, top: pos.top }}>
+        <div className="tour-head">
+          <span className="faint">{guide.title} · {index + 1} of {guide.steps.length}</span>
+          <button className="icon-btn" aria-label="End the tour" title="End the tour (Esc)" onClick={stop}><X size={14} /></button>
+        </div>
+        <b>{step.title}</b>
+        <p>{step.body}</p>
+        {missing && <p className="tour-missing">This isn't on screen right now. {step.go ? "Try the step again, or " : ""}go on and come back to it.</p>}
+        <div className="tour-foot">
+          <div className="tour-dots" aria-hidden>{guide.steps.map((_, i) => <span key={i} className={i === index ? "on" : i < index ? "done" : ""} />)}</div>
+          <span className="spacer" />
+          <button className="btn" disabled={index === 0} onClick={() => go(-1)}>Back</button>
+          <button className="btn primary" onClick={() => go(1)}>{last ? "Done" : "Next"}</button>
+        </div>
+      </div>
+    </div>
+  );
+}

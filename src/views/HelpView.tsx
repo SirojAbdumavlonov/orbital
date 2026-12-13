@@ -35,6 +35,7 @@ export function HelpView() {
         <div className="settings help">
           <div className="help-actions">
             <button className="btn" onClick={() => setGlobalView("feedback")}><MessageSquare size={13} /> Send feedback</button>
+            <button className="btn" onClick={() => setGlobalView("handbook")}><BookOpen size={13} /> Guided tours</button>
             <button className="btn" onClick={() => setGlobalView("changes")}><Sparkles size={13} /> What's new</button>
             <button className="btn" onClick={() => openRepoUrl(`${REPO_URL}/issues`)}><ExternalLink size={13} /> Known issues on GitHub</button>
           </div>

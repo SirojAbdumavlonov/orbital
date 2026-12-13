@@ -8,6 +8,7 @@ use serde::Serialize;
 use std::collections::HashMap;
 
 pub const SNAPSHOT_SCRIPT: &str = r#"LC_ALL=C; export LC_ALL
+renice -n 19 -p $$ >/dev/null 2>&1
 echo '@@stat'; grep '^cpu' /proc/stat 2>/dev/null
 echo '@@meminfo'; cat /proc/meminfo 2>/dev/null
 echo '@@physmem'; b=$(cat /sys/devices/system/memory/block_size_bytes 2>/dev/null) && echo "$b $(cat /sys/devices/system/memory/memory*/online 2>/dev/null | grep -c 1)"

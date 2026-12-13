@@ -476,6 +476,17 @@ function demoWatchState(sid: string) {
           recent: [watchLine("alert", { lines: 1 }, 86400 * 2), watchLine("sent", { chars: 80 }, 86400 * 2), watchLine("alert", { lines: 1 }, 7300), watchLine("stopped", { reason: "blocked", words: "the bot was blocked in Telegram", dropped: 3 }, 7200)] }
       : empty;
   }
+  // A healthy-looking feed for screenshots: localStorage orbital.demoAlerts = "happy".
+  if (sid === "s-p2" && !demoWatch.happyDone && localStorage.getItem("orbital.demoAlerts") === "happy") {
+    demoWatch.happyDone = true;
+    Object.assign(demoWatch[sid], { version: DEMO_WATCHER, delivery: { state: "ok", reason: null, words: null, since: null, nextTry: null }, dropped: 0, lastSent: nowS() - 240, recent: [
+      watchLine("alert", { lines: 1 }, 3 * 86400 + 600), watchLine("sent", { chars: 96 }, 3 * 86400 + 598),
+      watchLine("new_login", {}, 2 * 86400), watchLine("sent", { chars: 74 }, 2 * 86400 - 2),
+      watchLine("restarted", {}, 86400 + 3000), watchLine("sent", { chars: 58 }, 86400 + 2995),
+      watchLine("alert", { lines: 2 }, 5 * 3600), watchLine("sent", { chars: 142 }, 5 * 3600 - 3),
+      watchLine("daily", {}, 3600 * 2), watchLine("sent", { chars: 301 }, 3600 * 2 - 2),
+      watchLine("alert", { lines: 1 }, 240), watchLine("sent", { chars: 88 }, 238)] });
+  }
   const w = demoWatch[sid];
   if (w.installed && w.active) w.lastRun = nowS() - 20;
   return { ...w, latestVersion: DEMO_WATCHER, updateAvailable: w.installed && w.version !== DEMO_WATCHER, now: nowS() };

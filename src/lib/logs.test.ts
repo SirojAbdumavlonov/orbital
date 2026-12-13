@@ -19,3 +19,12 @@ describe("log helpers", () => {
     expect(filterLines(t, "", false)).toHaveLength(4);
   });
 });
+
+import { journalDenied } from "./logs";
+describe("journal access", () => {
+  it("spots the journal's permission hint", () => {
+    expect(journalDenied("Hint: You are currently not seeing messages from other users and the system.\n-- No entries --")).toBe(true);
+    expect(journalDenied("-- No entries --")).toBe(false);
+    expect(journalDenied("Dec 13 nginx: started")).toBe(false);
+  });
+});

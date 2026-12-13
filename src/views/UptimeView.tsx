@@ -1,3 +1,4 @@
+import { useKept } from "../lib/kept";
 import { useRemote } from "../lib/remote";
 import { openSetting } from "../lib/settingsSearch";
 import { PaneClose } from "../components/PaneClose";
@@ -217,7 +218,7 @@ export function UptimeView() {
   const toast = useStore((x) => x.toast);
   const [list, setList] = useState<CheckStatus[] | null>(null);
   const [editing, setEditing] = useState<{ check: CheckStatus["check"] | null; initial?: CheckInput } | null>(null);
-  const [sel, setSel] = useState<string | null>(null);
+  const [sel, setSel] = useKept<string | null>("uptime:sel", null);
   const [running, setRunning] = useState<Record<string, boolean>>({});
   const load = useCallback(() => api.listUptime().then(setList).catch((e) => { setList([]); toast({ kind: "error", title: "Couldn't load the uptime checks", body: asApiError(e).message }); }), []);
   useEffect(() => { load(); }, []);

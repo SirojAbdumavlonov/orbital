@@ -34,6 +34,7 @@ export function ServicesView({ s }: { s: SessionState }) {
   const [busy, setBusy] = useState<ServiceAction | null>(null);
   const job = useRunningJob(`service:${sid}`);
   const log = useLogPane({
+    keep: "services",
     sid,
     id: sel,
     name: (sel ?? "service").replace(/\.service$/, ""),

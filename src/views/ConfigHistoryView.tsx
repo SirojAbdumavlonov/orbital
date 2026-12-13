@@ -1,3 +1,4 @@
+import { useKept } from "../lib/kept";
 import { History, RefreshCw, RotateCcw, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DiffEditor, DiffOnMount } from "../components/CodeEditor";
@@ -27,9 +28,9 @@ export function ConfigHistoryView({ s }: { s: SessionState }) {
   const toast = useStore((x) => x.toast);
   const monacoTheme = useResolvedTheme() === "light" ? "orbital-light" : "orbital-dark";
   const { data, error, loading, reload } = useRemote<ConfigHistory>(() => api.configHistory(sid), [sid]);
-  const [q, setQ] = useState("");
-  const [file, setFile] = useState<string | null>(null);
-  const [ver, setVer] = useState<string | null>(null);
+  const [q, setQ] = useKept(`${sid}:confighistory:q`, "");
+  const [file, setFile] = useKept<string | null>(`${sid}:confighistory:file`, null);
+  const [ver, setVer] = useKept<string | null>(`${sid}:confighistory:ver`, null);
   const [then, setThen] = useState<string | null>(null);
   const [now, setNow] = useState<string | null | false>(null);
   const [busy, setBusy] = useState(false);

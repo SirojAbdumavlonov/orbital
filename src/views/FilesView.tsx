@@ -54,7 +54,7 @@ function Browser({ s }: { s: SessionState }) {
   const [marks, setMarks] = useBookmarks(s.profile.id);
   const marked = marks.includes(s.cwd);
   const [finding, setFinding] = useState(false);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useKept(`${sid}:files:find`, "");
   const [found, setFound] = useState<FindReport | null>(null);
   const [searching, setSearching] = useState(false);
   const [findErr, setFindErr] = useState<string | null>(null);

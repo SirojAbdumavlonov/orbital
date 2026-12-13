@@ -2,6 +2,7 @@ import { Eraser, Pause, Play, Plus, Search, WrapText, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, asApiError, Container, LogSource } from "../lib/api";
 import { bytes } from "../lib/format";
+import { useKept } from "../lib/kept";
 import { SessionState, useStore } from "../store";
 import { level } from "../lib/logs";
 
@@ -49,14 +50,15 @@ function SourcePicker({ s, onPick, onClose }: { s: SessionState; onPick: (src: L
 export function LogsView({ s }: { s: SessionState }) {
   const toast = useStore((x) => x.toast);
   const sid = s.info.id;
-  const [sources, setSources] = useState<Followed[]>([]);
-  const [lines, setLines] = useState<Line[]>([]);
+  // Kept while Orbital runs, so leaving this tab and coming back finds the same logs, lines and filters.
+  const [sources, setSources] = useKept<Followed[]>(`${sid}:logs:sources`, []);
+  const [lines, setLines] = useKept<Line[]>(`${sid}:logs:lines`, []);
   const [picking, setPicking] = useState(false);
-  const [paused, setPaused] = useState(false);
-  const [wrap, setWrap] = useState(true);
-  const [q, setQ] = useState("");
-  const [onlyProblems, setOnlyProblems] = useState(false);
-  const counter = useRef(0);
+  const [paused, setPaused] = useKept(`${sid}:logs:paused`, false);
+  const [wrap, setWrap] = useKept(`${sid}:logs:wrap`, true);
+  const [q, setQ] = useKept(`${sid}:logs:q`, "");
+  const [onlyProblems, setOnlyProblems] = useKept(`${sid}:logs:problems`, false);
+  const counter = useRef(lines.reduce((m, l) => Math.max(m, l.n), 0));
   const pending = useRef<Line[]>([]);
   const partial = useRef<Record<string, string>>({});
   const pausedRef = useRef(paused);
@@ -82,6 +84,18 @@ export function LogsView({ s }: { s: SessionState }) {
   // Stop every stream when the tab closes.
   useEffect(() => () => { live.current.forEach((f) => f.id && api.stopLogs(f.id)); }, []);
 
+  // Streams don't survive leaving the tab: logs followed before are followed again from here.
+  useEffect(() => {
+    const before = live.current;
+    if (before.length === 0) return;
+    setSources((x) => x.map((f) => ({ ...f, id: null, ended: false })));
+    before.forEach((f, i) => {
+      pending.current.push({ n: ++counter.current, src: i, text: `— back on this tab: ${f.label} followed again —` });
+      void attach(f, i, 50);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   async function follow(source: LogSource) {
     setPicking(false);
     const key = keyOf(source);
@@ -89,8 +103,13 @@ export function LogsView({ s }: { s: SessionState }) {
     const idx = sources.length;
     const f: Followed = { key, label: labelOf(source), source, id: null, color: COLORS[idx % COLORS.length], ended: false };
     setSources((x) => [...x, f]);
+    await attach(f, idx, 200);
+  }
+
+  async function attach(f: Followed, idx: number, tail: number) {
+    const { key, source } = f;
     try {
-      const id = await api.followLogs(sid, source, 200, (m) => {
+      const id = await api.followLogs(sid, source, tail, (m) => {
         if (m.type === "end") {
           setSources((x) => x.map((y) => (y.key === key ? { ...y, ended: true } : y)));
           return;

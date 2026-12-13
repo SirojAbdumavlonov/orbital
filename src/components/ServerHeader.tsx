@@ -36,6 +36,7 @@ const CATEGORY_ICON: Record<string, typeof Gauge> = {
 export const toolIcon = (t?: DetectedTool) => (t && CATEGORY_ICON[t.category]) || Boxes;
 
 /** Tabs that exist on every server, with no detected software behind them. */
+export const builtinHint = (id: string) => BUILTIN[id]?.hint;
 const BUILTIN: Record<string, { name: string; hint: string; icon: typeof Gauge }> = {
   checkup: { name: "Checkup", hint: "What needs attention on this server, and how to fix it", icon: Stethoscope },
   alerts: { name: "Server alerts", hint: "Telegram alerts sent by the server itself, even while Orbital is closed", icon: BellRing },

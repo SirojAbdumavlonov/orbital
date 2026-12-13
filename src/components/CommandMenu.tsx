@@ -1,6 +1,6 @@
 import { Command } from "cmdk";
 import { useOfferSshImport } from "../lib/sshImportable";
-import { Boxes, FileText, Activity, ArrowRightLeft, Cable, HeartPulse, SquareCode, ArrowLeft, ArrowRight, Download, FileInput, FolderTree, Globe, Gauge, Home, KeyRound, LifeBuoy, ListChecks, MessageSquare, Moon, Plug, Plus, RefreshCw, Server, Settings, Sparkles, SquareTerminal, Sun, Unplug, Video, Lock } from "lucide-react";
+import { BookOpen, Boxes, FileText, Activity, ArrowRightLeft, Cable, HeartPulse, SquareCode, ArrowLeft, ArrowRight, Download, FileInput, FolderTree, Globe, Gauge, Home, KeyRound, LifeBuoy, ListChecks, MessageSquare, Moon, Plug, Plus, RefreshCw, Server, Settings, Sparkles, SquareTerminal, Sun, Unplug, Video, Lock } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, asApiError } from "../lib/api";
 import { confirm } from "./ui";
@@ -162,6 +162,7 @@ export function CommandMenu() {
           ))}
           <Command.Item value="check for updates new version" onSelect={run(() => { st.setGlobalView("settings"); void useUpdates.getState().check(); })}><Download size={14} /> Check for updates…</Command.Item>
           <Command.Item value="what's new release notes changelog" onSelect={run(() => st.setGlobalView("changes"))}><Sparkles size={14} /> What's new</Command.Item>
+          <Command.Item value="handbook guide tour how to step by step tutorial" onSelect={run(() => st.setGlobalView("handbook"))}><BookOpen size={14} /> Handbook: guided tours</Command.Item>
           <Command.Item value="help getting started troubleshooting shortcuts" onSelect={run(() => st.setGlobalView("help"))}><LifeBuoy size={14} /> Help</Command.Item>
           <Command.Item value="feedback report problem bug idea suggestion complain" onSelect={run(() => st.setGlobalView("feedback"))}><MessageSquare size={14} /> Send feedback…</Command.Item>
           <Command.Item value="theme dark light mode" onSelect={run(() => setPref({ theme: theme === "dark" ? "light" : "dark" }))}>

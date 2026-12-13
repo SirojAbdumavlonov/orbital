@@ -1,3 +1,4 @@
+import { useKept } from "../lib/kept";
 import { PaneClose } from "../components/PaneClose";
 import { CheckCircle2, CircleDashed, Cloud, Globe, Pencil, Plus, RefreshCw, Search, Trash2, XCircle } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -33,7 +34,7 @@ export function DomainsView() {
   const toast = useStore((x) => x.toast);
   const [accounts, setAccounts] = useState<DnsAccount[]>([]);
   const [zones, setZones] = useState<Record<string, DnsZone[] | { error: string }>>({});
-  const [sel, setSel] = useState<Sel>({ kind: "check" });
+  const [sel, setSel] = useKept<Sel>("domains:sel", { kind: "check" });
   const [adding, setAdding] = useState(false);
 
   const loadZones = (a: DnsAccount) =>
@@ -287,7 +288,7 @@ function ZonePage({ account, zone }: { account: DnsAccount; zone: DnsZone }) {
   const [records, setRecords] = useState<DnsRecord[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [q, setQ] = useState("");
+  const [q, setQ] = useKept("domains:q", "");
   const [selId, setSelId] = useState<string | null>(null);
   const [editing, setEditing] = useState<DnsRecord | "new" | null>(null);
   /** Records saved in this visit: their drawer keeps checking until they are live. */
