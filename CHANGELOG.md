@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 1.26.1 (2026-12-13)
+
 - **Russian and Uzbek for the new screens**: the Requests tab, the Handbook and its tours, tool tips and the log-access notice are translated.
 ## 1.26.0 (2026-12-13)
 
