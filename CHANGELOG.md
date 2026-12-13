@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 1.26.0 (2026-12-13)
+
 - **Requests tab**: see who asks your server for what. Web requests from nginx, Apache, Caddy and Traefik access logs (also from such containers) with site, address, method, path, status, size and the raw line, filtered by site, address (or range), status class, method, time and text; click a request for the full request and response details, copy the line or a curl command. A second view lists open connections, incoming and outgoing, with the program and the remote name. Headers and bodies aren't in access logs, and HTTPS is encrypted, so those can't be shown.
 - **Side panels start closed**: the right-hand panel of a tab is closed whenever you open the tab and opens when you pick something. It is no longer remembered between visits, so pages open at full width.
 - **Steadier with many servers**: hidden servers no longer redraw on every sample, servers out of view are read every minute once more than eight are open, and servers connecting one after another share one health check.
