@@ -217,7 +217,12 @@ fn parsers_never_panic_on_odd_output() {
                 )));
             }),
         ),
-        ("traffic::parse_time", Box::new(|s| { let _ = traffic::parse_time(s); })),
+        (
+            "traffic::parse_time",
+            Box::new(|s| {
+                let _ = traffic::parse_time(s);
+            }),
+        ),
         ("keyaudit::parse", Box::new(|s| drop(keyaudit::parse(s)))),
         (
             "databases::parse_list",
