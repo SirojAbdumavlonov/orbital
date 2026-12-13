@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 1.25.1 (2026-12-13)
+
 - **Errors no longer vanish**: if an action fails without a message of its own, Orbital now shows what went wrong once (repeats are quiet) instead of the button doing nothing.
 - **More robust reading of server output**: another fifteen parsers (databases, keys, firewall rules, file listings, ports, system settings and more) are now tested against garbled and cut-off output.
 ## 1.25.0 (2026-12-13)
