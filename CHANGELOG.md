@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 1.27.4 (2026-12-13)
+
 - **Steadier checks**: the new update-count test runs only where a Unix shell is native.
 
 ## 1.27.3 (2026-12-13)
