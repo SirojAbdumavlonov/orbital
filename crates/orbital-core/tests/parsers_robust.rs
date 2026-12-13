@@ -207,6 +207,62 @@ fn parsers_never_panic_on_odd_output() {
         ("limits::parse_dropin", Box::new(|s| drop(limits::parse_dropin(s)))),
         ("logs::parse_files", Box::new(|s| drop(logs::parse_files(s)))),
         ("migrate::parse_preflight", Box::new(|s| drop(migrate::parse_preflight(s)))),
+        ("keyaudit::parse", Box::new(|s| drop(keyaudit::parse(s)))),
+        (
+            "databases::parse_list",
+            Box::new(|s| {
+                for k in [databases::DbKind::Postgres, databases::DbKind::Mysql, databases::DbKind::Mongo] {
+                    drop(databases::parse_list(k, s));
+                }
+            }),
+        ),
+        ("limits::parse_state", Box::new(|s| drop(limits::parse_state("a.service", s)))),
+        ("procs::parse_detail", Box::new(|s| drop(procs::parse_detail(1, s)))),
+        ("firewall::parse_rule_line", Box::new(|s| drop(firewall::parse_rule_line(1, s)))),
+        ("packages::parse_holds", Box::new(|s| drop(packages::parse_holds(s)))),
+        ("sftp::parse_listing", Box::new(|s| drop(sftp::parse_listing("/tmp", s)))),
+        ("agent::parse_model_list", Box::new(|s| drop(agent::parse_model_list(s, s)))),
+        ("agent::parse_test", Box::new(|s| drop(agent::parse_test(s, s)))),
+        (
+            "agent::parse_models",
+            Box::new(|s| drop(agent::parse_models(agent::Provider::Openai, s))),
+        ),
+        (
+            "ports::parse",
+            Box::new(|s| {
+                drop(ports::parse(s, true));
+                drop(ports::parse(s, false));
+            }),
+        ),
+        (
+            "system::parse*",
+            Box::new(|s| {
+                drop(system::parse(s));
+                drop(system::parse_hosts(s));
+                drop(system::parse_boot(s));
+            }),
+        ),
+        (
+            "dns::parse_doh",
+            Box::new(|s| drop(dns::parse_doh(s.as_bytes(), dns::RecordType::A))),
+        ),
+        (
+            "explain::parse_answer",
+            Box::new(|s| {
+                drop(explain::parse_answer(agent::Provider::Claude, s));
+                drop(explain::parse_answer(agent::Provider::Openai, s));
+            }),
+        ),
+        (
+            "json parsers",
+            Box::new(|s| {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(s) {
+                    drop(dns::parse_zone(&v));
+                    drop(dns::parse_record(&v));
+                    drop(notify::parse_chats(&v));
+                }
+            }),
+        ),
         ("procs::parse_list", Box::new(|s| drop(procs::parse_list(s)))),
         ("ports::parse_ss", Box::new(|s| drop(ports::parse_ss(s)))),
         ("ports::parse_lsof", Box::new(|s| drop(ports::parse_lsof(s)))),

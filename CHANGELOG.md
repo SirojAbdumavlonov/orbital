@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **Errors no longer vanish**: if an action fails without a message of its own, Orbital now shows what went wrong once (repeats are quiet) instead of the button doing nothing.
+- **More robust reading of server output**: another fifteen parsers (databases, keys, firewall rules, file listings, ports, system settings and more) are now tested against garbled and cut-off output.
 ## 1.25.0 (2026-12-13)
 
 - **Handbook with guided tours**: a Handbook page (sidebar, Help and ⌘K) with short tours that point at the real buttons and explain each step: first server, server alerts, safe editing, Docker, a website with HTTPS, finding and undoing changes, and Monitor. Tours that need a server wait until one is connected.

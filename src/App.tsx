@@ -35,6 +35,7 @@ import { isMainWindow, start as windowStart } from "./lib/windows";
 import { useZoom } from "./lib/zoom";
 import { useFleetUpdates } from "./lib/fleet";
 import { useSessionRestore } from "./lib/restore";
+import { watchStrayErrors } from "./lib/strayErrors";
 import { useUptimeAlerts } from "./lib/uptime";
 import { Tooltips } from "./components/Tooltips";
 import { DemoBanner } from "./components/DemoBanner";
@@ -278,6 +279,7 @@ function MainWindowJobs() {
 export default function App() {
   const { loadProfiles, order, sessions, active, globalView, setEditing, setGlobalView, newWebsite } = useStore();
   useNavigationGestures();
+  useEffect(() => { watchStrayErrors((title, body) => useStore.getState().toast({ kind: "error", title, body })); }, []);
   useApplyTheme();
   const sidebarHidden = useSettings((x) => x.sidebarHidden);
   usePanelResizing();
