@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 1.25.0 (2026-12-13)
+
 - **Handbook with guided tours**: a Handbook page (sidebar, Help and ⌘K) with short tours that point at the real buttons and explain each step: first server, server alerts, safe editing, Docker, a website with HTTPS, finding and undoing changes, and Monitor. Tours that need a server wait until one is connected.
 - **One-line tips on tool tabs**: each tool opens with a short "what is this for" bar (dismiss it once and it stays away) and, where a tour exists, a "Show me how" button.
 - **Service and container logs for users without journal access**: when the system journal answers with its "you can't see messages" hint, Orbital reads it again with sudo, and says what to change if it can't.
