@@ -51,23 +51,27 @@ pub fn token_key(account_id: &str) -> String {
 #[serde(rename_all = "lowercase")]
 pub enum ProviderKind {
     Cloudflare,
+    Namecheap,
 }
 
 impl ProviderKind {
     pub fn as_str(self) -> &'static str {
         match self {
             ProviderKind::Cloudflare => "cloudflare",
+            ProviderKind::Namecheap => "namecheap",
         }
     }
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "cloudflare" => Some(Self::Cloudflare),
+            "namecheap" => Some(Self::Namecheap),
             _ => None,
         }
     }
     pub fn label(self) -> &'static str {
         match self {
             ProviderKind::Cloudflare => "Cloudflare",
+            ProviderKind::Namecheap => "Namecheap",
         }
     }
 }
@@ -79,6 +83,8 @@ pub struct DnsAccount {
     pub name: String,
     pub kind: ProviderKind,
     pub created_at: String,
+    /// Namecheap signs calls with the account's user name as well as the key.
+    pub username: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -90,6 +96,8 @@ pub struct DnsZone {
     pub status: String,
     /// Where the domain's registrar must point for the zone to be active.
     pub name_servers: Vec<String>,
+    /// When the registration ends, from providers that are also the registrar.
+    pub expires: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -497,6 +505,7 @@ pub fn cloudflare_error(v: &Value) -> Option<String> {
 
 pub fn parse_zone(v: &Value) -> Option<DnsZone> {
     Some(DnsZone {
+        expires: None,
         id: v["id"].as_str()?.to_string(),
         name: v["name"].as_str()?.to_string(),
         status: v["status"].as_str().unwrap_or("unknown").to_string(),
@@ -645,6 +654,7 @@ fn row_account(r: &rusqlite::Row) -> rusqlite::Result<DnsAccount> {
         name: r.get("name")?,
         kind: ProviderKind::parse(&kind).unwrap_or(ProviderKind::Cloudflare),
         created_at: r.get("created_at")?,
+        username: r.get("username")?,
     })
 }
 
@@ -663,7 +673,7 @@ pub fn get_account(db: &Database, id: &str) -> Result<DnsAccount> {
         .ok_or_else(|| Error::NotFound(format!("DNS account {id}")))
 }
 
-pub fn insert_account(db: &Database, name: &str, kind: ProviderKind) -> Result<DnsAccount> {
+pub fn insert_account(db: &Database, name: &str, kind: ProviderKind, username: Option<&str>) -> Result<DnsAccount> {
     let name = name.trim();
     if name.is_empty() || name.len() > 100 {
         return Err(Error::InvalidInput("give the account a name".into()));
@@ -673,10 +683,11 @@ pub fn insert_account(db: &Database, name: &str, kind: ProviderKind) -> Result<D
         name: name.to_string(),
         kind,
         created_at: chrono::Utc::now().to_rfc3339(),
+        username: username.map(str::to_string),
     };
     db.conn().execute(
-        "INSERT INTO dns_accounts (id, name, kind, created_at) VALUES (?1, ?2, ?3, ?4)",
-        rusqlite::params![a.id, a.name, a.kind.as_str(), a.created_at],
+        "INSERT INTO dns_accounts (id, name, kind, created_at, username) VALUES (?1, ?2, ?3, ?4, ?5)",
+        rusqlite::params![a.id, a.name, a.kind.as_str(), a.created_at, a.username],
     )?;
     Ok(a)
 }
@@ -815,8 +826,8 @@ mod tests {
     #[test]
     fn saved_accounts() {
         let db = Database::in_memory().unwrap();
-        assert!(insert_account(&db, "  ", ProviderKind::Cloudflare).is_err());
-        let a = insert_account(&db, "Personal", ProviderKind::Cloudflare).unwrap();
+        assert!(insert_account(&db, "  ", ProviderKind::Cloudflare, None).is_err());
+        let a = insert_account(&db, "Personal", ProviderKind::Cloudflare, None).unwrap();
         assert_eq!(list_accounts(&db).unwrap(), vec![a.clone()]);
         assert_eq!(get_account(&db, &a.id).unwrap().name, "Personal");
         delete_account(&db, &a.id).unwrap();

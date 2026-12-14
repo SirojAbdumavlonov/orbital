@@ -269,6 +269,16 @@ fn parsers_never_panic_on_odd_output() {
             }),
         ),
         (
+            "domain and namecheap answers",
+            Box::new(|s| {
+                drop(domains::parse_rdap(s.as_bytes()));
+                drop(domains::rdap_base(s.as_bytes(), "example.com"));
+                drop(domains::clean_name(s));
+                drop(namecheap::parse_domains(s, "203.0.113.5"));
+                drop(namecheap::parse_hosts(s, "203.0.113.5"));
+            }),
+        ),
+        (
             "dns::parse_doh",
             Box::new(|s| drop(dns::parse_doh(s.as_bytes(), dns::RecordType::A))),
         ),

@@ -64,11 +64,20 @@ const authReport = () => ({
 });
 
 // DNS: one Cloudflare account; records "propagate" a few seconds after they change.
-const dnsAccounts: any[] = [{ id: "cf1", name: "Personal", kind: "cloudflare", createdAt: "2026-11-01T10:00:00Z" }];
+const dnsAccounts: any[] = [{ id: "cf1", name: "Personal", kind: "cloudflare", createdAt: "2026-11-01T10:00:00Z", username: null }];
+const inDays = (n: number) => new Date(Date.now() + n * 86400_000).toISOString().slice(0, 10);
+const demoDomain = (name: string, registrar: string, days: number, dnsHost: string, ns: string[], more: object = {}) => ({
+  id: name, name, registrar: null, loginUrl: null, expires: null, notes: null, dnsHost,
+  found: { registrar, expires: inDays(days), nameservers: ns, checkedAt: new Date().toISOString(), error: null }, ...more,
+});
+const demoDomains: any[] = [
+  demoDomain("example.uz", "Example Registrar", 19, "example.net", ["ns1.example.net", "ns2.example.net"], { loginUrl: "https://registrar.example.com/login", notes: "Paid with the company card" }),
+  demoDomain("shop.example.org", "Namecheap", 212, "Namecheap", ["dns1.registrar-servers.com", "dns2.registrar-servers.com"]),
+];
 const dnsZones: Record<string, any[]> = {
   cf1: [
-    { id: "z1", name: "example.com", status: "active", nameServers: ["ada.ns.cloudflare.com", "bob.ns.cloudflare.com"] },
-    { id: "z2", name: "shop-demo.dev", status: "pending", nameServers: ["kim.ns.cloudflare.com", "lou.ns.cloudflare.com"] },
+    { id: "z1", name: "example.com", status: "active", expires: null, nameServers: ["ada.ns.cloudflare.com", "bob.ns.cloudflare.com"] },
+    { id: "z2", name: "shop-demo.dev", status: "pending", expires: null, nameServers: ["kim.ns.cloudflare.com", "lou.ns.cloudflare.com"] },
   ],
 };
 let dnsRecs: any[] = [
@@ -2047,13 +2056,27 @@ export function install() {
         authLines = authLines.filter((l) => l !== args.line);
         return authReport();
       }
+      case "public_address": return "203.0.113.77";
+      case "domains": return demoDomains.map((d) => ({ ...d }));
+      case "add_domain": {
+        const name = String(args.input.name).trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").split("/")[0];
+        const d = { ...demoDomain(name, "Example Registrar", 365, "Cloudflare", ["hera.ns.cloudflare.com"]), ...args.input, name };
+        demoDomains.push(d);
+        return { ...d };
+      }
+      case "update_domain": { const d = demoDomains.find((x) => x.id === args.id); Object.assign(d, args.input, { name: d.name }); return { ...d }; }
+      case "remove_domain": demoDomains.splice(demoDomains.findIndex((x) => x.id === args.id), 1); return null;
+      case "refresh_domain": { const d = demoDomains.find((x) => x.id === args.id); d.found.checkedAt = new Date().toISOString(); return { ...d }; }
+      case "open_domain_login": return null;
+      case "dns_nameservers": return { default: true, list: ["dns1.registrar-servers.com", "dns2.registrar-servers.com"] };
+      case "set_dns_nameservers": return { default: args.list.length === 0, list: args.list };
       case "dns_accounts": return dnsAccounts.map((a) => ({ ...a }));
       case "add_dns_account": {
         await new Promise((r) => setTimeout(r, 600));
-        if (args.token.trim().length < 8) throw { kind: "PermissionDenied", message: "Cloudflare refused the token: Invalid API Token (1000)" };
-        const a = { id: "cf" + (dnsAccounts.length + 1), name: args.name, kind: "cloudflare", createdAt: new Date().toISOString() };
+        if (args.token.trim().length < 8) throw { kind: "PermissionDenied", message: args.kind === "namecheap" ? "Namecheap refused the key: API Key is invalid" : "Cloudflare refused the token: Invalid API Token (1000)" };
+        const a = { id: "cf" + (dnsAccounts.length + 1), name: args.name, kind: args.kind, createdAt: new Date().toISOString(), username: args.username ?? null };
         dnsAccounts.push(a);
-        dnsZones[a.id] = [{ id: "z9", name: "side-project.app", status: "active", nameServers: [] }];
+        dnsZones[a.id] = [{ id: "z9", name: "side-project.app", status: "active", nameServers: [], expires: args.kind === "namecheap" ? inDays(5) : null }];
         return a;
       }
       case "remove_dns_account": dnsAccounts.splice(dnsAccounts.findIndex((a) => a.id === args.id), 1); return null;

@@ -205,6 +205,21 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE uptime_checks ADD COLUMN alerts INTEGER NOT NULL DEFAULT 1;
     ALTER TABLE uptime_checks ADD COLUMN remind_hour INTEGER NOT NULL DEFAULT 0;
     "#,
+    // v12: the person's domains (looked-up facts as JSON), and the user name some
+    // DNS providers need beside the key.
+    r#"
+    CREATE TABLE domains (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE,
+        registrar TEXT,
+        login_url TEXT,
+        expires TEXT,
+        notes TEXT,
+        found TEXT,
+        created_at TEXT NOT NULL
+    );
+    ALTER TABLE dns_accounts ADD COLUMN username TEXT;
+    "#,
 ];
 
 impl Database {

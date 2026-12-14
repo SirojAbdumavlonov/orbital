@@ -1,3 +1,4 @@
+import { useDomainWatch } from "./lib/domainWatch";
 import { closing } from "./lib/closing";
 import { ShortcutSheet } from "./components/Shortcuts";
 import { ArrowLeft, PanelRightClose } from "lucide-react";
@@ -120,7 +121,7 @@ const GLOBAL_TITLES = {
   uptime: ["Uptime", "Websites and ports checked from this computer, with a notification when one goes down"],
   knownHosts: ["Security", "Saved credentials and the host identities you've verified"],
   settings: ["Settings", "Preferences for Orbital on this computer"],
-  domains: ["Domains", "DNS records at your provider, and whether the world sees them yet"],
+  domains: ["Domains", "Every domain in one place: where it is registered, when it expires, and its DNS records"],
   changes: ["Changes", "What's new and fixed in each version of Orbital"],
   handbook: ["Handbook", "Short guided tours: Orbital points at the real buttons and explains each step"],
   help: ["Help", "Getting started, common tasks and what to do when something goes wrong"],
@@ -310,6 +311,7 @@ function MainWindowJobs() {
   useGuideTracking();
   useWatchSync();
   useWatcherUpdateJobs();
+  useDomainWatch();
   const profilesLoaded = useStore((x) => x.profilesLoaded);
   useSessionRestore(profilesLoaded);
   return null;

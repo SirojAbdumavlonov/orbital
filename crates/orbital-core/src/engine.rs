@@ -9,7 +9,7 @@ use crate::cron::{self, CronChange, CronReport};
 use crate::databases::{self, BackupFormat, DbKind, DbServer, RedisAction, RedisInfo};
 use crate::db::Database;
 use crate::deploy::{self, App, AppInput, Checkout, DeployRecord, RestartKind};
-use crate::dns::{self, DnsAccount, DnsCheck, DnsRecord, DnsZone, ProviderKind, RecordInput, RecordType};
+use crate::dns::{self, DnsAccount, DnsCheck, RecordType};
 use crate::docker::{ComposeAction, ComposeTarget, Container, ContainerAction, ContainerStats};
 use crate::error::{Error, Result};
 use crate::fail2ban::{self, Fail2banStatus};
@@ -58,6 +58,9 @@ mod ai_calls;
 mod engine_admin;
 #[path = "engine_backup.rs"]
 mod engine_backup;
+#[path = "engine_domains.rs"]
+mod engine_domains;
+pub use engine_domains::Nameservers;
 #[path = "engine_more.rs"]
 mod more;
 #[path = "engine_notify.rs"]
@@ -112,7 +115,8 @@ pub struct Engine {
     log_streams: Mutex<HashMap<String, (String, Stream)>>,
     deploying: Mutex<HashSet<String>>,
     /// DNS provider clients, kept once their token was read (like a connection).
-    dns_clients: Mutex<HashMap<String, Arc<dns::Cloudflare>>>,
+    dns_clients: Mutex<HashMap<String, Arc<engine_domains::Provider>>>,
+    domain_endpoints: std::sync::RwLock<engine_domains::Endpoints>,
     /// Cloudflare's API and the resolvers asked when checking; tests point them at local servers.
     dns_endpoints: std::sync::RwLock<(String, Vec<(String, String)>)>,
     uptime: std::sync::Mutex<uptime::Runtime>,
@@ -187,6 +191,7 @@ impl Engine {
             log_streams: Mutex::new(HashMap::new()),
             deploying: Mutex::new(HashSet::new()),
             dns_clients: Mutex::new(HashMap::new()),
+            domain_endpoints: Default::default(),
             dns_endpoints: std::sync::RwLock::new((
                 dns::CLOUDFLARE_API.into(),
                 dns::RESOLVERS.iter().map(|(l, u)| (l.to_string(), u.to_string())).collect(),
@@ -4837,122 +4842,6 @@ impl Engine {
                 ..Default::default()
             },
         );
-    }
-
-    pub fn dns_accounts(&self) -> Result<Vec<DnsAccount>> {
-        dns::list_accounts(&self.db)
-    }
-
-    /// Save a provider account after checking that the token works (it must
-    /// be able to list zones). Nothing is saved when it doesn't.
-    pub async fn add_dns_account(&self, name: &str, kind: ProviderKind, token: &str) -> Result<DnsAccount> {
-        let token = token.trim();
-        if token.is_empty() {
-            return Err(Error::InvalidInput("paste the API token".into()));
-        }
-        let client = dns::Cloudflare::new(&self.cloudflare_base(), zeroize::Zeroizing::new(token.to_string()))?;
-        let probe = DnsAccount {
-            id: String::new(),
-            name: name.trim().to_string(),
-            kind,
-            created_at: String::new(),
-        };
-        if let Err(e) = client.zones().await {
-            self.record_dns(
-                &probe,
-                "dns.account_add",
-                &probe.name,
-                None,
-                &Err::<(), _>(Error::Other(e.to_string())),
-            );
-            return Err(e);
-        }
-        let account = dns::insert_account(&self.db, name, kind)?;
-        if let Err(e) = self.secrets.set(&dns::token_key(&account.id), token) {
-            let _ = dns::delete_account(&self.db, &account.id);
-            return Err(e);
-        }
-        self.dns_clients.lock().await.insert(account.id.clone(), Arc::new(client));
-        self.record_dns(&account, "dns.account_add", &account.name, None, &Ok(()));
-        Ok(account)
-    }
-
-    pub async fn remove_dns_account(&self, id: &str) -> Result<()> {
-        let account = dns::get_account(&self.db, id)?;
-        self.dns_clients.lock().await.remove(id);
-        self.secrets.delete(&dns::token_key(id))?;
-        dns::delete_account(&self.db, id)?;
-        self.record_dns(&account, "dns.account_remove", &account.name, None, &Ok(()));
-        Ok(())
-    }
-
-    /// The account's client, reading its token (through the Touch ID gate) the first time.
-    async fn dns_client(&self, id: &str) -> Result<(DnsAccount, Arc<dns::Cloudflare>)> {
-        let account = dns::get_account(&self.db, id)?;
-        if let Some(c) = self.dns_clients.lock().await.get(id) {
-            return Ok((account, c.clone()));
-        }
-        let key = dns::token_key(id);
-        let _unlock = if self.secrets.gate_enabled() && self.secrets.exists(&key)? {
-            self.verify_presence(format!("use the {} DNS token \"{}\"", account.kind.label(), account.name))
-                .await?;
-            Some(self.secrets.unlock())
-        } else {
-            None
-        };
-        let token = self
-            .secrets
-            .get(&key)?
-            .ok_or_else(|| Error::InvalidInput("this account's token is missing; remove the account and add it again".into()))?;
-        let client = Arc::new(dns::Cloudflare::new(&self.cloudflare_base(), token)?);
-        self.dns_clients.lock().await.insert(id.to_string(), client.clone());
-        Ok((account, client))
-    }
-
-    pub async fn dns_zones(&self, account_id: &str) -> Result<Vec<DnsZone>> {
-        self.dns_client(account_id).await?.1.zones().await
-    }
-
-    pub async fn dns_records(&self, account_id: &str, zone_id: &str) -> Result<Vec<DnsRecord>> {
-        self.dns_client(account_id).await?.1.records(zone_id).await
-    }
-
-    fn describe(r: &RecordInput) -> String {
-        let ttl = if r.ttl == 1 { "auto".to_string() } else { format!("{}s", r.ttl) };
-        let prio = r.priority.map(|p| format!("{p} ")).unwrap_or_default();
-        let proxy = if r.proxied { ", proxied" } else { "" };
-        format!("{} {} {prio}{} (ttl {ttl}{proxy})", r.rtype.as_str(), r.name, r.content)
-    }
-
-    pub async fn create_dns_record(&self, account_id: &str, zone_id: &str, zone: &str, input: &RecordInput) -> Result<DnsRecord> {
-        let (account, c) = self.dns_client(account_id).await?;
-        let r = dns::validate(input, zone)?;
-        let out = c.create(zone_id, &r).await;
-        self.record_dns(&account, "dns.record_create", &r.name, Some(Self::describe(&r)), &out);
-        out
-    }
-
-    pub async fn update_dns_record(
-        &self,
-        account_id: &str,
-        zone_id: &str,
-        zone: &str,
-        record_id: &str,
-        input: &RecordInput,
-    ) -> Result<DnsRecord> {
-        let (account, c) = self.dns_client(account_id).await?;
-        let r = dns::validate(input, zone)?;
-        let out = c.update(zone_id, record_id, &r).await;
-        self.record_dns(&account, "dns.record_update", &r.name, Some(Self::describe(&r)), &out);
-        out
-    }
-
-    /// `label` (type and name) is only for the activity log.
-    pub async fn delete_dns_record(&self, account_id: &str, zone_id: &str, record_id: &str, label: &str) -> Result<()> {
-        let (account, c) = self.dns_client(account_id).await?;
-        let out = c.delete(zone_id, record_id).await;
-        self.record_dns(&account, "dns.record_delete", label, None, &out);
-        out
     }
 
     /// What the public resolvers answer for `name`, compared with `expected`

@@ -2,6 +2,7 @@ import { Check, CheckCircle2, Cloud, Copy, FileText, Globe, Lock, Server } from 
 import { useEffect, useMemo, useState } from "react";
 import { Modal } from "../components/ui";
 import { api, asApiError, CertbotStatus, DnsAccount, DnsRecord, DnsZone, ExecOutput, SiteKind, WebsiteInput, WebsitePlan, WebsiteReport } from "../lib/api";
+import { PROVIDER_NAME } from "../lib/domains";
 import { runJob, useRunningJob } from "../lib/jobs";
 import { BrokenSitesFix } from "../components/BrokenSites";
 import { JobProgress } from "../components/JobProgress";
@@ -22,7 +23,7 @@ type Covering = { account: DnsAccount; zone: DnsZone };
 /** One A record the site needs, and what the zone has for that name today. */
 type Want = { name: string; existing: DnsRecord | null };
 
-/** The Cloudflare zone a domain belongs to (the longest one that matches), if any account has it. */
+/** The provider zone a domain belongs to (the longest one that matches), if any account has it. */
 async function findZone(domain: string): Promise<Covering | null> {
   const accounts = await api.dnsAccounts();
   const all = await Promise.all(accounts.map((account) => api.dnsZones(account.id).then((zones) => zones.map((zone) => ({ account, zone })), () => [] as Covering[])));
@@ -298,7 +299,7 @@ export function NewWebsiteDialog({ sid }: { sid: string }) {
           {domainOk && looking && <div className="notice" style={{ margin: 0 }}>Looking for {domain} in your DNS accounts…</div>}
           {domainOk && !looking && cover && wants && (
             <div className="notice" style={{ margin: 0 }}>
-              <div className="dns-ready-head"><Cloud size={14} /> <b>{cover.zone.name} is in your Cloudflare account “{cover.account.name}”</b></div>
+              <div className="dns-ready-head"><Cloud size={14} /> <b>{cover.zone.name} is in your {PROVIDER_NAME[cover.account.kind]} account “{cover.account.name}”</b></div>
               {cover.zone.status !== "active" && <div className="warn-text">The zone is {cover.zone.status}: the domain's registrar must use {cover.zone.nameServers.join(" and ")} before these records count.</div>}
               <table className="table dns-answers" style={{ marginTop: 6 }}>
                 <tbody>
@@ -316,7 +317,7 @@ export function NewWebsiteDialog({ sid }: { sid: string }) {
                   ))}
                 </tbody>
               </table>
-              <small className="faint">Not proxied through Cloudflare, so Let's Encrypt can reach the server directly.</small>
+              {cover.account.kind === "cloudflare" && <small className="faint">Not proxied through Cloudflare, so Let's Encrypt can reach the server directly.</small>}
             </div>
           )}
           {domainOk && !looking && cover === null && (
@@ -335,7 +336,7 @@ export function NewWebsiteDialog({ sid }: { sid: string }) {
                   ))}
                 </tbody>
               </table>
-              <small className="faint">None of your connected DNS accounts has this domain. Connect Cloudflare on the Domains page to have Orbital add records for you.</small>
+              <small className="faint">None of your connected DNS accounts has this domain. Connect its provider on the Domains page to have Orbital add records for you.</small>
             </div>
           )}
         </div>

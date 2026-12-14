@@ -7,6 +7,8 @@ use orbital_core::databases::{BackupFormat, DbKind, DbServer, RedisAction, Redis
 use orbital_core::deploy::{App, AppInput, Checkout, DeployRecord};
 use orbital_core::dns::{DnsAccount, DnsCheck, DnsRecord, DnsZone, ProviderKind, RecordInput, RecordType};
 use orbital_core::docker::{ComposeAction, ComposeTarget, Container, ContainerAction, ContainerStats};
+use orbital_core::domains::{Domain, DomainInput};
+use orbital_core::engine::Nameservers;
 use orbital_core::engine::{DeployEvent, Engine, ImportReport, PresenceStatus, SessionInfo};
 use orbital_core::fail2ban::Fail2banStatus;
 use orbital_core::firewall::{UfwRuleInput, UfwRuleRef, UfwStatus};
@@ -1353,8 +1355,8 @@ pub fn dns_accounts(engine: Eng) -> R<Vec<DnsAccount>> {
 }
 
 #[tauri::command]
-pub async fn add_dns_account(engine: Eng<'_>, name: String, kind: ProviderKind, token: String) -> R<DnsAccount> {
-    engine.add_dns_account(&name, kind, &token).await
+pub async fn add_dns_account(engine: Eng<'_>, name: String, kind: ProviderKind, token: String, username: Option<String>) -> R<DnsAccount> {
+    engine.add_dns_account(&name, kind, &token, username.as_deref()).await
 }
 
 #[tauri::command]
@@ -1392,6 +1394,56 @@ pub async fn update_dns_record(
 #[tauri::command]
 pub async fn delete_dns_record(engine: Eng<'_>, account_id: String, zone_id: String, record_id: String, label: String) -> R<()> {
     engine.delete_dns_record(&account_id, &zone_id, &record_id, &label).await
+}
+
+#[tauri::command]
+pub async fn public_address(engine: Eng<'_>) -> R<String> {
+    engine.public_address().await
+}
+
+#[tauri::command]
+pub async fn dns_nameservers(engine: Eng<'_>, account_id: String, zone: String) -> R<Nameservers> {
+    engine.dns_nameservers(&account_id, &zone).await
+}
+
+#[tauri::command]
+pub async fn set_dns_nameservers(engine: Eng<'_>, account_id: String, zone: String, list: Vec<String>) -> R<Nameservers> {
+    engine.set_dns_nameservers(&account_id, &zone, &list).await
+}
+
+#[tauri::command]
+pub fn domains(engine: Eng) -> R<Vec<Domain>> {
+    engine.domains()
+}
+
+#[tauri::command]
+pub async fn add_domain(engine: Eng<'_>, input: DomainInput) -> R<Domain> {
+    engine.add_domain(&input).await
+}
+
+#[tauri::command]
+pub fn update_domain(engine: Eng, id: String, input: DomainInput) -> R<Domain> {
+    engine.update_domain(&id, &input)
+}
+
+#[tauri::command]
+pub fn remove_domain(engine: Eng, id: String) -> R<()> {
+    engine.remove_domain(&id)
+}
+
+#[tauri::command]
+pub async fn refresh_domain(engine: Eng<'_>, id: String) -> R<Domain> {
+    engine.refresh_domain(&id).await
+}
+
+/// Open a saved domain's sign-in page. Only the stored address, never one the page sends.
+#[tauri::command]
+pub fn open_domain_login(app: tauri::AppHandle, engine: Eng, id: String) -> R<()> {
+    use tauri_plugin_opener::OpenerExt;
+    let url = engine.domain_login_url(&id)?;
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|e| orbital_core::Error::Other(e.to_string()))
 }
 
 #[tauri::command]

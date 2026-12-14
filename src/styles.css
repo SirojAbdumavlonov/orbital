@@ -612,6 +612,9 @@ tr.dim td { opacity: .6; }
 .domains-add { margin-top: 14px; justify-content: center; }
 .domains-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .domains-main.scroll { overflow: auto; }
+.domains-actions { text-align: right; }
+.domains-actions > * { vertical-align: middle; margin-left: 4px; }
+.domains-foot { padding: 0 14px; }
 .check-form { align-items: flex-end; flex-wrap: wrap; gap: 10px; }
 .check-form .field.grow { white-space: normal; min-width: 180px; }
 .notice.bad-text { display: block; }

@@ -5,6 +5,7 @@
 use orbital_core::audit::{AuditFilter, Outcome};
 use orbital_core::db::Database;
 use orbital_core::dns::{ProviderKind, RecordInput, RecordType};
+use orbital_core::domains::DomainInput;
 use orbital_core::engine::Engine;
 use orbital_core::secrets::{MemoryStore, SecretStore};
 use orbital_core::Error;
@@ -62,6 +63,63 @@ async fn serve(handler: Handler) -> String {
                 );
                 let (code, reply) = handler(&method, &path, &head, &body);
                 let text = reply.to_string();
+                let resp = format!(
+                    "HTTP/1.1 {code} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+                    text.len()
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            });
+        }
+    });
+    format!("http://{addr}")
+}
+
+/// Like `serve`, but a string reply is sent as it is (XML, the trace page).
+async fn serve_text(handler: Handler) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else { return };
+            let handler = handler.clone();
+            tokio::spawn(async move {
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 4096];
+                let head_end = loop {
+                    let n = sock.read(&mut tmp).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    buf.extend_from_slice(&tmp[..n]);
+                    if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break i;
+                    }
+                };
+                let head = String::from_utf8_lossy(&buf[..head_end]).to_string();
+                let len = head
+                    .lines()
+                    .find_map(|l| {
+                        l.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .map(|v| v.trim().parse::<usize>().unwrap_or(0))
+                    })
+                    .unwrap_or(0);
+                while buf.len() < head_end + 4 + len {
+                    let n = sock.read(&mut tmp).await.unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&tmp[..n]);
+                }
+                let body = String::from_utf8_lossy(&buf[head_end + 4..]).to_string();
+                let mut first = head.lines().next().unwrap_or_default().split_whitespace();
+                let (method, path) = (
+                    first.next().unwrap_or_default().to_string(),
+                    first.next().unwrap_or_default().to_string(),
+                );
+                let (code, reply) = handler(&method, &path, &head, &body);
+                let text = reply.as_str().map(str::to_string).unwrap_or_else(|| reply.to_string());
                 let resp = format!(
                     "HTTP/1.1 {code} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
                     text.len()
@@ -190,12 +248,12 @@ async fn accounts_records_and_checks() {
     );
 
     // A token that doesn't work is refused and nothing is saved.
-    let bad = engine.add_dns_account("Personal", ProviderKind::Cloudflare, "wrong").await;
+    let bad = engine.add_dns_account("Personal", ProviderKind::Cloudflare, "wrong", None).await;
     assert!(matches!(bad, Err(Error::PermissionDenied(_))), "{bad:?}");
     assert!(engine.dns_accounts().unwrap().is_empty());
 
     let acc = engine
-        .add_dns_account("Personal", ProviderKind::Cloudflare, " good-token ")
+        .add_dns_account("Personal", ProviderKind::Cloudflare, " good-token ", None)
         .await
         .unwrap();
     assert_eq!(store.get(&format!("dns:{}:token", acc.id)).unwrap().unwrap().as_str(), "good-token");
@@ -299,4 +357,148 @@ async fn accounts_records_and_checks() {
     engine.remove_dns_account(&acc.id).await.unwrap();
     assert!(store.get(&format!("dns:{}:token", acc.id)).unwrap().is_none());
     assert!(engine.dns_accounts().unwrap().is_empty());
+}
+
+/// A Namecheap with one domain, keeping its records; the form bodies are kept for checking.
+fn namecheap(hosts: Arc<Mutex<Vec<[String; 3]>>>, forms: Arc<Mutex<Vec<String>>>) -> Handler {
+    Arc::new(move |method, path, _, body| {
+        if path.starts_with("/trace") {
+            return (200, json!("h=x\nip=203.0.113.77\n"));
+        }
+        forms.lock().unwrap().push(format!("{method} {path} {body}"));
+        let form: std::collections::HashMap<String, String> = url::form_urlencoded::parse(body.as_bytes()).into_owned().collect();
+        let ok = |inner: String| {
+            (
+                200,
+                json!(format!(
+                    r#"<ApiResponse Status="OK"><CommandResponse>{inner}</CommandResponse></ApiResponse>"#
+                )),
+            )
+        };
+        if form["ApiKey"] != "good-key" {
+            return (
+                200,
+                json!(r#"<ApiResponse Status="ERROR"><Errors><Error Number="1011102">API Key is invalid</Error></Errors></ApiResponse>"#),
+            );
+        }
+        let mut hosts = hosts.lock().unwrap();
+        match form["Command"].as_str() {
+            "namecheap.domains.getList" => ok(r#"<DomainGetListResult><Domain Name="example.com" Expires="05/01/2027" IsExpired="false"/></DomainGetListResult><Paging><TotalItems>1</TotalItems></Paging>"#.into()),
+            "namecheap.domains.dns.getHosts" => {
+                let rows: String = hosts
+                    .iter()
+                    .enumerate()
+                    .map(|(i, [name, t, addr])| format!(r#"<host HostId="{}" Name="{name}" Type="{t}" Address="{addr}" MXPref="10" TTL="1799"/>"#, i + 1))
+                    .collect();
+                ok(format!(r#"<DomainDNSGetHostsResult IsUsingOurDNS="true" EmailType="MX">{rows}</DomainDNSGetHostsResult>"#))
+            }
+            "namecheap.domains.dns.setHosts" => {
+                *hosts = (1..)
+                    .map_while(|n| {
+                        Some([form.get(&format!("HostName{n}"))?.clone(), form[&format!("RecordType{n}")].clone(), form[&format!("Address{n}")].clone()])
+                    })
+                    .collect();
+                ok(r#"<DomainDNSSetHostsResult IsSuccess="true"/>"#.into())
+            }
+            other => panic!("unexpected {other}"),
+        }
+    })
+}
+
+#[tokio::test]
+async fn namecheap_keeps_the_other_records_and_domains_look_themselves_up() {
+    let hosts = Arc::new(Mutex::new(vec![["@".to_string(), "A".into(), "203.0.113.1".into()]]));
+    let forms: Arc<Mutex<Vec<String>>> = Arc::default();
+    let nc = serve_text(namecheap(hosts.clone(), forms.clone())).await;
+    let base: Arc<Mutex<String>> = Arc::default();
+    let registry = base.clone();
+    let rdap = serve(Arc::new(move |_, path, _, _| match path {
+        "/bootstrap" => (200, json!({ "services": [[["uz"], [registry.lock().unwrap().clone()]]] })),
+        "/domain/example.uz" => (
+            200,
+            json!({ "ldhName": "example.uz", "events": [{ "eventAction": "expiration", "eventDate": "2027-11-09T00:00:00Z" }],
+                    "nameservers": [{ "ldhName": "hera.ns.cloudflare.com." }] }),
+        ),
+        _ => (404, json!({})),
+    }))
+    .await;
+    *base.lock().unwrap() = rdap.clone();
+    let store = Arc::new(MemoryStore::default());
+    let engine = Engine::new(Arc::new(Database::in_memory().unwrap()), store.clone());
+    engine.set_domain_endpoints(&format!("{nc}/api"), &format!("{nc}/trace"), &format!("{rdap}/bootstrap"));
+
+    let bad = engine.add_dns_account("Shop", ProviderKind::Namecheap, "wrong", Some("alex")).await;
+    assert!(matches!(bad, Err(Error::PermissionDenied(_))), "{bad:?}");
+    let acc = engine
+        .add_dns_account("Shop", ProviderKind::Namecheap, "good-key", Some("alex"))
+        .await
+        .unwrap();
+    assert_eq!(acc.username.as_deref(), Some("alex"));
+    let zones = engine.dns_zones(&acc.id).await.unwrap();
+    assert_eq!(
+        (zones[0].name.as_str(), zones[0].expires.as_deref()),
+        ("example.com", Some("2027-05-01"))
+    );
+
+    let www = record(RecordType::A, "www", "203.0.113.2");
+    let made = engine.create_dns_record(&acc.id, "example.com", "example.com", &www).await.unwrap();
+    assert_eq!(made.name, "www.example.com");
+    assert_eq!(hosts.lock().unwrap().len(), 2, "the apex record is still there");
+    let changed = record(RecordType::A, "www", "203.0.113.3");
+    engine
+        .update_dns_record(&acc.id, "example.com", "example.com", &made.id, &changed)
+        .await
+        .unwrap();
+    engine
+        .delete_dns_record(&acc.id, "example.com", "2", "A www.example.com")
+        .await
+        .unwrap();
+    assert_eq!(*hosts.lock().unwrap(), [["@".to_string(), "A".into(), "203.0.113.1".into()]]);
+    // The key is sent in the body, never in the address, and is not logged.
+    assert!(forms
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|f| f.starts_with("POST /api ") && f.contains("ClientIp=203.0.113.77")));
+    let log = format!("{:?}", engine.audit_query(&AuditFilter::default()).unwrap());
+    assert!(!log.contains("good-key"), "{log}");
+
+    let d = engine
+        .add_domain(&DomainInput {
+            name: "https://www.example.uz/".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(d.name, "example.uz");
+    assert_eq!(d.found.expires.as_deref(), Some("2027-11-09"));
+    assert_eq!(d.dns_host.as_deref(), Some("Cloudflare"));
+    let other = engine
+        .add_domain(&DomainInput {
+            name: "example.zz".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert!(other.found.error.is_some() && other.found.expires.is_none());
+    engine.remove_domain(&other.id).unwrap();
+    assert_eq!(engine.domains().unwrap().len(), 1);
+}
+
+/// Against the real registries. `ORBITAL_IT_DOMAIN=name cargo test … -- --ignored`
+#[tokio::test]
+#[ignore = "needs the internet"]
+async fn a_real_registry_answers() {
+    let name = std::env::var("ORBITAL_IT_DOMAIN").unwrap_or_else(|_| "example.com".into());
+    let engine = Engine::new(Arc::new(Database::in_memory().unwrap()), Arc::new(MemoryStore::default()));
+    let d = engine
+        .add_domain(&DomainInput {
+            name,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    println!("{:?} dns: {:?}", d.found, d.dns_host);
+    assert!(d.found.error.is_none(), "{:?}", d.found.error);
+    assert!(d.found.expires.is_some());
 }
