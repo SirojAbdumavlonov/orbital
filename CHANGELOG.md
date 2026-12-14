@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 1.28.0 (2026-12-14)
+
 - **Copy and paste in terminals on Windows and Linux**: no shortcut worked there. Now Ctrl+Shift+C and Ctrl+Shift+V copy and paste, as do Ctrl+Insert, Shift+Insert and right-click; on Windows, Ctrl+C copies selected text and Ctrl+V pastes. It works with any keyboard layout.
 - **Set up a new server**: a new tab walks a fresh server through updates, an administrator account, key sign-in, the firewall, Fail2ban, SSH hardening, automatic security updates and Telegram alerts, in an order that doesn't lock you out.
 - **Backups that leave the server**: a scheduled backup can also be copied to S3, R2, B2 or other S3-compatible storage you have saved, and a copy that fails counts as a failed backup.
