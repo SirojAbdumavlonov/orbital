@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 1.29.0 (2026-12-14)
+
 - **All your domains in one list**: Domains now opens on every domain you own, whoever sold it to you: where it is registered, when it expires and who serves its DNS. Add one by name and the public registry fills in the rest (including .uz); keep the registrar's sign-in page and notes beside it, and get a warning 30 days before it expires.
 - **Namecheap**: connect a Namecheap account to change records and nameservers from Orbital, next to Cloudflare. Namecheap itself allows its API only for larger or paying accounts.
 
