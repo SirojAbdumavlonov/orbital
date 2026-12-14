@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { isMac, KEYS, mod } from "../lib/platform";
+import { isMac, KEYS, mod, isWindows } from "../lib/platform";
 import { Modal } from "./ui";
 
 /** Every keyboard shortcut, as this platform writes them (Help page and the ⌘/ sheet). */
@@ -14,6 +14,7 @@ export function ShortcutTable() {
         <tr><td><kbd>{KEYS.sidebar}</kbd></td><td>Show or hide the sidebar</td></tr>
         <tr><td><kbd>{KEYS.pane}</kbd></td><td>Hide or show the right-hand pane (the editor in Files, the details panel in Services, Docker…) to give the list the whole width</td></tr>
         <tr><td><kbd>{KEYS.copy}</kbd> <kbd>{KEYS.paste}</kbd></td><td>In Files: copy the selected file or folder, and paste here files copied in Orbital (same or another server) or on this computer, or a copied screenshot</td></tr>
+        {!isMac && <tr><td><kbd>Ctrl+Shift+C</kbd> <kbd>Ctrl+Shift+V</kbd></td><td>In a terminal: copy and paste (also Ctrl+Insert, Shift+Insert and right-click{isWindows ? "; Ctrl+C copies selected text, Ctrl+V pastes" : ""})</td></tr>}
         <tr><td><kbd>{KEYS.zoomIn}</kbd> <kbd>{KEYS.zoomOut}</kbd> <kbd>{KEYS.zoomReset}</kbd></td><td>Bigger, smaller, back to normal: the terminal's text in a terminal, the editor's in the editor, the whole interface anywhere else</td></tr>
         <tr><td><kbd>{KEYS.gotoFolder}</kbd></td><td>In Files: go to a folder by typing its path</td></tr>
         <tr><td><kbd>→</kbd></td><td>In the terminal, at the end of a line: accept the suggestion</td></tr>

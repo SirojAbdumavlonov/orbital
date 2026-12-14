@@ -78,6 +78,7 @@ pub mod swap;
 pub mod sysinfo;
 pub mod system;
 pub mod terminal;
+pub mod timeline;
 pub mod timers;
 pub mod tlsinspect;
 pub mod tools;

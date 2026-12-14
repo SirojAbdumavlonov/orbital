@@ -1,3 +1,4 @@
+import { handleClipboardKey } from "../lib/termClipboard";
 import { PaneClose } from "../components/PaneClose";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
@@ -29,6 +30,8 @@ function Player({ cast, onDone }: { cast: Cast; onDone?: () => void }) {
 
   useEffect(() => {
     const t = new Terminal({ cols: cast.width, rows: cast.height, fontFamily: codeFont(), fontSize, disableStdin: true, scrollback: 5000, convertEol: false });
+    // A recording can be copied from (Ctrl+C on Windows and Linux; ⌘C works by itself).
+    t.attachCustomKeyEventHandler((e) => !handleClipboardKey(t, e));
     const fit = new FitAddon();
     t.loadAddon(fit);
     t.open(host.current!);

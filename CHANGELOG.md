@@ -4,6 +4,13 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **Copy and paste in terminals on Windows and Linux**: no shortcut worked there. Now Ctrl+Shift+C and Ctrl+Shift+V copy and paste, as do Ctrl+Insert, Shift+Insert and right-click; on Windows, Ctrl+C copies selected text and Ctrl+V pastes. It works with any keyboard layout.
+- **Set up a new server**: a new tab walks a fresh server through updates, an administrator account, key sign-in, the firewall, Fail2ban, SSH hardening, automatic security updates and Telegram alerts, in an order that doesn't lock you out.
+- **Backups that leave the server**: a scheduled backup can also be copied to S3, R2, B2 or other S3-compatible storage you have saved, and a copy that fails counts as a failed backup.
+- **Telegram buttons**: the bot on your server now shows services, containers, images and logs, and can restart them or the server, asking first; tapping through pages rewrites one message. It works without an AI key.
+- **Timeline**: what happened before something broke, in one list: failures, restarts, out-of-memory kills, package updates, sign-ins, changed config files, your own changes and resource spikes.
+- **The Jobs list opens again**: clicking Jobs in the sidebar showed nothing, because the sidebar cut off the list beside it; the "+" menu for adding a server and the ghost of a dragged server were cut off the same way. Domains seen also keeps its result when you leave the tab while it is still watching.
+
 ## 1.27.4 (2026-12-13)
 
 - **Steadier checks**: the new update-count test runs only where a Unix shell is native.

@@ -5,7 +5,7 @@ import { DrawerClose, Skeleton } from "../components/ui";
 import { api, asApiError, CaptureReport, SeenName, TrafficConnection, TrafficReport, TrafficRequest } from "../lib/api";
 import { runJob, stopJob, useRunningJob } from "../lib/jobs";
 import { bytes } from "../lib/format";
-import { useKept } from "../lib/kept";
+import { moveTo, useKept } from "../lib/kept";
 import { useRemote } from "../lib/remote";
 import { asCurl, ConnectionFilter, filterConnections, filterRequests, NO_FILTER, RequestFilter, statusClass, tally, UNKNOWN_HOST } from "../lib/requestFilter";
 import { SessionState, useStore } from "../store";
@@ -222,7 +222,7 @@ const SECONDS = [15, 30, 60, 120];
 /** Domains seen on the wire for a short while: HTTPS server names and HTTP Host headers, in and out (tcpdump). */
 function Names({ sid }: { sid: string }) {
   const [secs, setSecs] = useKept(`${sid}:requests:secs`, 30);
-  const [result, setResult] = useKept<CaptureReport | null>(`${sid}:requests:names`, null);
+  const [result] = useKept<CaptureReport | null>(`${sid}:requests:names`, null);
   const [dir, setDir] = useKept<"" | "in" | "out">(`${sid}:requests:namesDir`, "");
   const [q, setQ] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -230,7 +230,9 @@ function Names({ sid }: { sid: string }) {
   async function start() {
     setError(null);
     try {
-      setResult(await runJob((p) => api.captureDomains(sid, secs, p), { key: `capture:${sid}`, title: `Watching domains for ${secs} s`, sid, done: (r) => `${r.names.length} domains seen` }));
+      const report = await runJob((p) => api.captureDomains(sid, secs, p), { key: `capture:${sid}`, title: `Watching domains for ${secs} s`, sid, done: (r) => `${r.names.length} domains seen` });
+      // Kept even if the tab was left meanwhile: the Jobs list leads back here.
+      moveTo(`${sid}:requests:names`, report);
     } catch (e) {
       const m = asApiError(e).message;
       if (!/cancel/i.test(m)) setError(m);

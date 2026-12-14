@@ -388,6 +388,8 @@ export interface ProcSample { name: string; user: string; pid: number; cpu: numb
 export interface Moment { t: number; procs: ProcSample[]; disks: { mount: string; used: number; total: number }[] }
 /** One disk over a range: [time, bytes used] points, growth per day, when it fills (Unix seconds). */
 export interface DiskSeries { mount: string; total: number; points: [number, number][]; perDay: number | null; fullAt: number | null }
+/** From the server's own records (the incident timeline). */
+export interface ServerEvent { t: number; kind: "boot" | "failed" | "service" | "oom" | "package" | "signin" | "file"; bad: boolean; title: string; detail: string }
 /** Something that happened on a server: "restart", or the audit category of a change Orbital made. */
 export interface MetricEvent { t: number; kind: string; action: string; target: string | null; ok: boolean }
 export interface UptimeRangePoint { t: number; latencyMs: number | null; down: number; total: number }
@@ -676,7 +678,8 @@ export interface ServiceSpec { name: string; description: string; command: strin
 // ---------- scheduled backups ----------
 export type BackupSource = { kind: "folder"; path: string } | { kind: "database"; engine: DbKind; name: string; container?: string | null };
 export interface BackupSchedule { every: "hour" | "day" | "week" | "month"; weekday: number; hour: number; minute: number; monthday?: number }
-export interface BackupJob { id: string; name: string; source: BackupSource; schedule: BackupSchedule; keep: number; /** Where backups go; none: /var/backups/orbital/<id>. */ dir?: string | null }
+export interface BackupJob { id: string; name: string; source: BackupSource; schedule: BackupSchedule; keep: number; /** Where backups go; none: /var/backups/orbital/<id>. */ dir?: string | null; /** Also copied to S3-compatible storage. */ offsite?: Offsite | null }
+export interface Offsite { storage: string; name: string; bucket: string; folder: string }
 export interface BackupFile { path: string; bytes: number; at: number }
 export interface BackupStatus { job: BackupJob; files: BackupFile[]; lastRun: number | null; lastError: string | null; scheduled: boolean }
 export type RestoreTo = "copy" | "original";
@@ -1339,7 +1342,7 @@ export interface WatchInstalled { status: WatchStatus; testError: string | null 
 
 export type AiProvider = "claude" | "openai";
 /** The Telegram agent also takes services that speak OpenAI's API. */
-export type AgentProvider = AiProvider | "deepseek" | "grok" | "mistral" | "gemini" | "openrouter";
+export type AgentProvider = AiProvider | "deepseek" | "grok" | "mistral" | "gemini" | "openrouter" | /** Buttons only, no AI. */ "none";
 
 /** Typed once; the token and key go to the server only (root-only file), never kept in Orbital. */
 export interface AgentSetup {
@@ -1583,6 +1586,7 @@ export const api = {
   copyWithin: (sessionId: string, from: string, to: string, onProgress?: OnProgress) =>
     invoke<void>("copy_within", { sessionId, from, to, progress: progressChannel(onProgress) }),
   /** What this computer's clipboard holds: copied files, text, or an image saved as a temporary PNG. */
+  clipboardText: () => invoke<string | null>("clipboard_text"),
   clipboardRead: () => invoke<{ files: string[]; text: string | null; image: string | null; native: boolean }>("clipboard_read"),
 
   /** Copy a file or folder from one connected server to another (streamed through this computer). */
@@ -1818,6 +1822,7 @@ export const api = {
   addAuthorizedKey: (sessionId: string, line: string) => invoke<AuthorizedKeys>("add_authorized_key", { sessionId, line }),
   removeAuthorizedKey: (sessionId: string, line: string, force: boolean) => invoke<AuthorizedKeys>("remove_authorized_key", { sessionId, line, force }),
   /** A server's history between two times (Unix seconds) in at most `max` buckets: [bucket seconds, points]. */
+  serverEvents: (sessionId: string, hours: number) => invoke<{ events: ServerEvent[]; partial: boolean }>("server_events", { sessionId, hours }),
   metricHistory: (profileId: string, from: number, to: number, max: number) => invoke<[number, MetricPoint[]]>("metric_history", { profileId, from, to, max }),
   metricMoment: (profileId: string, t: number, within: number) => invoke<Moment | null>("metric_moment", { profileId, t, within }),
   diskHistory: (profileId: string, from: number, to: number, max: number) => invoke<DiskSeries[]>("disk_history", { profileId, from, to, max }),

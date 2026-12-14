@@ -16,7 +16,7 @@ function copy(text: string, what: string) {
 }
 
 /** After a key from this computer was allowed in: offer to sign in with it instead of a password. */
-async function offerKeyLogin(s: SessionState, key: LocalKey) {
+export async function offerKeyLogin(s: SessionState, key: LocalKey) {
   const p = s.profile;
   if (p.authMethod === "key" && p.keyPath === key.path) return;
   const st = useStore.getState();

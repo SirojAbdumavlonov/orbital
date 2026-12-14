@@ -38,9 +38,11 @@ export const toolIcon = (t?: DetectedTool) => (t && CATEGORY_ICON[t.category]) |
 /** Tabs that exist on every server, with no detected software behind them. */
 export const builtinHint = (id: string) => BUILTIN[id]?.hint;
 const BUILTIN: Record<string, { name: string; hint: string; icon: typeof Gauge }> = {
+  setup: { name: "Set up server", hint: "A checklist for a new server: updates, keys, firewall, Fail2ban, hardening, alerts", icon: ShieldCheck },
+  timeline: { name: "Timeline", hint: "What happened before something broke: changes, updates, failures, restarts and spikes", icon: History },
   checkup: { name: "Checkup", hint: "What needs attention on this server, and how to fix it", icon: Stethoscope },
   alerts: { name: "Server alerts", hint: "Telegram alerts sent by the server itself, even while Orbital is closed", icon: BellRing },
-  agent: { name: "AI agent", hint: "Ask about this server from Telegram (Claude or ChatGPT), with alerts", icon: Bot },
+  agent: { name: "Telegram bot", hint: "Services, containers, logs and restart from Telegram buttons; optionally ask an AI", icon: Bot },
   cleanup: { name: "Disk cleanup", hint: "Free space: old journal, package cache, Docker leftovers", icon: HardDrive },
   updates: { name: "Updates", hint: "Install package and security updates; reboot", icon: PackageCheck },
   deploy: { name: "Deploy", hint: "Pull, build and restart your app; roll back", icon: Rocket },

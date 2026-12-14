@@ -390,6 +390,11 @@ pub async fn traffic(engine: Eng<'_>, session_id: String) -> R<orbital_core::tra
 }
 
 #[tauri::command]
+pub async fn server_events(engine: Eng<'_>, session_id: String, hours: u32) -> R<orbital_core::timeline::ServerEvents> {
+    engine.server_events(&session_id, hours).await
+}
+
+#[tauri::command]
 pub async fn logins(engine: Eng<'_>, session_id: String) -> R<orbital_core::logins::LoginsReport> {
     engine.logins(&session_id).await
 }
@@ -537,6 +542,12 @@ pub async fn failed_units(engine: Eng<'_>, session_id: String) -> R<Vec<String>>
 #[tauri::command]
 pub async fn copy_within(engine: Eng<'_>, session_id: String, from: String, to: String, progress: Channel<ProgressEvent>) -> R<()> {
     progress::run_job(progress.id(), sink(progress), engine.copy_within(&session_id, &from, &to)).await
+}
+
+/// The clipboard's text, for pasting into a terminal.
+#[tauri::command]
+pub fn clipboard_text() -> Option<String> {
+    crate::clipboard::text()
 }
 
 /// What the system clipboard holds that Files can paste: copied files, text, or an image.

@@ -9,7 +9,7 @@ import { SessionState, useStore } from "../store";
 
 // Scheduled backups (Backups tab): jobs live on the server as a script and a
 // cron line (orbital_core::backups), so they run whether or not Orbital is
-// open. Backups stay on the server; download one to keep a copy elsewhere.
+// open. Backups stay on the server, and can also be copied to S3-compatible storage.
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const ENGINES: { kind: DbKind; name: string; tool: string }[] = [
@@ -140,7 +140,7 @@ export function BackupsView({ s }: { s: SessionState }) {
                   <Icon size={16} className="faint" />
                   <div className="backup-job-text">
                     <b>{j.name}</b>
-                    <span className="faint">{sourceText(j)} · {scheduleText(j)} · keeps {j.keep}</span>
+                    <span className="faint">{sourceText(j)} · {scheduleText(j)} · keeps {j.keep}{j.offsite ? ` · copied to ${j.offsite.name}` : ""}</span>
                     <span className={st.lastError ? "backup-bad" : "faint"}>
                       {!st.scheduled ? "Not scheduled (its cron line is missing); save it again. " : ""}
                       {st.lastRun ? `Last run ${relativeTime(st.lastRun)}${st.lastError ? `: failed: ${st.lastError}` : ""}` : "Hasn't run yet"}
@@ -239,6 +239,17 @@ function JobDialog({ s, job, taken, onClose, onSaved }: { s: SessionState; job: 
   }, [kind, placeValue, sid, places.length]);
   const [hh, mm] = time.split(":").map((x) => Number(x));
   const defaultName = (kind === "folder" ? path.split("/").filter(Boolean).pop() : db) || "Backup";
+  const storages = useStore((x) => x.profiles).filter((p) => p.protocol === "s3");
+  const [copyTo, setCopyTo] = useState(job?.offsite?.storage ?? "");
+  const [bucket, setBucket] = useState(job?.offsite?.bucket ?? "");
+  const [folder, setFolder] = useState(job?.offsite?.folder ?? "");
+  /** A saved storage may already point at a bucket (and a folder in it). */
+  function pickStorage(id: string) {
+    setCopyTo(id);
+    const [first = "", ...rest] = (storages.find((p) => p.id === id)?.initialPath ?? "").split("/").filter(Boolean);
+    setBucket(first);
+    setFolder(rest.join("/"));
+  }
   const defaultDir = `/var/backups/orbital/${job?.id ?? newId(name.trim() || defaultName, taken)}`;
   const save = async () => {
     const j: BackupJob = {
@@ -248,6 +259,7 @@ function JobDialog({ s, job, taken, onClose, onSaved }: { s: SessionState; job: 
       schedule: { every, weekday, monthday, hour: hh || 0, minute: mm || 0 },
       keep: Number(keep) || 0,
       dir: dir.trim() || null,
+      offsite: copyTo ? { storage: copyTo, name: storages.find((p) => p.id === copyTo)?.name ?? job?.offsite?.name ?? "", bucket: bucket.trim(), folder: folder.trim() } : null,
     };
     setBusy(true);
     setProblem(null);
@@ -266,7 +278,7 @@ function JobDialog({ s, job, taken, onClose, onSaved }: { s: SessionState; job: 
       subtitle="Saved on the server as a cron job; it runs as root at the time you choose (the server's clock)."
       keepOnOutsideClick
       onClose={onClose}
-      footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy || (kind === "database" && !db.trim()) || (kind === "folder" && !path.trim())} onClick={save}>{busy ? "Saving…" : job ? "Save" : "Schedule backup"}</button></>}
+      footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy || (!!copyTo && !bucket.trim()) || (kind === "database" && !db.trim()) || (kind === "folder" && !path.trim())} onClick={save}>{busy ? "Saving…" : job ? "Save" : "Schedule backup"}</button></>}
     >
       <div className="route-form">
         <label className="field"><span>Name <span className="faint">(optional)</span></span><input className="input" value={name} placeholder={defaultName} onChange={(e) => setName(e.target.value)} autoFocus /></label>
@@ -339,6 +351,25 @@ function JobDialog({ s, job, taken, onClose, onSaved }: { s: SessionState; job: 
             <div className="input-suffix"><input className="input mono" style={{ maxWidth: 80 }} inputMode="numeric" value={keep} onChange={(e) => setKeep(e.target.value.replace(/\D/g, "").slice(0, 2))} /><span>backups; older ones are deleted</span></div>
           </label>
         </div>
+        <label className="field">
+          <span>Also copy each backup to <span className="faint">(optional)</span></span>
+          <select className="input" value={copyTo} onChange={(e) => pickStorage(e.target.value)}>
+            <option value="">Nowhere: it stays on this server</option>
+            {storages.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            {job?.offsite && !storages.some((p) => p.id === job.offsite!.storage) && <option value={job.offsite.storage}>{job.offsite.name} (as set up)</option>}
+          </select>
+          <span className="hint">
+            {storages.length === 0
+              ? "A backup on the same server is lost with it. Add an S3, R2 or B2 connection (Add server), then choose it here."
+              : "A copy survives the loss of this server. Its key is stored on the server for the administrator only, so use a key limited to this one bucket."}
+          </span>
+        </label>
+        {copyTo && (
+          <div className="grid2">
+            <label className="field"><span>Bucket</span><input className="input mono" value={bucket} onChange={(e) => setBucket(e.target.value)} placeholder="my-backups" /></label>
+            <label className="field"><span>Folder in it <span className="faint">(optional)</span></span><input className="input mono" value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="web-01" /></label>
+          </div>
+        )}
         {problem && <div className="alert">{problem}</div>}
       </div>
     </Modal>

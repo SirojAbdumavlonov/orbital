@@ -20,10 +20,12 @@ Telegram is spoken with the standard library; the AI provider through its
 official SDK, installed in /opt/orbital-agent/venv.
 """
 
+import hashlib
 import json
 import os
 import re
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -34,7 +36,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 CONFIG = "/etc/orbital-agent/config.json"
 STATE_DIR = "/var/lib/orbital-agent"
 STATE = STATE_DIR + "/state.json"
@@ -467,9 +469,242 @@ class ProviderError(Exception):
 
 def make_provider(cfg):
     provider = cfg.get("provider")
+    if provider == "none":
+        return None
     if provider == "openai" or provider in COMPATIBLE:
         return ChatGPT(cfg["api_key"], cfg.get("model"), provider)
     return Claude(cfg["api_key"], cfg.get("model"))
+
+
+# -------------------------------------------------------------------- menu
+# Buttons that look after the server without any AI. A tap rewrites the same
+# message (editMessageText), so lists, pages and details don't pile up in the chat.
+
+PAGE = 8
+CONFIRM_TTL = 120
+# Stopping these from a phone can leave no way back in (or no bot).
+KEEP_RUNNING = re.compile(r"^(ssh|sshd|dbus|networking|systemd-networkd|systemd-logind|NetworkManager|orbital-agent)(\.service|\.socket)?$")
+
+
+def token(name):
+    """A short, stable stand-in for a name: Telegram allows 64 bytes in a button."""
+    return hashlib.sha1(name.encode()).hexdigest()[:10]
+
+
+def button(text, data):
+    return {"text": text, "callback_data": data}
+
+
+def lines_of(args, timeout=30):
+    try:
+        p = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return [l for l in p.stdout.splitlines() if l.strip()]
+
+
+def services():
+    """[(unit, active state)] of every service, failed ones first."""
+    out = []
+    for line in lines_of(["systemctl", "list-units", "--type=service", "--all", "--no-legend", "--plain", "--no-pager"]):
+        f = line.split()
+        if len(f) >= 4 and f[1] != "not-found" and NAME_RE.match(f[0]):
+            out.append((f[0], f[2]))
+    return sorted(out, key=lambda s: (s[1] != "failed", s[1] != "active", s[0].lower()))
+
+
+def containers():
+    out = []
+    for line in lines_of(["docker", "ps", "-a", "--format", "{{json .}}"]):
+        try:
+            c = json.loads(line)
+            out.append({"name": c["Names"].split(",")[0], "image": c.get("Image", ""), "state": c.get("State", ""), "status": c.get("Status", "")})
+        except (ValueError, KeyError):
+            pass
+    return sorted(out, key=lambda c: (c["state"] == "running", c["name"]))
+
+
+def images():
+    out = []
+    for line in lines_of(["docker", "images", "--format", "{{json .}}"]):
+        try:
+            i = json.loads(line)
+            tagged = i["Repository"] != "<none>" and i["Tag"] != "<none>"
+            ref = i["Repository"] + ":" + i["Tag"] if tagged else i["ID"]
+            out.append({"name": ref, "size": i.get("Size", ""), "age": i.get("CreatedSince", ""), "tagged": tagged})
+        except (ValueError, KeyError):
+            pass
+    return out
+
+
+def paged(items, page, prefix, label):
+    """The buttons of one page: one per item, then the page turner."""
+    pages = max(1, (len(items) + PAGE - 1) // PAGE)
+    page = max(0, min(page, pages - 1))
+    rows = [[button(*label(i))] for i in items[page * PAGE : (page + 1) * PAGE]]
+    if pages > 1:
+        rows.append([button("‹", f"{prefix}:{(page - 1) % pages}"), button(f"{page + 1}/{pages}", f"{prefix}:{page}"), button("›", f"{prefix}:{(page + 1) % pages}")])
+    return rows
+
+
+DOTS = {"active": "🟢", "failed": "🔴", "running": "🟢", "exited": "⚪", "paused": "🟡", "restarting": "🔴"}
+
+
+def short_logs(args, limit=3000):
+    """The newest log lines that fit in one message."""
+    try:
+        p = subprocess.run(args, capture_output=True, text=True, timeout=30, errors="replace")
+    except (OSError, subprocess.TimeoutExpired):
+        return "Couldn't read the logs."
+    lines = [l[:160] for l in (p.stdout + p.stderr).splitlines()]
+    kept, size = [], 0
+    for line in reversed(lines):
+        size += len(line) + 1
+        if size > limit:
+            break
+        kept.append(line)
+    return "\n".join(reversed(kept)) or "No log lines."
+
+
+class Menu:
+    """Each screen is (text, buttons). `handle` maps a tapped button to the next screen."""
+
+    def __init__(self, server):
+        self.server = server
+
+    def home(self):
+        load = os.getloadavg()[0]
+        mem = dict(l.split(":", 1) for l in open("/proc/meminfo").read().splitlines()) if os.path.exists("/proc/meminfo") else {}
+        total = int(mem.get("MemTotal", "0 kB").split()[0] or 0)
+        free = int(mem.get("MemAvailable", "0 kB").split()[0] or 0)
+        disk = shutil.disk_usage("/")
+        text = f"🖥 {self.server}\nLoad {load:.2f} · Memory {100 * (total - free) // total if total else 0}% · Disk {100 * disk.used // disk.total}%"
+        rows = [[button("Services", "m:s:0")]]
+        if have("docker"):
+            rows.append([button("Containers", "m:c:0"), button("Images", "m:i:0")])
+        rows.append([button("↻ Refresh", "m:home"), button("Restart server", "ask:reboot:")])
+        return text, rows
+
+    def service_list(self, page):
+        items = services()
+        failed = sum(1 for _, s in items if s == "failed")
+        rows = paged(items, page, "m:s", lambda s: (f"{DOTS.get(s[1], '⚪')} {s[0].replace('.service', '')}", f"m:sv:{token(s[0])}"))
+        rows.append([button("« Menu", "m:home")])
+        return f"Services: {len(items)}" + (f", {failed} failed" if failed else ""), rows
+
+    def find(self, kind, t):
+        names = {"sv": lambda: [s[0] for s in services()], "ct": lambda: [c["name"] for c in containers()], "im": lambda: [i["name"] for i in images()]}[kind]()
+        return next((n for n in names if token(n) == t), None)
+
+    def service(self, name, note=""):
+        info = dict(l.split("=", 1) for l in lines_of(["systemctl", "show", "-p", "ActiveState,SubState,ActiveEnterTimestamp", "--", name]) if "=" in l)
+        state = info.get("ActiveState", "?")
+        since = info.get("ActiveEnterTimestamp", "")
+        text = f"{note}{DOTS.get(state, '⚪')} {name}\n{state} ({info.get('SubState', '?')})" + (f" since {since}" if since and state == "active" else "")
+        t = token(name)
+        acts = [button("Restart", f"ask:sv.restart:{t}"), button("Stop", f"ask:sv.stop:{t}")] if state == "active" else [button("Start", f"do:sv.start:{t}")]
+        return text, [acts, [button("Logs", f"m:svl:{t}"), button("↻", f"m:sv:{t}")], [button("« Services", "m:s:0")]]
+
+    def container_list(self, page):
+        items = containers()
+        up = sum(1 for c in items if c["state"] == "running")
+        rows = paged(items, page, "m:c", lambda c: (f"{DOTS.get(c['state'], '⚪')} {c['name']}", f"m:ct:{token(c['name'])}"))
+        rows.append([button("« Menu", "m:home")])
+        return f"Containers: {len(items)}, {up} running" if items else "No containers.", rows
+
+    def container(self, name, note=""):
+        c = next((c for c in containers() if c["name"] == name), None)
+        if not c:
+            return f"{note}{name} is gone.", [[button("« Containers", "m:c:0")]]
+        t = token(name)
+        text = f"{note}{DOTS.get(c['state'], '⚪')} {name}\n{c['status']}\n{c['image']}"
+        acts = [button("Restart", f"ask:ct.restart:{t}"), button("Stop", f"ask:ct.stop:{t}")] if c["state"] == "running" else [button("Start", f"do:ct.start:{t}")]
+        return text, [acts, [button("Logs", f"m:ctl:{t}"), button("↻", f"m:ct:{t}"), button("Remove", f"ask:ct.rm:{t}")], [button("« Containers", "m:c:0")]]
+
+    def image_list(self, page):
+        items = images()
+        rows = paged(items, page, "m:i", lambda i: (f"{i['name'][-40:]} · {i['size']}", f"m:im:{token(i['name'])}"))
+        rows.append([button("« Menu", "m:home")])
+        return f"Images: {len(items)}" if items else "No images.", rows
+
+    def image(self, name, note=""):
+        i = next((i for i in images() if i["name"] == name), None)
+        if not i:
+            return f"{note}{name} is gone.", [[button("« Images", "m:i:0")]]
+        t = token(name)
+        acts = ([button("Pull newer", f"do:im.pull:{t}")] if i["tagged"] else []) + [button("Remove", f"ask:im.rm:{t}")]
+        return f"{note}📦 {name}\n{i['size']} · made {i['age']}", [acts, [button("« Images", "m:i:0")]]
+
+    def screen(self, data):
+        """The screen a navigation button leads to."""
+        parts = data.split(":")
+        kind, arg = parts[1], parts[2] if len(parts) > 2 else ""
+        if kind == "home":
+            return self.home()
+        if kind in ("s", "c", "i"):
+            page = int(arg) if arg.isdigit() else 0
+            return {"s": self.service_list, "c": self.container_list, "i": self.image_list}[kind](page)
+        logs = kind in ("svl", "ctl")
+        kind = kind[:2]
+        name = self.find(kind, arg)
+        if not name:
+            return "That's no longer there.", [[button("« Menu", "m:home")]]
+        if logs:
+            args = ["journalctl", "-u", name, "-n", "40", "--no-pager", "-o", "cat"] if kind == "sv" else ["docker", "logs", "--tail", "40", "--", name]
+            return f"📄 {name}\n\n{short_logs(args)}", [[button("↻ Refresh", data), button("« Back", f"m:{kind}:{arg}")]]
+        return {"sv": self.service, "ct": self.container, "im": self.image}[kind](name)
+
+    def confirm(self, what, t, now):
+        """Ask before anything that interrupts or removes."""
+        if what == "reboot":
+            return f"Restart {self.server}?\nEverything on it goes offline for a few minutes.", [[button("Yes, restart", f"do:reboot::{int(now)}"), button("Cancel", "m:home")]]
+        kind, verb = what.split(".")
+        name = self.find(kind, t)
+        if not name:
+            return "That's no longer there.", [[button("« Menu", "m:home")]]
+        if kind == "sv" and verb == "stop" and KEEP_RUNNING.match(name):
+            return self.service(name, "⛔ Not from here: stopping it could lock you out.\n\n")
+        word = {"rm": "Remove", "stop": "Stop", "restart": "Restart"}[verb]
+        extra = "\nIts volumes are kept." if what == "ct.rm" else ""
+        return f"{word} {name}?{extra}", [[button(f"Yes, {word.lower()}", f"do:{what}:{t}:{int(now)}"), button("Cancel", f"m:{kind}:{t}")]]
+
+    def act(self, data, now, execute):
+        """Do what a `do:` button says. `execute(args, timeout)` returns (ok, output)."""
+        parts = data.split(":")
+        what, t = parts[1], parts[2] if len(parts) > 2 else ""
+        stamp = parts[3] if len(parts) > 3 else ""
+        # Starting and pulling need no question; the rest only right after one.
+        if what not in ("sv.start", "ct.start", "im.pull") and not (stamp.isdigit() and 0 <= now - int(stamp) <= CONFIRM_TTL):
+            return "That question is too old. Nothing was done.", [[button("« Menu", "m:home")]], None
+        if what == "reboot":
+            ok, out = execute(["shutdown", "-r", "+1"], 30)
+            text = f"🔄 {self.server} restarts in 1 minute." if ok else f"Couldn't restart: {out[:300]}"
+            return text, [[button("Cancel the restart", "do:noreboot::%d" % now)]] if ok else [[button("« Menu", "m:home")]], "restart the server"
+        if what == "noreboot":
+            ok, out = execute(["shutdown", "-c"], 30)
+            return "Restart cancelled." if ok else f"Couldn't cancel: {out[:300]}", [[button("« Menu", "m:home")]], "cancel the restart"
+        kind, verb = what.split(".")
+        name = self.find(kind, t)
+        if not name or (kind == "sv" and verb == "stop" and KEEP_RUNNING.match(name)):
+            return "Nothing was done.", [[button("« Menu", "m:home")]], None
+        args = {
+            "sv": ["systemctl", verb, "--", name],
+            "ct": ["docker", "rm", "-f", "--", name] if verb == "rm" else ["docker", verb, "--", name],
+            "im": ["docker", "rmi", "--", name] if verb == "rm" else ["docker", "pull", "--", name],
+        }[kind]
+        ok, out = execute(args, 600)
+        note = "✅ Done\n\n" if ok else f"❌ {out.strip().splitlines()[-1][:300] if out.strip() else 'failed'}\n\n"
+        screen = {"sv": self.service, "ct": self.container, "im": self.image}[kind]
+        text, rows = screen(name, note)
+        return text, rows, f"{' '.join(args[:-2])} {name}"
+
+
+def execute(args, timeout):
+    try:
+        p = subprocess.run(args, capture_output=True, text=True, timeout=timeout, errors="replace")
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return False, str(e)
+    return p.returncode == 0, p.stderr or p.stdout
 
 
 # ----------------------------------------------------------------- telegram
@@ -603,6 +838,18 @@ class Telegram:
             last = self.call("sendMessage", chat_id=chat, text=part, disable_web_page_preview=True, **extra)["message_id"]
         return last
 
+    def screen(self, chat, text, rows, mid=None):
+        """Show a menu screen: in place of message `mid` when given."""
+        markup = {"inline_keyboard": rows}
+        if mid is None:
+            return self.call("sendMessage", chat_id=chat, text=text[:4000], disable_web_page_preview=True, reply_markup=markup)["message_id"]
+        try:
+            self.call("editMessageText", chat_id=chat, message_id=mid, text=text[:4000], disable_web_page_preview=True, reply_markup=markup)
+        except RuntimeError as e:
+            if "not modified" not in str(e):  # Refresh with nothing new
+                raise
+        return mid
+
     def typing(self, chat):
         try:
             self.call("sendChatAction", http_timeout=10, chat_id=chat, action="typing")
@@ -689,10 +936,21 @@ class Agent:
         log("paired", user_id=user["id"], name=self.state["owner_name"])
         self.tg.send(
             msg["chat"]["id"],
-            f"Paired with {self.server}. Ask me anything about it, for example:\n"
-            "• Is everything OK?\n• Why is the site slow?\n• Show nginx errors from the last hour\n• Which container uses the most memory?\n\n"
-            "I only look unless you approve a change. /new starts a fresh conversation, /status is a quick check without AI.",
+            f"Paired with {self.server}. " + self.hello(),
         )
+        self.show_menu(msg["chat"]["id"])
+        try:
+            self.tg.call("setMyCommands", commands=[{"command": "menu", "description": "Buttons: services, containers, restart"}, {"command": "status", "description": "Quick check"}, {"command": "help", "description": "What I can do"}])
+        except Exception:
+            pass
+
+    def hello(self):
+        if self.cfg.get("provider") == "none":
+            return "Use the buttons, or send /menu any time."
+        return "Send /menu for buttons, or ask in plain words, for example: why is the site slow? I only change things after you approve."
+
+    def show_menu(self, chat):
+        self.tg.screen(chat, *Menu(self.server).home())
 
     # -- messages
 
@@ -711,12 +969,15 @@ class Agent:
             code = text[len("/start") :].strip()
             if self.owner() == user and not code:
                 clear_blocked()  # Restart after unblocking sends /start
-                self.tg.send(chat["id"], f"You're paired with {self.server}. Ask me anything.")
+                self.show_menu(chat["id"])
                 return
             return self.pair(msg, code)
         if user != self.owner():
             return  # strangers get no answer at all
         clear_blocked()  # the owner wrote: they can be messaged again
+        if text == "/menu":
+            self.show_menu(chat["id"])
+            return
         if text == "/new":
             self.conv = Conversation()
             self.tg.send(chat["id"], "Started a fresh conversation.")
@@ -725,11 +986,14 @@ class Agent:
             self.tg.send(chat["id"], run_read_tool("server_overview", {}))
             return
         if text == "/help":
-            self.tg.send(chat["id"], "Ask about this server in plain words. Changes are only made after you tap Approve. /new forgets the conversation, /status is a quick check.")
+            self.tg.send(chat["id"], self.hello() + " /status is a quick check" + ("" if self.cfg.get("provider") == "none" else ", /new forgets the conversation") + ".")
             return
         self.ask(chat["id"], text)
 
     def ask(self, chat, text):
+        if self.cfg.get("provider") == "none":
+            self.show_menu(chat)
+            return
         if not self.provider:
             self.tg.send(chat, "The AI library isn't installed on the server. Update the agent from Orbital.")
             return
@@ -800,6 +1064,8 @@ class Agent:
             pass
         if user != self.owner() or ":" not in data:
             return
+        if data.split(":", 1)[0] in ("m", "ask", "do"):
+            return self.menu_tap(q["message"]["chat"]["id"], q["message"]["message_id"], data)
         verdict, aid = data.split(":", 1)
         item = self.approvals.pop(aid, None)
         chat = q["message"]["chat"]["id"]
@@ -834,6 +1100,22 @@ class Agent:
             c.messages.extend(self.provider.results(results))
             self.loop(chat)
 
+    def menu_tap(self, chat, mid, data):
+        menu = Menu(self.server)
+        kind, rest = data.split(":", 1)
+        if kind == "m":
+            text, rows = menu.screen(data)
+        elif kind == "ask":
+            what, _, t = rest.partition(":")
+            text, rows = menu.confirm(what, t, time.time())
+        else:
+            if not rest.startswith("noreboot"):
+                self.tg.screen(chat, "Working…", [], mid)
+            text, rows, done = menu.act(data, int(time.time()), execute)
+            if done:
+                log("menu_action", action=done)
+        self.tg.screen(chat, text, rows, mid)
+
     def edit(self, chat, mid, text):
         try:
             self.tg.call("editMessageText", chat_id=chat, message_id=mid, text=text)
@@ -848,31 +1130,35 @@ class Agent:
             return
         now = set()
         texts = {}
+        ai = self.cfg.get("provider") != "none"
+        opens = {}  # key -> the menu screen that shows it
         failed = subprocess.run(["systemctl", "--failed", "--no-legend", "--plain"], capture_output=True, text=True).stdout.split("\n") if have("systemctl") else []
         for line in failed:
             if line.strip():
                 unit = line.split()[0]
                 key = f"service:{unit}"
                 now.add(key)
-                texts[key] = f"🔴 {unit} has failed on {self.server}. Ask me why (for example: why did {unit} fail?)."
+                texts[key] = f"🔴 {unit} has failed on {self.server}." + (f" Ask me why (for example: why did {unit} fail?)." if ai else "")
+                opens[key] = f"m:sv:{token(unit)}"
         df = subprocess.run(["df", "-P", "-x", "tmpfs", "-x", "devtmpfs", "-x", "squashfs", "-x", "overlay"], capture_output=True, text=True).stdout.split("\n")[1:]
         for line in df:
             f = line.split()
             if len(f) >= 6 and f[4].endswith("%") and int(f[4][:-1]) >= 90:
                 key = f"disk:{f[5]}"
                 now.add(key)
-                texts[key] = f"🟠 Disk {f[5]} on {self.server} is {f[4]} full. Ask me what uses the space."
+                texts[key] = f"🟠 Disk {f[5]} on {self.server} is {f[4]} full." + (" Ask me what uses the space." if ai else "")
         if have("docker"):
             ps = subprocess.run(["docker", "ps", "-a", "--filter", "status=restarting", "--format", "{{.Names}}"], capture_output=True, text=True).stdout.split()
             for name in ps:
                 key = f"container:{name}"
                 now.add(key)
-                texts[key] = f"🔴 Container {name} on {self.server} keeps restarting. Ask me why."
+                texts[key] = f"🔴 Container {name} on {self.server} keeps restarting." + (" Ask me why." if ai else "")
+                opens[key] = f"m:ct:{token(name)}"
         before = set(self.alerted)
         try:
             # Each one is recorded as it goes, so a failure halfway doesn't send the first ones twice.
             for key in sorted(now - before):
-                self.tg.send(self.owner(), texts[key])
+                self.tg.send(self.owner(), texts[key], buttons=[[button("Open", opens[key])]] if key in opens else None)
                 self.alerted.add(key)
                 log("alert", key=key)
             for key in sorted(before - now):
@@ -985,7 +1271,7 @@ def send_test():
         sys.exit(1)
     server = cfg.get("server_name") or socket.gethostname()
     try:
-        Telegram(cfg["telegram_token"]).send(st["owner_id"], f"✅ Test from Orbital: the agent on {server} can reach you. Ask me anything about the server.")
+        Telegram(cfg["telegram_token"]).send(st["owner_id"], f"✅ Test from Orbital: the agent on {server} can reach you. Send /menu for buttons.")
     except Exception as e:
         if refused(e):
             mark_blocked(e)
@@ -1151,6 +1437,26 @@ def selftest():
     assert MODEL_RE.match("claude-sonnet-5-5") and MODEL_RE.match("gpt-5") and not MODEL_RE.match("x; rm -rf /")
     assert chat_model("openai", "gpt-5") and chat_model("openai", "o3") and not chat_model("openai", "text-embedding-3-large")
     assert not chat_model("openai", "gpt-4o-audio-preview") and chat_model("claude", "claude-opus-5-5")
+
+    # The button menus, on made-up services.
+    real = lines_of
+    fake = [f"svc{i}.service loaded active running x" for i in range(10)] + ["ssh.service loaded active running x", "bad.service loaded failed failed x"]
+    globals()["lines_of"] = lambda args, timeout=30: fake if "list-units" in args else (["ActiveState=active", "SubState=running"] if "show" in args else [])
+    try:
+        menu, ran = Menu("web-01"), []
+        text, rows = menu.screen("m:s:0")
+        assert text == "Services: 12, 1 failed" and rows[0][0]["text"] == "🔴 bad" and len(rows) == PAGE + 2, (text, rows)
+        assert menu.screen("m:s:1")[1][-2][1]["text"] == "2/2"
+        assert all(len(b["callback_data"].encode()) <= 64 for r in rows for b in r)
+        run_it = lambda args, timeout: (ran.append(args) or (True, ""))
+        assert menu.act(f"do:sv.restart:{token('svc1.service')}:100", 100 + CONFIRM_TTL + 1, run_it)[2] is None and not ran
+        assert menu.act(f"do:sv.restart:{token('svc1.service')}", 100, run_it)[2] is None and not ran
+        assert menu.act(f"do:sv.stop:{token('ssh.service')}:100", 101, run_it)[2] is None and not ran
+        assert "lock you out" in menu.confirm("sv.stop", token("ssh.service"), 100)[0]
+        assert menu.act(f"do:sv.restart:{token('svc1.service')}:100", 101, run_it)[0].startswith("✅ Done") and ran == [["systemctl", "restart", "--", "svc1.service"]]
+        assert menu.act("do:reboot::100", 101, run_it)[2] and ran[-1] == ["shutdown", "-r", "+1"]
+    finally:
+        globals()["lines_of"] = real
 
     # getUpdates' own `timeout` (the long poll) reaches Telegram, and the HTTP
     # wait is separate: the two once clashed and every poll failed.

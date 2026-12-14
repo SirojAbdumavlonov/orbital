@@ -2850,6 +2850,7 @@ async fn scheduled_folder_backup_runs_and_restores() {
         },
         keep: 2,
         dir: None,
+        offsite: None,
     };
     engine.save_backup_job(&s.id, &job).await.unwrap();
     let cron = engine
@@ -2891,6 +2892,44 @@ async fn scheduled_folder_backup_runs_and_restores() {
         .restore_scheduled_backup(&s.id, &id, "/etc/shadow", RestoreTo::Copy)
         .await
         .is_err());
+
+    // Copying away: the key goes to a root-only file, and a copy that fails fails the run.
+    let storage = engine
+        .create_profile(ProfileInput {
+            name: "it offsite".into(),
+            host: "127.0.0.1".into(),
+            port: Some(1),
+            username: "AKIAIT".into(),
+            auth_method: AuthMethod::Password,
+            key_path: None,
+            sudo_mode: None,
+            group_name: None,
+            color: None,
+            initial_path: None,
+            jump_profile_id: None,
+            protocol: orbital_core::profiles::Protocol::S3,
+            region: None,
+            path_style: true,
+        })
+        .unwrap();
+    engine.set_secret(&storage.id, SecretKind::Password, Some("it-secret-key")).unwrap();
+    let mut away = job.clone();
+    away.offsite = Some(orbital_core::backups::Offsite {
+        storage: storage.id.clone(),
+        name: "it offsite".into(),
+        bucket: "it-bucket".into(),
+        folder: "srv".into(),
+    });
+    engine.save_backup_job(&s.id, &away).await.unwrap();
+    let mode = engine
+        .run_command(&s.id, &format!("stat -c %a /etc/orbital/offsite/{id}.json"), true)
+        .await
+        .unwrap()
+        .stdout;
+    assert_eq!(mode.trim(), "600");
+    let err = engine.run_backup(&s.id, &id).await.unwrap_err().to_string();
+    assert!(err.contains("not copied"), "{err}");
+    assert!(!format!("{:?}", engine.audit_query(&AuditFilter::default()).unwrap()).contains("it-secret-key"));
 
     engine.delete_backup_job(&s.id, &id, true).await.unwrap();
     assert!(engine.backup_jobs(&s.id).await.unwrap().iter().all(|x| x.job.id != id));
@@ -4433,4 +4472,16 @@ async fn a_download_continues_from_an_earlier_part() {
     let _ = std::fs::remove_file(&stale);
     engine.remove(&s.id, &dir, true).await.unwrap();
     engine.disconnect(&s.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn incident_timeline_reads_the_servers_records() {
+    let Some(e) = env() else { return };
+    let engine = engine();
+    let s = sudo_session(&engine, &e).await;
+    let marker = format!("/etc/orbital-it-{}", std::process::id());
+    engine.run_command(&s.id, &format!("touch {marker}"), true).await.unwrap();
+    let r = engine.server_events(&s.id, 1).await.unwrap();
+    engine.run_command(&s.id, &format!("rm -f {marker}"), true).await.unwrap();
+    assert!(r.events.iter().any(|x| x.kind == "file" && x.detail == marker), "{r:?}");
 }

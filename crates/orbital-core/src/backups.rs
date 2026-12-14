@@ -78,6 +78,105 @@ pub struct BackupJob {
     /// Where the backups go; none means `BACKUP_DIR`/<id>.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dir: Option<String>,
+    /// Also copy each backup to S3-compatible storage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offsite: Option<Offsite>,
+}
+
+/// Where the copies go. No keys here: they are in a root-only file beside the
+/// script (`offsite_path`), since the script itself is readable by everyone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Offsite {
+    /// The saved storage connection in Orbital the keys came from.
+    pub storage: String,
+    /// Its name, for showing.
+    pub name: String,
+    pub bucket: String,
+    /// A folder in the bucket ("" = its top).
+    #[serde(default)]
+    pub folder: String,
+}
+
+/// The uploader, copied to the server.
+pub const OFFSITE_SCRIPT: &str = include_str!("backups/orbital_offsite.py");
+pub const OFFSITE_DIR: &str = "/etc/orbital/offsite";
+
+static BUCKET: Lazy<Regex> = Lazy::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._-]{1,62}$").unwrap());
+static OBJECT_FOLDER: Lazy<Regex> = Lazy::new(|| Regex::new(r"^[A-Za-z0-9._\-/]{0,200}$").unwrap());
+
+fn validate_offsite(o: &Offsite) -> Result<Offsite> {
+    let bad = |m: &str| Err(Error::InvalidInput(m.into()));
+    let folder = o.folder.trim().trim_matches('/');
+    if !BUCKET.is_match(o.bucket.trim()) {
+        return bad("give the bucket's name");
+    }
+    if !OBJECT_FOLDER.is_match(folder) || folder.split('/').any(|x| x == "..") {
+        return bad("the folder in the bucket has letters, digits, dots, dashes and slashes only");
+    }
+    if o.storage.trim().is_empty() || o.name.chars().any(|c| c.is_control()) {
+        return bad("choose the storage to copy to");
+    }
+    Ok(Offsite {
+        storage: o.storage.clone(),
+        name: o.name.trim().chars().take(80).collect(),
+        bucket: o.bucket.trim().into(),
+        folder: folder.into(),
+    })
+}
+
+/// The root-only settings file of a job's copies.
+pub fn offsite_path(id: &str) -> Result<String> {
+    paths(id)?;
+    Ok(format!("{OFFSITE_DIR}/{id}.json"))
+}
+
+/// What that file holds: the storage's address and keys (sent on stdin).
+pub fn offsite_config(j: &BackupJob, p: &crate::profiles::Profile, secret: &str) -> Result<String> {
+    let Some(o) = &j.offsite else {
+        return Err(Error::InvalidInput("this job has no storage".into()));
+    };
+    let host = p
+        .host
+        .trim()
+        .trim_start_matches("https://")
+        .trim_start_matches("http://")
+        .trim_end_matches('/')
+        .to_string();
+    let local = host == "localhost" || host.starts_with("127.");
+    let https = p.port == 443 || !(p.port == 80 || local);
+    let endpoint = if p.port == 443 || p.port == 80 {
+        host
+    } else {
+        format!("{host}:{}", p.port)
+    };
+    let region = p
+        .region
+        .clone()
+        .filter(|r| !r.trim().is_empty())
+        .unwrap_or_else(|| "us-east-1".into());
+    Ok(serde_json::json!({
+        "endpoint": endpoint, "https": https, "region": region, "pathStyle": p.path_style || local,
+        "bucket": o.bucket, "prefix": o.folder, "accessKey": p.username, "secretKey": secret,
+        "job": j.id, "keep": j.keep,
+    })
+    .to_string())
+}
+
+/// Writes the uploader, or a job's storage settings, from stdin (root only for the latter).
+pub fn offsite_write_command(path: &str) -> String {
+    let mode = if path.ends_with(".json") { "600" } else { "755" };
+    let dir = path.rsplit_once('/').map(|(d, _)| d).unwrap_or("/");
+    let private = if mode == "600" {
+        format!(" && chmod 700 -- {}", quote(dir))
+    } else {
+        String::new()
+    };
+    let (p, t) = (quote(path), quote(&format!("{path}.orbital-tmp")));
+    format!(
+        "umask 077 && mkdir -p -- {}{private} && cat > {t} && chmod {mode} -- {t} && mv -f -- {t} {p}",
+        quote(dir)
+    )
 }
 
 /// The folder a job's backups are in, under `base` unless it chose its own.
@@ -196,6 +295,7 @@ pub fn validate(j: &BackupJob) -> Result<BackupJob> {
         schedule: s,
         keep: j.keep,
         dir,
+        offsite: j.offsite.as_ref().map(validate_offsite).transpose()?,
     })
 }
 
@@ -298,6 +398,18 @@ pub fn script_in(j: &BackupJob, base: &str) -> Result<String> {
     let dir = quote(&job_dir(&j, base));
     // Orbital's own folder is closed to everyone but root; a chosen one keeps its permissions
     // (the backup files themselves are readable by root only either way).
+    // The copy leaves the server before the run counts as done, so a failed one raises the alarm.
+    let copy = match &j.offsite {
+        None => String::new(),
+        Some(_) => format!(
+            r#"if ! python3 {SCRIPT_DIR}/orbital_offsite.py {OFFSITE_DIR}/{id}.json "$f" 2> "$d/last-error.txt"; then
+  log "failed kept on the server, but not copied away: $(head -c 300 "$d/last-error.txt" | tr '\n' ' ')"
+  echo "not copied to the storage: $(head -c 300 "$d/last-error.txt")" >&2
+  exit 1
+fi
+"#
+        ),
+    };
     let prepare = if j.dir.is_none() { r#" && chmod 700 "$d""# } else { "" };
     let marker = j.dir.as_ref().map(|d| format!("# orbital-dir {d}\n")).unwrap_or_default();
     Ok(format!(
@@ -321,7 +433,7 @@ if ! {{ {dump}; }} > "$f.part" 2> "$d/last-error.txt" || [ -e "$f.failed" ]; the
 fi
 mv -- "$f.part" "$f"
 ls -1t "$d"/{id}-*.{ext} 2>/dev/null | tail -n +{next} | while IFS= read -r old; do rm -f -- "$old"; done
-log "ok $f $(wc -c < "$f" | tr -d ' ')"
+{copy}log "ok $f $(wc -c < "$f" | tr -d ' ')"
 echo "@@file $f"
 "#,
         dump = dump_command(&j.source),
@@ -372,7 +484,7 @@ pub fn write_command(path: &str, mode: &str) -> String {
 /// Removes a job's script and cron line; with `files`, its backups too.
 pub fn delete_command(id: &str, files: bool) -> Result<String> {
     let (s, c, d) = paths(id)?;
-    let mut cmd = format!("rm -f -- {} {}", quote(&c), quote(&s));
+    let mut cmd = format!("rm -f -- {} {} {}", quote(&c), quote(&s), quote(&offsite_path(id)?));
     if files {
         cmd.push_str(&format!(" && rm -rf -- {}", quote(&d)));
     }
@@ -566,6 +678,44 @@ pub fn restore_command(j: &BackupJob, file: &str, to: RestoreTo) -> Result<Strin
 mod tests {
     use super::*;
 
+    #[test]
+    fn offsite_copies_keep_their_keys_out_of_the_script() {
+        let mut j = folder_job("/var/www", 3);
+        j.offsite = Some(Offsite {
+            storage: "p1".into(),
+            name: "media".into(),
+            bucket: "my-backups".into(),
+            folder: "/web/".into(),
+        });
+        let ok = validate(&j).unwrap();
+        assert_eq!(ok.offsite.as_ref().unwrap().folder, "web");
+        let s = script(&ok).unwrap();
+        assert!(s.contains("orbital_offsite.py /etc/orbital/offsite/"), "{s}");
+        assert!(s.find("orbital_offsite.py").unwrap() < s.find("log \"ok").unwrap());
+        assert!(!s.contains("secretKey"));
+        assert!(offsite_write_command(&offsite_path(&ok.id).unwrap()).contains("chmod 600"));
+        assert!(delete_command(&ok.id, false).unwrap().contains("/etc/orbital/offsite/"));
+        for (bucket, folder) in [("a b", ""), ("ok-bucket", "../x"), ("ok-bucket", "a$b")] {
+            let mut bad = ok.clone();
+            bad.offsite = Some(Offsite {
+                bucket: bucket.into(),
+                folder: folder.into(),
+                ..ok.offsite.clone().unwrap()
+            });
+            assert!(validate(&bad).is_err(), "{bucket} {folder}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_uploader_signs_uploads_and_prunes() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/backups/orbital_offsite.py");
+        let Ok(o) = std::process::Command::new("python3").args(["-I", path, "selftest"]).output() else {
+            return;
+        };
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    }
+
     fn folder_job(path: &str, keep: u32) -> BackupJob {
         BackupJob {
             id: "site-files".into(),
@@ -580,6 +730,7 @@ mod tests {
             },
             keep,
             dir: None,
+            offsite: None,
         }
     }
 
@@ -731,7 +882,7 @@ mod tests {
         assert!(paths("../x").is_err());
         assert_eq!(
             delete_command("site-files", false).unwrap(),
-            "rm -f -- /etc/cron.d/orbital-backup-site-files /usr/local/lib/orbital/backup-site-files.sh"
+            "rm -f -- /etc/cron.d/orbital-backup-site-files /usr/local/lib/orbital/backup-site-files.sh /etc/orbital/offsite/site-files.json"
         );
         assert!(delete_command("site-files", true)
             .unwrap()

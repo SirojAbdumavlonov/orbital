@@ -12,7 +12,7 @@ import { useVisibleInterval } from "../lib/polling";
 
 /** Install this Orbital's agent on the server (keeps the bot, key, model and pairing). */
 function updateAgent(sid: string) {
-  return runJob((p) => api.agentUpdate(sid, p), { key: `agent:${sid}`, title: "Updating the AI agent", sid, quietHere: false, done: () => "The AI agent is up to date" });
+  return runJob((p) => api.agentUpdate(sid, p), { key: `agent:${sid}`, title: "Updating the bot", sid, quietHere: false, done: () => "The bot is up to date" });
 }
 
 const copy = (t: string) => navigator.clipboard?.writeText(t).catch(() => {});
@@ -28,6 +28,7 @@ function activity(line: string): { time: string; text: string } | null {
       paired: `Paired with ${r.name}`,
       pair_failed: "Someone sent a wrong pairing code",
       question: "You asked something",
+      menu_action: `From the buttons: ${r.action}`,
       tool: `Looked: ${String(r.tool ?? "").replace(/_/g, " ")}`,
       approval_asked: `Asked to approve: ${r.action}`,
       approved: `Approved: ${r.action}`,
@@ -74,7 +75,7 @@ export function AgentView({ s }: { s: SessionState }) {
     <div className="view">
       <div className="toolbar">
         <Bot size={15} className="faint" />
-        <b>AI agent in Telegram</b>
+        <b>Telegram bot</b>
         {st.installed && <span className="faint"><StateDot state={st.running ? "running" : "inactive"} label={st.running ? "running" : "stopped"} />{st.version ? ` · v${st.version}` : ""}</span>}
         <span className="spacer" />
         <button className="icon-btn" aria-label="Refresh" onClick={reload}><RefreshCw size={14} className={loading ? "spin" : ""} /></button>
@@ -94,7 +95,7 @@ export function AgentView({ s }: { s: SessionState }) {
 function Setup({ s, status, onDone, onCancel }: { s: SessionState; status: AgentStatus; onDone: (c: PairCode) => void; onCancel?: () => void }) {
   const sid = s.info.id;
   const [token, setToken] = useState("");
-  const [provider, setProvider] = useState<AgentProvider>((status.provider as AgentProvider) || "claude");
+  const [provider, setProvider] = useState<AgentProvider>((status.provider as AgentProvider) || "none");
   const [key, setKey] = useState("");
   const [model, setModel] = useState(status.model ?? "");
   const [alerts, setAlerts] = useState(status.installed ? status.alerts : true);
@@ -102,8 +103,9 @@ function Setup({ s, status, onDone, onCancel }: { s: SessionState; status: Agent
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const job = useRunningJob(`agent:${sid}`);
-  const setup: AgentSetup = { telegramToken: token.trim(), provider, apiKey: key.trim(), model: model.trim() || null, alerts };
-  const ready = token.trim().length > 30 && key.trim().length > 20;
+  const ai = provider === "none" ? null : AGENT_PROVIDERS[provider];
+  const setup: AgentSetup = { telegramToken: token.trim(), provider, apiKey: ai ? key.trim() : "", model: ai ? model.trim() || null : null, alerts };
+  const ready = token.trim().length > 30 && (!ai || key.trim().length > 20);
   // Typing a new token or key, or switching provider, needs a new check (and a model from its list).
   const changed = () => setChecked(null);
 
@@ -128,7 +130,7 @@ function Setup({ s, status, onDone, onCancel }: { s: SessionState; status: Agent
   async function install() {
     setErr(null);
     try {
-      const c = await runJob((p) => api.agentInstall(sid, setup, p), { key: `agent:${sid}`, title: status.installed ? "Updating the AI agent's settings" : "Installing the AI agent", sid, done: (r) => `AI agent ready: send /start ${r.code} to @${r.bot}` });
+      const c = await runJob((p) => api.agentInstall(sid, setup, p), { key: `agent:${sid}`, title: status.installed ? "Updating the bot's settings" : "Installing the Telegram bot", sid, done: (r) => `Bot ready: send /start ${r.code} to @${r.bot}` });
       // The keys are on the server now; forget them here.
       setToken("");
       setKey("");
@@ -142,10 +144,10 @@ function Setup({ s, status, onDone, onCancel }: { s: SessionState; status: Agent
     <div className="agent-setup">
       {!status.installed && (
         <div className="agent-intro">
-          <p>Ask about <b>{s.profile.name}</b> from Telegram, any time: "is everything OK?", "why is the site slow?", "show nginx errors from the last hour". The agent runs on the server, so it answers even when this computer is off, and messages you when a service fails, a disk fills up or a container keeps restarting.</p>
+          <p>Look after <b>{s.profile.name}</b> from Telegram: buttons for services, containers, images, logs and restarting. With an AI key you can also just ask, "why is the site slow?". The bot runs on the server, so it answers even when this computer is off, and messages you when a service fails, a disk fills up or a container keeps restarting.</p>
           <ul className="agent-safety">
             <li><ShieldCheck size={13} /> It only answers your Telegram account (paired with a one-time code).</li>
-            <li><ShieldCheck size={13} /> It looks freely; restarting, stopping or running anything waits for your <b>Approve</b> in the chat.</li>
+            <li><ShieldCheck size={13} /> It looks freely; restarting, stopping or removing anything asks you first, in the chat.</li>
             <li><ShieldCheck size={13} /> It never reads keys, passwords or its own config. Everything it does is in its activity log.</li>
             <li><KeyRound size={13} /> The bot token and the AI key are kept on the server only, where only the administrator can read them.</li>
           </ul>
@@ -157,16 +159,19 @@ function Setup({ s, status, onDone, onCancel }: { s: SessionState; status: Agent
         <p className="hint" style={{ marginTop: -4 }}>In Telegram, open <span className="mono">@BotFather</span>, send <span className="mono">/newbot</span>, pick a name, and copy the token it gives you.</p>
         <label className="field"><span>Bot token</span><input className="input mono" type="password" autoComplete="off" placeholder="123456789:AAH…" value={token} onChange={(e) => { setToken(e.target.value); changed(); }} /></label>
 
-        <div className="agent-step"><span className="wizard-num">2</span> <b>The AI</b></div>
+        <div className="agent-step"><span className="wizard-num">2</span> <b>Questions in plain words</b> <span className="faint">(optional)</span></div>
         <div className="segmented agent-providers" role="tablist">
-          {(Object.keys(AGENT_PROVIDERS) as AgentProvider[]).map((p) => (
+          <button className={!ai ? "on" : ""} onClick={() => { setProvider("none"); changed(); }}>Buttons only</button>
+          {(Object.keys(AGENT_PROVIDERS) as Exclude<AgentProvider, "none">[]).map((p) => (
             <button key={p} className={provider === p ? "on" : ""} onClick={() => { setProvider(p); setModel(""); changed(); }}>{AGENT_PROVIDERS[p].label}</button>
           ))}
         </div>
+        {!ai && <p className="hint">No key and no cost: you use the bot's buttons. You can add an AI later.</p>}
+        {ai && <>
         <label className="field">
-          <span>{AGENT_PROVIDERS[provider].company} API key</span>
-          <input className="input mono" type="password" autoComplete="off" placeholder={AGENT_PROVIDERS[provider].placeholder} value={key} onChange={(e) => { setKey(e.target.value); changed(); }} />
-          <small className="hint">From {AGENT_PROVIDERS[provider].keyFrom}. Billed by {AGENT_PROVIDERS[provider].company} per message.</small>
+          <span>{ai.company} API key</span>
+          <input className="input mono" type="password" autoComplete="off" placeholder={ai.placeholder} value={key} onChange={(e) => { setKey(e.target.value); changed(); }} />
+          <small className="hint">From {ai.keyFrom}. Billed by {ai.company} per message.</small>
         </label>
         <label className="field">
           <span>Model</span>
@@ -181,16 +186,17 @@ function Setup({ s, status, onDone, onCancel }: { s: SessionState; status: Agent
           )}
           <small className="hint">{provider === "claude" ? "Claude Opus 5.5 is the most capable for this; Haiku is the cheapest." : "Pick a model that supports function calling."}</small>
         </label>
+        </>}
         <label className="check"><input type="checkbox" checked={alerts} onChange={(e) => setAlerts(e.target.checked)} /><span>Message me when a service fails, a disk is over 90% full or a container keeps restarting (checked every 5 minutes)</span></label>
 
         <div className="agent-actions">
-          {checked && <span className="badge ok"><CheckCircle2 size={12} /> @{checked.bot} and the key work · {checked.models.length} models</span>}
+          {checked && <span className="badge ok"><CheckCircle2 size={12} /> @{checked.bot}{ai ? <> and the key work · {checked.models.length} models</> : " works"}</span>}
           <span className="spacer" />
           {onCancel && <button className="btn" onClick={onCancel}>Cancel</button>}
           <button className="btn" disabled={!ready || busy || !!job} onClick={check}>{busy ? "Checking…" : "Check"}</button>
-          <button className="btn primary" disabled={!ready || !checked || !model || !!job} title={checked ? undefined : "Check the bot token and the key first"} onClick={install}><Send size={13} /> {status.installed ? "Save on the server" : `Install on ${s.profile.name}`}</button>
+          <button className="btn primary" disabled={!ready || !checked || (!!ai && !model) || !!job} title={checked ? undefined : "Check the bot token first"} onClick={install}><Send size={13} /> {status.installed ? "Save on the server" : `Install on ${s.profile.name}`}</button>
         </div>
-        <p className="footnote">The agent installs in its own folder on the server and runs in the background. Remove it here any time; nothing else on the server changes.</p>
+        <p className="footnote">The bot installs in its own folder on the server and runs in the background. Remove it here any time; nothing else on the server changes.</p>
       </div>
     </div>
   );
@@ -228,8 +234,8 @@ function Installed({ s, st, code, setCode, reload, onEdit }: { s: SessionState; 
     }
   }
   async function remove() {
-    if (!(await confirm({ title: `Remove the AI agent from ${s.profile.name}?`, body: "The bot stops answering, and its config (with the bot token and the AI key), its activity log and its folder are deleted from the server.", confirmLabel: "Remove agent", danger: true, requireText: "remove" }))) return;
-    await act(() => api.agentRemove(sid), "The AI agent was removed");
+    if (!(await confirm({ title: `Remove the Telegram bot from ${s.profile.name}?`, body: "The bot stops answering, and its config (with the bot token and any AI key), its activity log and its folder are deleted from the server.", confirmLabel: "Remove bot", danger: true, requireText: "remove" }))) return;
+    await act(() => api.agentRemove(sid), "The bot was removed");
   }
 
   const [choosing, setChoosing] = useState(false);
@@ -264,7 +270,7 @@ function Installed({ s, st, code, setCode, reload, onEdit }: { s: SessionState; 
           <ArrowUpCircle size={18} />
           <div>
             <b>An update for this agent is ready</b>
-            <div className="faint">This server runs agent {st.version ?? "an older version"}; Orbital has {st.latestVersion}. It pauses alerts while you've blocked the bot instead of retrying, and never sends an alert twice when Telegram fails halfway. Your bot, key, model and pairing stay as they are.</div>
+            <div className="faint">This server runs agent {st.version ?? "an older version"}; Orbital has {st.latestVersion}. It adds buttons for services, containers, images, logs and restarting (send /menu). Your bot, key, model and pairing stay as they are.</div>
           </div>
           <button className="btn primary" disabled={!!job} onClick={() => updateAgent(sid).then(reload, () => {})}>Update agent</button>
         </div>
@@ -275,7 +281,7 @@ function Installed({ s, st, code, setCode, reload, onEdit }: { s: SessionState; 
             <CheckCircle2 size={18} className="ok-text" />
             <div>
               <b>Answering {st.owner}{bot ? <> through <span className="mono">@{bot}</span></> : ""}</b>
-              <div className="faint">{st.pairedAt ? `Paired ${relativeTime(st.pairedAt)} · ` : ""}{providerInfo(st.provider).label} · model <span className="mono">{st.model}</span></div>
+              <div className="faint">{st.pairedAt ? `Paired ${relativeTime(st.pairedAt)} · ` : ""}{st.provider === "none" ? "Buttons only" : <>{providerInfo(st.provider).label} · model <span className="mono">{st.model}</span></>}</div>
             </div>
           </div>
         ) : code && left > 0 ? (
@@ -301,9 +307,9 @@ function Installed({ s, st, code, setCode, reload, onEdit }: { s: SessionState; 
         {st.running
           ? <button className="btn" disabled={!!job} onClick={() => act(() => api.agentSetRunning(sid, false), "The agent is stopped")}><Square size={13} /> Stop</button>
           : <button className="btn" disabled={!!job} onClick={() => act(() => api.agentSetRunning(sid, true), "The agent is running")}><Play size={13} /> Start</button>}
-        <button className="btn" disabled={!!job} onClick={() => setChoosing(true)}><Cpu size={13} /> Change model</button>
+        {st.provider !== "none" && <button className="btn" disabled={!!job} onClick={() => setChoosing(true)}><Cpu size={13} /> Change model</button>}
         {st.owner && <button className="btn" disabled={!!job || testing} onClick={sendTest}><Send size={13} /> {testing ? "Sending…" : "Send a test message"}</button>}
-        <button className="btn" disabled={!!job} onClick={onEdit}>Change bot or AI key…</button>
+        <button className="btn" disabled={!!job} onClick={onEdit}>Change bot or AI…</button>
         <span className="spacer" />
         <button className="btn danger" disabled={!!job} onClick={remove}><Trash2 size={13} /> Remove</button>
       </div>

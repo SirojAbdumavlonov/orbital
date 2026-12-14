@@ -108,6 +108,8 @@ const ToolView = lazyView(() => import("./views/ToolView").then((m) => m.ToolVie
 const TunnelsView = lazyView(() => import("./views/TunnelsView").then((m) => m.TunnelsView));
 const UpdatesView = lazyView(() => import("./views/UpdatesView").then((m) => m.UpdatesView));
 const UptimeView = lazyView(() => import("./views/UptimeView").then((m) => m.UptimeView));
+const SetupView = lazyView(() => import("./views/SetupView").then((m) => m.SetupView));
+const TimelineView = lazyView(() => import("./views/TimelineView").then((m) => m.TimelineView));
 const UsersView = lazyView(() => import("./views/UsersView").then((m) => m.UsersView));
 
 const GLOBAL_TITLES = {
@@ -127,6 +129,8 @@ const GLOBAL_TITLES = {
 
 /** Software with a screen of its own; everything else gets the generic tool tab. */
 const TOOL_VIEWS: Record<string, (p: { s: SessionState }) => JSX.Element> = {
+  setup: SetupView,
+  timeline: TimelineView,
   checkup: CheckupView,
   updates: UpdatesView,
   cleanup: CleanupView,

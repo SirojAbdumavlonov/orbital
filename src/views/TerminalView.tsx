@@ -1,3 +1,5 @@
+import { openContextMenu } from "../components/ContextMenu";
+import { copySelection, handleClipboardKey, pasteInto, termOs } from "../lib/termClipboard";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { WebLinksAddon } from "@xterm/addon-web-links";
@@ -440,6 +442,7 @@ function TerminalPane({ sid, tab, visible, label, area }: { sid: string; tab: Te
     const parsed = term.onWriteParsed(later);
     // → at the end of the line takes the first suggestion, as in fish.
     term.attachCustomKeyEventHandler((e) => {
+      if (handleClipboardKey(term, e)) return false;
       if (e.type === "keydown" && e.key === "ArrowRight" && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && suggRef.current.length > 0) {
         accept(suggRef.current[0]);
         return false;
@@ -498,7 +501,14 @@ function TerminalPane({ sid, tab, visible, label, area }: { sid: string; tab: Te
         title={recording ? "Recording what this terminal shows (never what you type). Click to stop." : "Record what this terminal shows, to replay later. Off until you click."}
         onClick={() => void toggleRecording()}
       >● {recording ? "REC" : "Record"}</button>
-      <div className="term-xterm" ref={host} />
+      <div className="term-xterm" ref={host} onContextMenu={termOs === "mac" ? undefined : (e) => {
+        const term = termRef.current;
+        if (!term) return;
+        openContextMenu(e, [
+          ...(term.hasSelection() ? [{ label: "Copy", run: () => copySelection(term) }] : []),
+          { label: "Paste", run: () => void pasteInto(term) },
+        ]);
+      }} />
       {suggestOn && (
         <div className="term-suggest" aria-label="Suggested commands">
           {sugg.length > 0 ? (

@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { PROTOCOL_NAMES } from "./ProfileDialog";
 import { labelStyle } from "../lib/labelColour";
 import { useOfferSshImport } from "../lib/sshImportable";
@@ -180,7 +181,7 @@ export function Sidebar() {
           </button>
         </div>
       </div>
-      <TearGhost ghost={tear.ghost} label={tear.ghost ? profiles.find((x) => x.id === tear.ghost!.id)?.name ?? "" : ""} />
+      {createPortal(<TearGhost ghost={tear.ghost} label={tear.ghost ? profiles.find((x) => x.id === tear.ghost!.id)?.name ?? "" : ""} />, document.body)}
     </aside>
   );
 }
@@ -231,7 +232,7 @@ function AddMenu() {
         <Plus size={16} />
       </button>
       {open && (
-        <div className="menu add-menu" role="menu">
+        <div className="menu flip add-menu" role="menu">
           <button role="menuitem" className="menu-item" onClick={pick(() => setEditing("new"))}>
             <Plus size={14} /><span className="menu-name">Add server…</span><span className="state">{KEYS.newServer}</span>
           </button>

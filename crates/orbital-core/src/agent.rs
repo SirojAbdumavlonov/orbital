@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 /// The agent itself, uploaded to `/opt/orbital-agent/agent.py`.
 pub const AGENT_PY: &str = include_str!("agent/orbital_agent.py");
 /// Its version, as the agent reports it (kept equal to `VERSION` in the script).
-pub const VERSION: &str = "1.5.0";
+pub const VERSION: &str = "1.6.0";
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -30,6 +30,8 @@ pub enum Provider {
     Mistral,
     Gemini,
     Openrouter,
+    /// No AI: the bot's buttons only, so no key.
+    None,
 }
 
 impl Provider {
@@ -43,6 +45,7 @@ impl Provider {
             Self::Mistral => "mistral",
             Self::Gemini => "gemini",
             Self::Openrouter => "openrouter",
+            Self::None => "none",
         }
     }
 
@@ -56,6 +59,7 @@ impl Provider {
             Self::Mistral => "https://api.mistral.ai/v1",
             Self::Gemini => "https://generativelanguage.googleapis.com/v1beta/openai",
             Self::Openrouter => "https://openrouter.ai/api/v1",
+            Self::None => "",
         }
     }
 }
@@ -303,6 +307,13 @@ pub fn validate_setup(s: &AgentSetup) -> Result<()> {
         ));
     }
     let key = s.api_key.trim();
+    if s.provider == Provider::None {
+        return if key.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::InvalidInput("no key is used without AI".into()))
+        };
+    }
     if key.len() < 20 || key.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err(Error::InvalidInput("paste the whole API key".into()));
     }
@@ -461,6 +472,7 @@ pub fn parse_models(provider: Provider, body: &str) -> Vec<AiModel> {
                     let when = m.get("created").and_then(|x| x.as_i64()).unwrap_or(0);
                     (!not_chat).then(|| (format!("{when:020}"), AiModel { name: id.clone(), id }))
                 }
+                Provider::None => None,
                 Provider::Claude => {
                     let name = m.get("display_name").and_then(|x| x.as_str()).unwrap_or(&id).to_string();
                     let when = m.get("created_at").and_then(|x| x.as_str()).unwrap_or("").to_string();
@@ -498,6 +510,9 @@ pub fn parse_models(provider: Provider, body: &str) -> Vec<AiModel> {
 /// Whether the AI key works, and which models it can use (listing models is
 /// free: nothing is generated).
 pub async fn check_ai_key(provider: Provider, key: &str) -> Result<Vec<AiModel>> {
+    if provider == Provider::None {
+        return Ok(vec![]);
+    }
     let c = http()?;
     let req = match provider {
         Provider::Claude => c
@@ -559,6 +574,12 @@ mod tests {
     #[test]
     fn validates_tokens_keys_and_models() {
         assert!(validate_setup(&setup()).is_ok());
+        let mut buttons = setup();
+        buttons.provider = Provider::None;
+        assert!(validate_setup(&buttons).is_err(), "a key isn't taken without AI");
+        buttons.api_key.clear();
+        buttons.model = None;
+        assert!(validate_setup(&buttons).is_ok());
         let bad = |f: &dyn Fn(&mut AgentSetup)| {
             let mut s = setup();
             f(&mut s);

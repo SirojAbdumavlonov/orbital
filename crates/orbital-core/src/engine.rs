@@ -3200,6 +3200,13 @@ impl Engine {
     // ---------- sign-ins and log search (read-only) ----------
 
     /// Who is signed in, recent sign-ins and failed SSH attempts (24 h).
+    pub async fn server_events(&self, sid: &str, hours: u32) -> Result<crate::timeline::ServerEvents> {
+        let s = self.session(sid).await?;
+        let (o, _) = s.exec_inspect(&crate::timeline::script(hours)).await?;
+        Ok(crate::timeline::parse(&o.stdout, hours))
+    }
+
+    /// Who is signed in, recent sign-ins and failed attempts (read-only).
     pub async fn logins(&self, sid: &str) -> Result<crate::logins::LoginsReport> {
         let s = self.session(sid).await?;
         let (o, _) = s.exec_inspect(crate::logins::SCRIPT).await?;
@@ -3495,6 +3502,11 @@ impl Engine {
         }
         progress::step(format!("Writing the backup job {} …", job.name));
         let t = std::time::Duration::from_secs(60);
+        if job.offsite.is_some() {
+            self.set_up_offsite(&s, &job)
+                .await
+                .map_err(|e| self.refused_as(&s, Category::Command, "backup.save", &job.id, e))?;
+        }
         self.system_exec_with(
             &s,
             "backup.save",
@@ -3516,6 +3528,59 @@ impl Engine {
         .await?
         .check()?;
         Ok(job)
+    }
+
+    /// The uploader and the job's storage keys, onto the server. A job made on
+    /// another computer keeps the keys already there.
+    async fn set_up_offsite(&self, s: &SshSession, job: &crate::backups::BackupJob) -> Result<()> {
+        use crate::backups as b;
+        let Some(o) = &job.offsite else { return Ok(()) };
+        let t = std::time::Duration::from_secs(60);
+        let config = b::offsite_path(&job.id)?;
+        let storage = self.list_profiles()?.into_iter().find(|p| p.id == o.storage);
+        let settings = match storage {
+            Some(p) if p.protocol == Protocol::S3 => {
+                let _unlock = self.unlock_for(std::slice::from_ref(&p), &ConnectOptions::default()).await?;
+                let secret = self
+                    .secrets
+                    .get(&secret_key(&p.id, SecretKind::Password))?
+                    .ok_or_else(|| Error::InvalidInput(format!("{} has no saved secret key: edit it and save the key first", p.name)))?;
+                Some(b::offsite_config(job, &p, &secret)?)
+            }
+            _ => {
+                let (o, _) = s
+                    .exec_inspect(&format!("test -e {} && echo yes", crate::shell::quote(&config)))
+                    .await?;
+                if !o.stdout.contains("yes") {
+                    return Err(Error::InvalidInput(
+                        "the storage this job copies to isn't saved on this computer".into(),
+                    ));
+                }
+                None
+            }
+        };
+        let (py, _) = s.exec_inspect("command -v python3 >/dev/null && echo yes").await?;
+        if !py.stdout.contains("yes") {
+            return Err(Error::InvalidInput(
+                "python3 is needed on the server to copy backups away; install it first".into(),
+            ));
+        }
+        let script = format!("{}/orbital_offsite.py", b::SCRIPT_DIR);
+        let mut files = vec![(script, b::OFFSITE_SCRIPT.to_string())];
+        files.extend(settings.map(|c| (config, c)));
+        for (path, content) in files {
+            self.system_exec_with(
+                s,
+                "backup.save",
+                &job.id,
+                &b::offsite_write_command(&path),
+                Some(content.as_bytes()),
+                t,
+            )
+            .await?
+            .check()?;
+        }
+        Ok(())
     }
 
     /// Remove a job (its schedule and script); with `files`, its backups too.

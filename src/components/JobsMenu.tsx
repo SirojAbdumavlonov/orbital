@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Animated } from "./ui";
 import { CheckCircle2, CircleSlash, Clock, ListChecks, Loader2, RotateCcw, Square, X, XCircle } from "lucide-react";
 import { stopJob, useJobs } from "../lib/jobs";
@@ -16,6 +17,7 @@ export function JobsMenu() {
   const clear = useJobs((s) => s.clearFinished);
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
+  const pop = useRef<HTMLDivElement>(null);
   const queue = useTransfers((s) => s.items);
   const waiting = queue.filter((t) => t.status === "waiting");
   const running = jobs.filter((j) => j.status === "running").length + waiting.length;
@@ -24,7 +26,7 @@ export function JobsMenu() {
   useEffect(() => {
     if (!open) return;
     const t = setInterval(() => tick((n) => n + 1), 1000);
-    const away = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
+    const away = (e: MouseEvent) => ![box.current, pop.current].some((el) => el?.contains(e.target as Node)) && setOpen(false);
     const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
     document.addEventListener("mousedown", away);
     document.addEventListener("keydown", esc);
@@ -36,14 +38,20 @@ export function JobsMenu() {
   }, [open]);
 
   if (jobs.length === 0 && waiting.length === 0) return null;
+  // The list sits beside the sidebar, which clips whatever leaves it, so it is drawn on <body>.
+  const at = () => {
+    const button = box.current?.getBoundingClientRect();
+    const side = box.current?.closest(".sidebar")?.getBoundingClientRect();
+    return button && side ? { left: side.right + 8, bottom: window.innerHeight - button.bottom } : undefined;
+  };
   return (
     <div className="jobs-menu" ref={box}>
       <button className={`nav-item ${open ? "on" : ""}`} onClick={() => setOpen(!open)} aria-expanded={open}>
         {running ? <Loader2 size={15} className="spin amber" /> : <ListChecks size={15} />} Jobs
         {running > 0 && <span className="count">{running}</span>}
       </button>
-      {open && (
-        <div className="jobs-pop" role="dialog" aria-label="Jobs">
+      {open && createPortal(
+        <div className="jobs-pop" role="dialog" aria-label="Jobs" ref={pop} style={at()}>
           <div className="jobs-pop-head">
             <b>Jobs</b>
             <span className="spacer" />
@@ -101,7 +109,8 @@ export function JobsMenu() {
               );
             })}
           </Animated>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

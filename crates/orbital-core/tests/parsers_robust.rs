@@ -199,6 +199,16 @@ fn parsers_never_panic_on_odd_output() {
         ("dockercheck::analyze", Box::new(|s| drop(orbital_core::dockercheck::analyze(s)))),
         ("autoupdate::parse", Box::new(|s| drop(orbital_core::autoupdate::parse(s)))),
         ("netinfo::parse", Box::new(|s| drop(orbital_core::netinfo::parse(s)))),
+        (
+            "timeline::parse",
+            Box::new(|s| {
+                drop(orbital_core::timeline::parse(s, 24));
+                drop(orbital_core::timeline::parse(
+                    &format!("@@now 1 +0\n@@journal\n{s}\n@@kernel\n{s}\n@@signins\n{s}\n@@dpkg\n{s}\n@@dnf\n{s}\n@@files\n{s}"),
+                    24,
+                ));
+            }),
+        ),
         ("logins::parse", Box::new(|s| drop(logins::parse(s)))),
         ("filetools::parse_find", Box::new(|s| drop(filetools::parse_find(s)))),
         ("install::parse_plugins", Box::new(|s| drop(install::parse_plugins(s)))),

@@ -515,7 +515,7 @@ const cleanupItems = () => [
   { id: "docker", title: "Docker leftovers", detail: "Stopped containers, unused networks, dangling images and build cache. Running containers and volumes (data) are kept.", bytes: cleaned.has("docker") ? 0 : 1900 * MB },
   { id: "dockerimages", title: "Docker images no container uses", detail: "Pulled again when a container needs one. Can take a while to download later.", bytes: cleaned.has("dockerimages") ? 0 : 3100 * MB },
 ];
-const agent: any = { installed: false, running: false, version: null, provider: null, model: null, bot: null, alerts: true, pairCodeActive: false, owner: null, pairedAt: null, alerting: [], recent: [], updateAvailable: false, dailyReport: null, latestVersion: "1.4.1", ownerBlocked: null };
+const agent: any = { installed: false, running: false, version: null, provider: null, model: null, bot: null, alerts: true, pairCodeActive: false, owner: null, pairedAt: null, alerting: [], recent: [], updateAvailable: false, dailyReport: null, latestVersion: "1.6.0", ownerBlocked: null };
 const agentLog: any[] = [];
 /** A pairing code; in the demo, "you" send it from Telegram 8 seconds later. */
 function agentCode() {
@@ -1606,6 +1606,7 @@ export function install() {
         if (!/^\d+:[\w-]{30,}$/.test(args.setup.telegramToken)) throw { kind: "InvalidInput", message: "Invalid input: Telegram doesn't accept this bot token: copy it again from @BotFather" };
         if (args.setup.apiKey.startsWith("sk-ant-oat")) throw { kind: "InvalidInput", message: "Invalid input: this is a Claude subscription (OAuth) token, like the one Claude Code uses, not an API key. Create an API key at console.anthropic.com → API keys (it starts with sk-ant-api) and paste that" };
         if (args.setup.apiKey.includes("bad")) throw { kind: "Other", message: "the AI provider rejected the request (400): Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits." };
+        if (args.setup.provider === "none") return { bot: "my_server_helper_bot", models: [] };
         return args.setup.provider === "openai"
           ? { bot: "my_server_helper_bot", models: [{ id: "gpt-5", name: "gpt-5" }, { id: "gpt-5-mini", name: "gpt-5-mini" }, { id: "o3", name: "o3" }] }
           : { bot: "my_server_helper_bot", models: [{ id: "claude-opus-5-5", name: "Claude Opus 5.5" }, { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" }, { id: "claude-haiku-5-5", name: "Claude Haiku 5.5" }, { id: "claude-fable-5-2", name: "Claude Fable 5.2" }] };
@@ -1616,7 +1617,7 @@ export function install() {
         return agentCode();
       }
       case "agent_pair_code": Object.assign(agent, { owner: null, pairedAt: null, pairCodeActive: true }); return agentCode();
-      case "agent_update": await progress(args.progress, [[0, "step", "Updating the agent …"], [1700, "step", "Restarting it …"]]); agent.version = "1.4.1"; agent.updateAvailable = false; return null;
+      case "agent_update": await progress(args.progress, [[0, "step", "Updating the agent …"], [1700, "step", "Restarting it …"]]); agent.version = "1.6.0"; agent.updateAvailable = false; return null;
       case "agent_set_running": agent.running = args.on; return null;
       case "agent_set_alerts": agent.alerts = args.on; return null;
       case "agent_models":
@@ -1763,6 +1764,20 @@ export function install() {
       }
       case "create_timer": { const ch = args.progress; for (const l of ["Checking the schedule …", `Writing ${args.spec.name}.service and ${args.spec.name}.timer …`, "Starting the timer …"]) { ch?.onmessage?.({ type: "step", text: l }); await new Promise((r) => setTimeout(r, 300)); } return `Fri 2026-11-27 03:00:00 UTC 7h left - - ${args.spec.name}.timer ${args.spec.name}.service`; }
       case "remove_timer": if (!String(args.name).startsWith("orbital") && args.name !== "nightly-report") throw { kind: "Remote", message: "only timers created by Orbital can be removed here" }; return null;
+      case "server_events": {
+        const now = Math.floor(Date.now() / 1000);
+        const e = (ago: number, kind: string, bad: boolean, title: string, detail = "") => ({ t: now - ago * 60, kind, bad, title, detail });
+        const all = [
+          e(9, "failed", true, "nginx.service failed", "exit-code"),
+          e(10, "service", false, "nginx.service reloaded", "A high performance web server"),
+          e(12, "file", false, "/etc/nginx/sites-available/shop changed", "/etc/nginx/sites-available/shop"),
+          e(48, "signin", false, "deploy signed in from 203.0.113.9", "with publickey"),
+          e(190, "package", false, "nginx updated", "1.24.0-2ubuntu7.1 → 1.24.0-2ubuntu7.3"),
+          e(600, "oom", true, "Out of memory: node was killed", "Out of memory: Killed process 912 (node)"),
+          e(2900, "boot", true, "The server started (it was restarted)"),
+        ];
+        return { partial: false, events: all.filter((x) => x.t >= now - args.hours * 3600) };
+      }
       case "harden_state": return { includesDropins: true, current: { ...hardenFile }, dropin: "/etc/ssh/sshd_config.d/10-orbital-hardening.conf" };
       case "harden_ssh": {
         await new Promise((r) => setTimeout(r, 700));
@@ -1899,6 +1914,7 @@ export function install() {
         addEntry(args.to, (dirs[args.from] ? "dir" : "file"), 4096);
         return null;
       // The demo's clipboard: set window.__clipboard = { files: [...] } (or text/image) to try ⌘V.
+      case "clipboard_text": return (window as any).__clipboard?.text ?? null;
       case "clipboard_read": return { files: [], text: null, image: null, native: true, ...((window as any).__clipboard ?? {}) };
       case "service_action":
         await progress(args.progress, [[0, "step", `Running systemctl ${args.action} ${args.unit} …`], ...(args.unit.startsWith("nginx") ? [[400, "line", "nginx: the configuration file /etc/nginx/nginx.conf syntax is ok"], [200, "line", "nginx: configuration file /etc/nginx/nginx.conf test is successful"]] as [number, "line", string][] : []), [900, "line", ""]]);
