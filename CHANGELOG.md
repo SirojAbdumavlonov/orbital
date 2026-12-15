@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 3.0.1 (2026-12-15)
+
 - **Telegram bot commands**: a bot paired before the buttons arrived now lists /menu, /status and /help in Telegram. Update the bot from its tab.
 
 ## 3.0.0 (2026-12-15)
