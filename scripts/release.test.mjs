@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compare, dateChangelog, next } from "./release.mjs";
+import { bumpLock, compare, dateChangelog, next } from "./release.mjs";
 
 describe("release versions", () => {
   it("bumps by kind", () => {
@@ -28,5 +28,23 @@ describe("release versions", () => {
     expect(() => dateChangelog("# C\n\n## Unreleased\n\n## 1.0.0\n- x\n", "1.0.1", "d")).toThrow(/nothing is written/);
     expect(() => dateChangelog("# C\n\n## 1.0.0\n", "1.0.1", "d")).toThrow(/no "## Unreleased"/);
     expect(dateChangelog("## Unreleased\n- only\n", "1.0.1", "d")).toBe("## Unreleased\n\n## 1.0.1 (d)\n- only\n");
+  });
+});
+
+describe("Cargo.lock", () => {
+  const lock = [
+    '[[package]]\nname = "orbital"\nversion = "1.0.0"\ndependencies = [\n "orbital-core",\n]',
+    '[[package]]\nname = "orbital-core"\nversion = "1.0.0"',
+    '[[package]]\nname = "orbital-team"\nversion = "1.0.0"',
+    '[[package]]\nname = "serde"\nversion = "1.0.0"',
+    '[[package]]\nname = "orbital-other"\nversion = "1.0.0"',
+  ].join("\n\n");
+
+  it("moves our own crates, including new ones, and nothing else", () => {
+    const out = bumpLock(lock, ["orbital", "orbital-core", "orbital-team"], "1.0.1");
+    for (const n of ["orbital", "orbital-core", "orbital-team"]) expect(out).toContain(`name = "${n}"\nversion = "1.0.1"`);
+    expect(out).toContain('name = "serde"\nversion = "1.0.0"');
+    expect(out).toContain('name = "orbital-other"\nversion = "1.0.0"');
+    expect(out).toContain(' "orbital-core",');
   });
 });
