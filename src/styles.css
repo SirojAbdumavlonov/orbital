@@ -423,12 +423,16 @@ textarea.input { height: auto; padding: 8px 10px; resize: vertical; }
 .empty p { margin: 0 0 14px; max-width: 46ch; }
 
 /* ---------- tables ---------- */
-.table { width: 100%; border-collapse: collapse; }
-.table th { text-align: left; font-weight: 500; color: var(--ink-3); font-size: 12px; padding: 7px 12px; border-bottom: 1px solid var(--slate-4); position: sticky; top: 0; background: var(--slate-1); z-index: 1; }
+.table { width: 100%; border-collapse: separate; border-spacing: 0; }
+.table th { text-align: left; font-weight: 500; color: var(--ink-3); font-size: 12px; padding: 8px 12px; border-bottom: 1px solid var(--line-soft); position: sticky; top: 0; background: var(--slate-1); z-index: 1; }
+.table th:first-child, .table td:first-child { padding-left: 14px; }
+.table th:last-child, .table td:last-child { padding-right: 14px; }
 .table td.nowrap, .table th.nowrap { white-space: nowrap; }
-.table td { padding: 8px 12px; border-bottom: 1px solid var(--row-line); vertical-align: middle; }
-.table tr.click:hover td { background: var(--slate-2); }
-.table tr.sel td { background: var(--amber-soft); }
+.table td { padding: 9px 12px; border-bottom: 1px solid var(--row-line); vertical-align: middle; }
+.table td:first-child { border-top-left-radius: 10px; border-bottom-left-radius: 10px; }
+.table td:last-child { border-top-right-radius: 10px; border-bottom-right-radius: 10px; }
+.table tr.click:hover td { background: color-mix(in srgb, var(--ink) 6%, transparent); border-bottom-color: transparent; }
+.table tr.sel td { background: var(--amber-soft); border-bottom-color: transparent; }
 .table .num { text-align: right; font-variant-numeric: tabular-nums; }
 .scroll { flex: 1; overflow: auto; min-height: 0; }
 .state { display: inline-flex; align-items: center; gap: 6px; }
@@ -2083,3 +2087,15 @@ body.file-dragging { user-select: none; cursor: grabbing; }
 .timeline li small { color: var(--ink-3); font-size: 11.5px; }
 .timeline time { flex: none; width: 62px; white-space: nowrap; color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; margin-top: 1px; }
 .timeline-empty { display: flex; align-items: center; gap: 6px; padding: 24px 8px; }
+
+/* ---------- details pane and sidebar pages (same look as the cards) ---------- */
+.drawer { border-left-color: var(--line-soft); background: linear-gradient(180deg, var(--card-top), var(--card-bottom)); }
+.drawer-head, .drawer .actions, .drawer .vsplit-head { border-color: var(--line-soft); }
+.drawer-head { padding-top: 14px; }
+.drawer .kv { margin: 4px 12px 10px; padding: 12px 14px; border: 1px solid var(--line-soft); border-radius: 12px; background: color-mix(in srgb, var(--ink) 4%, transparent); }
+.drawer .logs, .drawer .log-out { margin: 0 12px 12px; border: 1px solid var(--line-soft); border-radius: 12px; }
+.sidebar-foot .nav-item { border-radius: 10px; transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+.sidebar-foot .nav-item svg { opacity: .75; }
+.sidebar-foot .nav-item:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.sidebar-foot .nav-item.on { background: var(--raise); box-shadow: 0 2px 8px var(--shadow); }
+.sidebar-foot .nav-item:hover svg, .sidebar-foot .nav-item.on svg { opacity: 1; }
