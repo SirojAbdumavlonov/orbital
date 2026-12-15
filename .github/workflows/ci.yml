@@ -50,6 +50,10 @@ jobs:
         run: |
           source /tmp/it-env
           cargo test -p orbital-core -- --test-threads=1
+      - name: Team server (clippy and tests)
+        run: |
+          cargo clippy -p orbital-team --all-features --all-targets -- -D warnings
+          cargo test -p orbital-team --all-features
 
   frontend:
     name: Frontend (types, unit tests, build)

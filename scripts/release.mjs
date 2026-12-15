@@ -14,7 +14,7 @@
 // draft offers the update to everyone.
 
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -74,6 +74,18 @@ export function next(current, how) {
 }
 
 /** Turn "## Unreleased" into "## X (date)" and open a new, empty Unreleased section. */
+/** Sets the version of our own crates in Cargo.lock text; every other package is left alone. */
+export function bumpLock(lock, names, version) {
+  const any = names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+  return lock.replace(new RegExp(`(\\[\\[package\\]\\]\\nname = "(?:${any})"\\nversion = ")[^"]+"`, "g"), `$1${version}"`);
+}
+
+/** The package names of the app and every crate in crates/, read from their Cargo.toml. */
+function ownCrates() {
+  const dirs = ["src-tauri", ...readdirSync(join(root, "crates")).map((d) => `crates/${d}`)].filter((d) => existsSync(join(root, d, "Cargo.toml")));
+  return dirs.map((d) => /^name = "([^"]+)"/m.exec(read(`${d}/Cargo.toml`))?.[1]).filter(Boolean);
+}
+
 export function dateChangelog(text, version, date) {
   const m = /^## Unreleased[^\n]*\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(text);
   if (!m) throw new Error('CHANGELOG.md has no "## Unreleased" section');
@@ -112,8 +124,7 @@ function main() {
   write("Cargo.toml", cargoNew);
 
   // Our own crates in Cargo.lock, so the release build doesn't have to rewrite it.
-  const lock = read("Cargo.lock").replace(/(\[\[package\]\]\nname = "(?:orbital|orbital-core)"\nversion = ")[^"]+"/g, `$1${version}"`);
-  write("Cargo.lock", lock);
+  write("Cargo.lock", bumpLock(read("Cargo.lock"), ownCrates(), version));
 
   for (const f of ["package.json", "package-lock.json"]) {
     const j = JSON.parse(read(f));

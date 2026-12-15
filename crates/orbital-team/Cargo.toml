@@ -1,0 +1,42 @@
+[package]
+name = "orbital-team"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Orbital teams: end-to-end encrypted sharing of servers and snippets, and the self-hosted team server"
+
+[features]
+default = []
+# The HTTP client the app uses to talk to a team server.
+client = ["dep:reqwest", "dep:url", "dep:serde_json"]
+# The team server itself (the `orbital-team-server` program).
+server = ["dep:axum", "dep:tokio", "dep:rusqlite", "dep:serde_json"]
+
+[[bin]]
+name = "orbital-team-server"
+required-features = ["server"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", optional = true }
+thiserror = "2"
+base64 = "0.22"
+hex = "0.4"
+sha2 = "0.11"
+hkdf = "0.13"
+chacha20poly1305 = "0.10"
+x25519-dalek = { version = "3", features = ["static_secrets"] }
+ed25519-dalek = "3"
+getrandom = "0.4"
+zeroize = { version = "1", features = ["derive"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"], optional = true }
+url = { version = "2", optional = true }
+axum = { version = "0.8", optional = true }
+tokio = { version = "1", features = ["full"], optional = true }
+rusqlite = { version = "0.42", features = ["bundled"], optional = true }
+
+[dev-dependencies]
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["full"] }
