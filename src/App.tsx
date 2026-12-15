@@ -371,7 +371,7 @@ export default function App() {
   const showWorkspace = !globalView && active;
   return (
     <>
-    <div className={`app ${sidebarHidden ? "no-sidebar" : ""}`}>
+    <div className={`app ${sidebarHidden ? "no-sidebar" : ""}`} data-tauri-drag-region>
       <CrashGuard name="Sidebar" wrap={(m) => <aside className="sidebar crashed-side">{m}</aside>}><Sidebar /></CrashGuard>
       <CrashGuard name="Back and forward buttons" layer><NavButtons /></CrashGuard>
       <CrashGuard name="Guided tour" layer onDismiss={() => useTour.getState().stop()}><TourOverlay /></CrashGuard>

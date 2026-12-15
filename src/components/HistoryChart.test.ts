@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 vi.mock("../lib/api", () => ({ api: {}, asApiError: (e: any) => e }));
 vi.mock("../store", () => ({ useStore: () => () => {} }));
-const { paths, nearest, eventsNear, describeEvent } = await import("./HistoryChart");
+const { paths, areaPath, nearest, eventsNear, describeEvent } = await import("./HistoryChart");
 
 it("draws a line per series and breaks it where Orbital wasn't connected", () => {
   const pts = [
@@ -27,4 +27,11 @@ it("finds the moment under the pointer and what changed then", () => {
   expect(describeEvent(ev[0])).toBe("Restart nginx");
   expect(describeEvent(ev[1])).toBe("Server restarted");
   expect(describeEvent({ t: 0, kind: "config", action: "config.safe_save", target: "/etc/x.conf", ok: false })).toBe("Safe save /etc/x.conf (failed)");
+});
+
+it("closes each run of a line down to the baseline", () => {
+  expect(areaPath("M1,5L3,4M7,2L9,3", 10)).toBe("M1,5L3,4L3,10L1,10ZM7,2L9,3L9,10L7,10Z");
+  // A lone point has no width to fill.
+  expect(areaPath("M1,5", 10)).toBe("");
+  expect(areaPath("", 10)).toBe("");
 });

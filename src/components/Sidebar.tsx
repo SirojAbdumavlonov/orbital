@@ -1,10 +1,11 @@
 import { createPortal } from "react-dom";
 import { PROTOCOL_NAMES } from "./ProfileDialog";
-import { labelStyle } from "../lib/labelColour";
+import { ServerAvatar } from "./ServerAvatar";
+import { OPEN_COMMANDS } from "../lib/commands";
 import { useOfferSshImport } from "../lib/sshImportable";
 import { Animated } from "./ui";
 import { JobsMenu } from "./JobsMenu";
-import { Activity, AppWindow, BookOpen, HeartPulse, SquareCode, ChevronDown, ChevronLeft, ChevronRight, FileInput, Globe, Home, KeyRound, LifeBuoy, Loader2, MessageSquare, Moon, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Settings, Sparkles, SquareTerminal, Sun, Unplug } from "lucide-react";
+import { Activity, AppWindow, BookOpen, HeartPulse, SquareCode, ChevronDown, ChevronLeft, ChevronRight, FileInput, Globe, Home, KeyRound, LifeBuoy, Loader2, MessageSquare, Moon, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Search, Settings, Sparkles, SquareTerminal, Sun, Unplug } from "lucide-react";
 import { isMac, KEYS } from "../lib/platform";
 import { useResolvedTheme, useSettings } from "../lib/settings";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -79,6 +80,11 @@ export function Sidebar() {
         <AddMenu />
       </div>
       {/* Back to the main page (recent servers, what's new); open connections stay open. */}
+      <div className="sidebar-jump">
+        <button title={`Jump to a server, tab or action (${KEYS.commandMenu})`} onClick={() => window.dispatchEvent(new Event(OPEN_COMMANDS))}>
+          <Search size={14} /><span>Jump to…</span><kbd>{KEYS.commandMenu}</kbd>
+        </button>
+      </div>
       <div className="sidebar-home">
         <button className={`nav-item ${!globalView && !active ? "on" : ""}`} title="Main page: recent servers and what's new. Open servers stay connected." onClick={() => goTo(null)}>
           <Home size={15} /> Home
@@ -106,7 +112,7 @@ export function Sidebar() {
                   {...tear.handlers}
                   title={`${p.username}@${p.host}:${p.port}`}
                 >
-                  {sid ? <HealthDot sid={sid} colour={p.color} /> : <span className="dot" style={labelStyle(p.color)} />}
+                  <ServerAvatar name={p.name} colour={p.color}>{sid ? <HealthDot sid={sid} /> : <span className="dot" />}</ServerAvatar>
                   <div style={{ minWidth: 0 }}>
                     <div className="name">{p.name}</div>
                     {sid && <HealthReason sid={sid} />}
@@ -247,11 +253,11 @@ function AddMenu() {
   );
 }
 
-/** A connected server's dot: its label colour (else the accent) when all is well, the warning or alarm colour when something needs attention. */
-function HealthDot({ sid, colour }: { sid: string; colour: string | null }) {
+/** A connected server's status dot: green when all is well, the warning or alarm colour when something needs attention. */
+function HealthDot({ sid }: { sid: string }) {
   const h = useSessionHealth(sid);
   const what = h.level === "ok" ? "Connected; all looks fine" : h.level === "unknown" ? "Connected" : h.reasons.join("\n");
-  return <span className={`dot live health-${h.level}`} style={labelStyle(colour)} title={what} aria-label={what} />;
+  return <span className={`dot live health-${h.level}`} title={what} aria-label={what} />;
 }
 
 /** The first reason, under the server's name, while something needs attention. */

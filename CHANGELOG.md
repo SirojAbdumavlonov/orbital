@@ -4,6 +4,14 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 3.0.0 (2026-12-15)
+
+- **A new look**: the sidebar and pages are now rounded panels, servers have coloured initials with a status dot, and tabs are pills.
+- **What needs attention, up front**: Monitor lists a server's problems at the top, and each one opens where you can look into it.
+- **Restart and Open terminal beside the server's name**: two common actions are one click away, and restarting still asks you to type the server's name.
+- **Clearer Monitor and Home**: bigger figures, filled charts, a ring for each disk, and server cards with their initials.
+- **A tidier, calmer interface**: controls share one height, hovering a server no longer shifts its name, and pages, menus and dialogs move more quickly and smoothly.
+
 ## 1.29.0 (2026-12-14)
 
 - **All your domains in one list**: Domains now opens on every domain you own, whoever sold it to you: where it is registered, when it expires and who serves its DNS. Add one by name and the public registry fills in the rest (including .uz); keep the registrar's sign-in page and notes beside it, and get a warning 30 days before it expires.

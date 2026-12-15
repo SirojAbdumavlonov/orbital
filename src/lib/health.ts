@@ -58,6 +58,13 @@ export function assess(m: Metrics | undefined, failed: string[] | undefined, con
   return { level: bad.length ? "bad" : warn.length ? "warn" : "ok", reasons };
 }
 
+/** Where a reason from `assess` is looked into: a fixed tab, or the Docker tool. Pure; tested. */
+export function reasonTarget(reason: string): { tab: "monitor" | "services" } | { tool: "docker" } {
+  if (/^Container |more containers in trouble/.test(reason)) return { tool: "docker" };
+  if (/ failed$|services failed/.test(reason)) return { tab: "services" };
+  return { tab: "monitor" };
+}
+
 /** Failed services per connected server (session id), and containers in trouble. */
 export const useFailed = create<{ bySession: Record<string, string[]>; containers: Record<string, string[]> }>(() => ({ bySession: {}, containers: {} }));
 

@@ -3,13 +3,14 @@ import { RangePicker } from "../components/RangePicker";
 import { diskForecast, useRangeHistory } from "../lib/metricHistory";
 import { AlertTriangle, ArrowUp, CheckCircle2, File, Folder, FolderOpen, RefreshCw } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Bar, confirm, LiveNumber, Modal, Sparkline } from "../components/ui";
+import { Bar, confirm, LiveNumber, Modal, Ring, Sparkline } from "../components/ui";
+import { AttentionBar } from "../components/AttentionBar";
 import { runJob } from "../lib/jobs";
 import { api, DiskSeries, DiskUsage, Metrics, Moment, ProcessReport } from "../lib/api";
 import { asApiError } from "../lib/api";
 import { useRemote } from "../lib/remote";
 import { bytes, duration, rate } from "../lib/format";
-import { useSettings } from "../lib/settings";
+import { reducedMotion, useSettings } from "../lib/settings";
 import { isSsh, SessionState, useStore } from "../store";
 import { useKept } from "../lib/kept";
 
@@ -193,7 +194,7 @@ function DiskByFolder({ s, mounts }: { s: SessionState; mounts: string[] }) {
   const up = path && path !== "/" ? path.replace(/\/[^/]+\/?$/, "") || "/" : null;
   const max = u?.entries[0]?.bytes ?? 1;
   return (
-    <section className="panel span-12">
+    <section className="panel span-12 disk-usage">
       <h4>Disk usage by folder
         {path && <span className="mono faint">{path}</span>}
         <span style={{ flex: 1 }} />
@@ -467,8 +468,11 @@ function upFor(secs: number): string {
   return `${Math.floor(m / 1440)} days`;
 }
 
+const average = (v: number[]) => (v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0);
+
 export function MonitorView({ s }: { s: SessionState }) {
   const growth = useDiskGrowth(s.profile.id);
+  const th = useSettings((x) => x.thresholds);
   const m = s.metrics[s.metrics.length - 1];
   if (!m) return <div className="empty"><p>Collecting the first sample…</p></div>;
   const hist = (f: (x: typeof m) => number) => s.metrics.map(f);
@@ -478,87 +482,79 @@ export function MonitorView({ s }: { s: SessionState }) {
 
   return (
     <div className="monitor">
-      <section className="panel span-3">
+      <AttentionBar sid={s.info.id} />
+
+      <section className="panel metric">
         <h4>CPU <span className="faint">{m.cores} cores</span></h4>
-        <div className="big"><LiveNumber value={m.cpuPercent} suffix="%" /></div>
-        <Sparkline values={hist((x) => x.cpuPercent ?? 0)} width={300} height={46} fluid />
+        <div className="big"><LiveNumber value={m.cpuPercent} /><em>%</em></div>
         <div className="cores" aria-label="Per-core usage">
-          {m.perCorePercent.map((v, i) => <div key={i} className="core" title={`Core ${i}: ${v.toFixed(0)}%`}><i style={{ height: `${v}%` }} /></div>)}
+          {m.perCorePercent.map((v, i) => <div key={i} className="core" title={`Core ${i}: ${v.toFixed(0)}%`}><i style={{ transform: `scaleY(${Math.min(100, v) / 100})` }} /></div>)}
         </div>
-        <p className="faint" style={{ margin: "10px 0 0", fontSize: 12 }}>{m.cpuModel || "Unknown CPU"}</p>
+        <p className="metric-note">Average {Math.round(average(hist((x) => x.cpuPercent ?? 0)))}% · peak {Math.round(Math.max(0, ...hist((x) => x.cpuPercent ?? 0)))}%</p>
+        <p className="metric-note one-line" title={m.cpuModel}>{m.cpuModel || "Unknown CPU"}</p>
       </section>
 
-      <section className="panel span-3">
+      <section className="panel metric">
         <h4>Memory <span className="faint">{bytes(m.memory?.installed ?? m.memTotal)}{m.memory?.installed ? " installed" : " total"}</span></h4>
-        <div className="big">{bytes(m.memUsed)} <span className="faint" style={{ fontSize: 14 }}>of {bytes(m.memTotal)} used · {memPct.toFixed(0)}%</span></div>
-        <Sparkline values={hist((x) => (x.memTotal ? (x.memUsed / x.memTotal) * 100 : 0))} width={300} height={46} fluid />
-        <div style={{ marginTop: 12 }}><Bar value={memPct} cache={cachePct} hot={memPct > 90} /></div>
-        <p className="faint" style={{ margin: "8px 0 0", fontSize: 12 }}>{bytes(m.memAvailable)} available · {bytes(m.memCached)} cache</p>
-        <h4 style={{ marginTop: 14 }}>Swap <span className="faint">{m.swapTotal ? `${bytes(m.swapUsed)} of ${bytes(m.swapTotal)}` : "none"}</span></h4>
+        <div className="big">{bytes(m.memUsed)}<em>of {bytes(m.memTotal)}</em></div>
+        <Bar value={memPct} cache={cachePct} hot={memPct > 90} />
+        <p className="metric-note">{memPct.toFixed(0)}% used · {bytes(m.memAvailable)} available · {bytes(m.memCached)} cache</p>
+        <div className="metric-chart"><Sparkline values={hist((x) => (x.memTotal ? (x.memUsed / x.memTotal) * 100 : 0))} width={300} height={34} fluid /></div>
+        <p className="metric-note">Swap <span>{m.swapTotal ? `${bytes(m.swapUsed)} of ${bytes(m.swapTotal)}` : "none"}</span></p>
         {m.swapTotal > 0 && <Bar value={swapPct} hot={swapPct > 50} />}
         {m.swapTotal === 0 && isSsh(s) && <AddSwap s={s} memTotal={m.memTotal} />}
       </section>
 
-      <section className="panel span-3">
-        <h4>Load average <span className="faint">{m.cores} cores</span></h4>
-        <div className="big"><LiveNumber value={m.load[0]} decimals={2} /></div>
-        <Sparkline values={hist((x) => x.load[0])} max={m.cores} width={300} height={46} fluid />
-        <p className="faint" style={{ margin: "10px 0 0", fontSize: 12 }}>5 min {m.load[1].toFixed(2)} · 15 min {m.load[2].toFixed(2)} · {m.load[0] > m.cores ? "busier than its core count" : "within capacity"}</p>
-        <p className="faint" style={{ margin: "6px 0 0", fontSize: 12 }}>Up for {upFor(m.uptimeSecs)}</p>
+      <section className="panel metric">
+        <h4>Load average <span className="faint">{m.load[0] > m.cores ? "busier than its core count" : "within capacity"}</span></h4>
+        <div className="big"><LiveNumber value={m.load[0]} decimals={2} /><em>of {m.cores}</em></div>
+        <div className="metric-chart"><Sparkline values={hist((x) => x.load[0])} max={m.cores} width={300} height={62} fluid tone="var(--ok)" /></div>
+        <p className="metric-note">5 min {m.load[1].toFixed(2)} · 15 min {m.load[2].toFixed(2)}</p>
+        <p className="metric-note">Up for {upFor(m.uptimeSecs)}</p>
       </section>
 
-      <section className="panel span-3">
+      <section className="panel metric">
         <h4>Network traffic</h4>
-        <div className="big"><span title="Received">↓ {rate(m.netRxPerSec)}</span></div>
-        <Sparkline values={hist((x) => x.netRxPerSec ?? 0)} max={0} width={300} height={22} fluid />
-        <div className="net-out"><span className="faint">↑ Sent</span> <b>{rate(m.netTxPerSec)}</b></div>
-        <Sparkline values={hist((x) => x.netTxPerSec ?? 0)} max={0} width={300} height={22} fluid />
+        <div className="big" title="Received">↓ {rate(m.netRxPerSec)}</div>
+        <div className="metric-chart"><Sparkline values={hist((x) => x.netRxPerSec ?? 0)} max={0} width={300} height={62} fluid tone="var(--log-1)" /></div>
+        <p className="metric-note">↑ Sent <b>{rate(m.netTxPerSec)}</b></p>
         {(() => {
           // Real interfaces only: loopback traffic never leaves the server.
           const real = m.net.filter((n) => n.name !== "lo");
           const rx = real.reduce((a, n) => a + n.rxBytes, 0);
           const tx = real.reduce((a, n) => a + n.txBytes, 0);
-          return rx + tx > 0 ? <p className="faint" style={{ margin: "10px 0 0", fontSize: 12 }}>Since the server started: {bytes(rx)} in · {bytes(tx)} out</p> : null;
+          return rx + tx > 0 ? <p className="metric-note">Since the server started: {bytes(rx)} in · {bytes(tx)} out</p> : null;
         })()}
       </section>
 
-      <section className="panel span-12">
+      <section className="panel hist-panel">
         <div className="panel-head"><h4>History</h4><RangePicker /></div>
         <HistoryChart profileId={s.profile.id} name={s.profile.name} />
       </section>
 
-      <section className="panel span-7">
+      <section className="panel disk-panel">
         <h4>Disks</h4>
+        <ul className="disk-list">
+          {m.disks.map((d) => {
+            const g = growth[d.mount];
+            const tone = d.usedPercent >= th.diskBad ? "bad" : d.usedPercent >= th.diskWarn ? "warn" : "ok";
+            const grows = growthText(g);
+            const soon = !!g?.fullAt && g.fullAt - Date.now() / 1000 < 14 * 86400;
+            return (
+              <li key={d.mount + d.filesystem} className="disk-row" title={`${d.filesystem} · ${d.fsType}`}>
+                <Ring value={d.usedPercent} tone={tone} />
+                <div>
+                  <b className="mono">{d.mount}</b>
+                  <small>{bytes(d.availableBytes)} free</small>
+                  {grows && <small className={soon ? "warn-ink" : ""} title={g?.fullAt ? `Full around ${new Date(g.fullAt * 1000).toLocaleDateString()} at this pace` : "Over the last 7 days"}>{grows}</small>}
+                </div>
+                <span className={`disk-pct ${tone}`}>{d.usedPercent.toFixed(0)}%</span>
+              </li>
+            );
+          })}
+        </ul>
         <DiskForecast profileId={s.profile.id} />
-        <div className="panel-table">
-        <table className="table">
-          <thead><tr><th>Mount</th><th>Device</th><th style={{ width: "30%" }}>Used</th><th className="num">Free</th><th title="Over the last 7 days">Growth</th></tr></thead>
-          <tbody>
-            {m.disks.map((d) => {
-              const g = growth[d.mount];
-              return (
-                <tr key={d.mount + d.filesystem}>
-                  <td className="mono">{d.mount}</td>
-                  <td className="faint mono" style={{ fontSize: 11.5 }}>{d.filesystem} · {d.fsType}</td>
-                  <td><div style={{ display: "flex", alignItems: "center", gap: 8 }}><Bar value={d.usedPercent} hot={d.usedPercent > 90} /><span style={{ fontSize: 12, minWidth: 34 }}>{d.usedPercent.toFixed(0)}%</span></div></td>
-                  <td className="num">{bytes(d.availableBytes)}</td>
-                  <td className="disk-growth">
-                    {g && g.points.length > 1 && <Sparkline values={g.points.map((x) => x[1])} max={0} width={60} height={16} />}
-                    <span className={g?.fullAt && g.fullAt - Date.now() / 1000 < 14 * 86400 ? "warn-ink" : "faint"} title={g?.fullAt ? `Full around ${new Date(g.fullAt * 1000).toLocaleDateString()} at this pace` : undefined}>{growthText(g)}</span>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-        </div>
-      </section>
-
-      <section className="panel span-5">
-        <h4>Uptime</h4>
-        <div className="big">{duration(m.uptimeSecs)}</div>
-        <p className="faint" style={{ margin: "6px 0 0", fontSize: 12 }}>{m.osName} · {m.kernel}</p>
-        <p className="faint" style={{ margin: "4px 0 0", fontSize: 12 }}>init {s.info.hasSystemd ? "systemd" : "other"} · what uses CPU, memory and disk is below</p>
+        <button className="btn disk-more" onClick={() => document.querySelector(".disk-usage")?.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth", block: "start" })}>See what uses the space</button>
       </section>
 
       <MemoryDetails m={m} />

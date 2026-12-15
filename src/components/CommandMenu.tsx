@@ -1,3 +1,4 @@
+import { OPEN_COMMANDS } from "../lib/commands";
 import { Command } from "cmdk";
 import { useOfferSshImport } from "../lib/sshImportable";
 import { BookOpen, Boxes, FileText, Activity, ArrowRightLeft, Cable, HeartPulse, SquareCode, ArrowLeft, ArrowRight, Download, FileInput, FolderTree, Globe, Gauge, Home, KeyRound, LifeBuoy, ListChecks, MessageSquare, Moon, Plug, Plus, RefreshCw, Server, Settings, Sparkles, SquareTerminal, Sun, Unplug, Video, Lock } from "lucide-react";
@@ -65,8 +66,13 @@ export function CommandMenu() {
         setOpen((o) => !o);
       }
     };
+    const show = () => setOpen(true);
     window.addEventListener("keydown", h);
-    return () => window.removeEventListener("keydown", h);
+    window.addEventListener(OPEN_COMMANDS, show);
+    return () => {
+      window.removeEventListener("keydown", h);
+      window.removeEventListener(OPEN_COMMANDS, show);
+    };
   }, []);
 
   const run = (f: () => void) => () => {

@@ -1,13 +1,14 @@
+import { rebootNow } from "../lib/reboot";
 import { AutoUpdatesPanel } from "../components/AutoUpdatesPanel";
 import { Download, Power, RefreshCw, ShieldAlert } from "lucide-react";
 import { useMemo, useState } from "react";
 import { JobProgress } from "../components/JobProgress";
 import { confirm, Modal, Skeleton } from "../components/ui";
-import { api, asApiError, ExecOutput } from "../lib/api";
+import { api, ExecOutput } from "../lib/api";
 import { relativeTime } from "../lib/format";
 import { runJob, useRunningJob } from "../lib/jobs";
 import { useRemote } from "../lib/remote";
-import { SessionState, useStore } from "../store";
+import { SessionState } from "../store";
 import { useKept } from "../lib/kept";
 
 /** System updates: what can be upgraded (security first), install them, reboot when needed. */
@@ -66,31 +67,13 @@ export function UpdatesView({ s }: { s: SessionState }) {
     reload();
   }
 
-  async function reboot() {
-    const ok = await confirm({
-      title: `Reboot ${s.profile.name}?`,
-      body: "Everything on the server stops for a minute or two: websites, databases and your terminals here. Orbital disconnects; connect again once it's back.",
-      confirmLabel: "Reboot now",
-      danger: true,
-      requireText: s.profile.name,
-    });
-    if (!ok) return;
-    try {
-      await api.rebootServer(sid);
-      useStore.getState().toast({ kind: "info", title: `${s.profile.name} is rebooting`, body: "Connect again in a minute or two." });
-      await useStore.getState().disconnect(sid);
-    } catch (e) {
-      useStore.getState().toast({ kind: "error", title: "Couldn't reboot", body: asApiError(e).message });
-    }
-  }
-
   return (
     <div className="view">
       <div className="toolbar">
         {r?.manager && <span className="faint">{r.manager}{r.refreshedAt ? ` · list from ${relativeTime(r.refreshedAt)}` : ""}</span>}
         {r && r.packages.length > 0 && <input className="input" style={{ height: 26, maxWidth: 220 }} placeholder="Filter packages" value={q} onChange={(e) => setQ(e.target.value)} />}
         <span className="spacer" />
-        {r?.rebootRequired && <button className="btn danger" disabled={!!job} onClick={reboot}><Power size={13} /> Reboot…</button>}
+        {r?.rebootRequired && <button className="btn danger" disabled={!!job} onClick={() => void rebootNow(s)}><Power size={13} /> Reboot…</button>}
         <button className="btn" disabled={!!job || !r?.manager} onClick={refresh} title="Ask the package mirrors for new versions (apt-get update)"><RefreshCw size={13} /> Check for updates</button>
         {chosen.length > 0 && <button className="btn primary" disabled={!!job} onClick={() => install(chosen)}><Download size={13} /> Update {chosen.length} chosen</button>}
         <button className={`btn ${chosen.length ? "" : "primary"}`} disabled={!!job || !r?.packages.length} onClick={() => install(null)}><Download size={13} /> Install all {r?.packages.length ? r.packages.length : ""}</button>

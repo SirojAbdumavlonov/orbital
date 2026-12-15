@@ -1,7 +1,7 @@
+import { ServerAvatar } from "./ServerAvatar";
 import { Bell, BellOff, FileInput, Loader2, NotebookPen, Plus, FileText } from "lucide-react";
 import { useEffect, useState } from "react";
 import { isSsh, SessionState, useStore } from "../store";
-import { labelStyle } from "../lib/labelColour";
 import { Profile } from "../lib/api";
 import { useHealthMute, useSessionHealth } from "../lib/health";
 import { diskForecast, useRangeHistory } from "../lib/metricHistory";
@@ -101,8 +101,11 @@ function ServerCard({ p, s }: { p: Profile; s?: SessionState }) {
   return (
     <button className={`server-card ${level}`} onClick={() => connect(p.id)} title={s ? `Open ${p.name}` : `Connect to ${p.name}`}>
       <div className="server-card-head">
-        <span className={`dot ${s ? `live health-${h.level}` : ""}`} style={labelStyle(p.color)} />
-        <b>{p.name}</b>
+        <ServerAvatar name={p.name} colour={p.color}>{s && <span className={`dot live health-${h.level}`} />}</ServerAvatar>
+        <span className="server-card-name">
+          <b>{p.name}</b>
+          <span className="mono faint server-card-addr">{p.protocol === "s3" ? p.host : `${p.username}@${p.host}`}</span>
+        </span>
         {connecting[p.id] && <Loader2 size={13} className="spin faint" />}
         {notes.length > 0 && <span className="card-note" title={`Notes: ${notes.slice(0, 3).map(noteName).join(", ")}`}><NotebookPen size={12} /></span>}
         <span
@@ -117,7 +120,6 @@ function ServerCard({ p, s }: { p: Profile; s?: SessionState }) {
           {muted ? <BellOff size={13} /> : <Bell size={13} />}
         </span>
       </div>
-      <span className="mono faint server-card-addr">{p.protocol === "s3" ? p.host : `${p.username}@${p.host}`}</span>
       {s && isSsh(s) && m ? (
         <div className="server-card-stats">
           <span><small>CPU</small>{m.cpuPercent === null ? "…" : `${Math.round(m.cpuPercent)}%`}<Meter value={m.cpuPercent} /></span>

@@ -1,5 +1,5 @@
 import { Download, Pin, PinOff } from "lucide-react";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import { api, asApiError, MetricEvent, Moment } from "../lib/api";
 import { bytes } from "../lib/format";
 import { HistoryPoint, toCsv, useRangeHistory } from "../lib/metricHistory";
@@ -44,6 +44,21 @@ export function paths(points: Partial<HistoryPoint>[], key: Key, from: number, t
   return d;
 }
 
+/** Each unbroken run of a line (`paths`), closed down to `base`: the soft fill under it. Exported for tests. */
+export function areaPath(line: string, base: number): string {
+  return line
+    .split("M")
+    .filter((run) => run.includes("L"))
+    .map((run) => {
+      const pts = run.split("L");
+      return `M${run}L${pts[pts.length - 1].split(",")[0]},${base}L${pts[0].split(",")[0]},${base}Z`;
+    })
+    .join("");
+}
+
+/** The series that get a fill; the others stay plain lines. */
+const FILLED: Key[] = ["cpu", "mem", "rx"];
+
 /** The point nearest `t`, if one is within `gap` seconds. Exported for tests. */
 export function nearest<T extends { t: number }>(points: T[], t: number, gap: number): T | null {
   let best: T | null = null;
@@ -71,9 +86,18 @@ function Chart({ points, from, to, gap, series, top, fmt, h, aria, hoverT, event
   const tk = ticks(from, to, 5);
   const ref = useRef<SVGSVGElement>(null);
   // Up to 720 points a line: built again only when the data changes, not on every hover.
+  const fade = useId();
   const lines = useMemo(
-    () => series.map((s) => <path key={s.key} className={`hist-line ${s.cls}`} d={paths(points, s.key, from, to, gap, top, h)} />),
-    [points, series, from, to, gap, top, h],
+    () => series.map((s) => {
+      const d = paths(points, s.key, from, to, gap, top, h);
+      return (
+        <Fragment key={s.key}>
+          {FILLED.includes(s.key) && <path className={`hist-area ${s.cls}`} d={areaPath(d, h - PAD.b)} fill={`url(#${fade}-${s.cls})`} />}
+          <path className={`hist-line ${s.cls}`} d={d} />
+        </Fragment>
+      );
+    }),
+    [points, series, from, to, gap, top, h, fade],
   );
   const tAt = (clientX: number) => {
     const r = ref.current?.getBoundingClientRect();
@@ -85,6 +109,14 @@ function Chart({ points, from, to, gap, series, top, fmt, h, aria, hoverT, event
   return (
     <svg ref={ref} viewBox={`0 0 ${W} ${h}`} width="100%" height={h} preserveAspectRatio="none" role="img" aria-label={aria}
       className="hist-svg" onMouseMove={(e) => onPick(tAt(e.clientX), false)} onMouseLeave={() => onPick(null, false)} onClick={(e) => onPick(tAt(e.clientX), true)}>
+      <defs>
+        {series.filter((s) => FILLED.includes(s.key)).map((s) => (
+          <linearGradient key={s.key} id={`${fade}-${s.cls}`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" className={`hist-stop ${s.cls}`} stopOpacity={0.28} />
+            <stop offset="1" className={`hist-stop ${s.cls}`} stopOpacity={0} />
+          </linearGradient>
+        ))}
+      </defs>
       {[0, 0.5, 1].map((f) => {
         const yy = PAD.t + (1 - f) * (h - PAD.t - PAD.b);
         return (

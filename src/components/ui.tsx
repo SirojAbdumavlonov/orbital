@@ -1,7 +1,7 @@
 import { X } from "lucide-react";
 import NumberFlow from "@number-flow/react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { ReactNode, useEffect, useState } from "react";
+import { ReactNode, useEffect, useState, useId } from "react";
 import { useAutoAnimate } from "@formkit/auto-animate/react";
 import { create } from "zustand";
 import { reducedMotion, useSettings } from "../lib/settings";
@@ -89,7 +89,8 @@ export function ConfirmHost() {
   );
 }
 
-export function Sparkline({ values, max = 100, width = 96, height = 22, fluid }: { values: number[]; max?: number; width?: number; height?: number; fluid?: boolean }) {
+export function Sparkline({ values, max = 100, width = 96, height = 22, fluid, tone = "var(--amber)" }: { values: number[]; max?: number; width?: number; height?: number; fluid?: boolean; /** The line's colour: a CSS variable. */ tone?: string }) {
+  const fade = useId();
   const size = fluid ? { width: "100%", height, viewBox: `0 0 ${width} ${height}`, preserveAspectRatio: "none" } : { width, height };
   if (values.length < 2) return <svg {...size} aria-hidden />;
   const m = Math.max(max, ...values, 1);
@@ -97,8 +98,26 @@ export function Sparkline({ values, max = 100, width = 96, height = 22, fluid }:
   const pts = values.map((v, i) => `${(i * step).toFixed(1)},${(height - 2 - (v / m) * (height - 4)).toFixed(1)}`);
   return (
     <svg {...size} aria-hidden>
-      <polygon points={`0,${height} ${pts.join(" ")} ${width},${height}`} fill="var(--amber-soft)" />
-      <polyline points={pts.join(" ")} fill="none" stroke="var(--amber)" strokeWidth="1.5" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+      <defs>
+        <linearGradient id={fade} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" style={{ stopColor: tone, stopOpacity: 0.3 }} />
+          <stop offset="1" style={{ stopColor: tone, stopOpacity: 0 }} />
+        </linearGradient>
+      </defs>
+      <polygon points={`0,${height} ${pts.join(" ")} ${width},${height}`} fill={`url(#${fade})`} />
+      <polyline points={pts.join(" ")} fill="none" style={{ stroke: tone }} strokeWidth="1.75" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+    </svg>
+  );
+}
+
+/** A share as a ring, filled clockwise from the top; the number is drawn beside it by the caller. */
+export function Ring({ value, tone, size = 44 }: { value: number; tone: "ok" | "warn" | "bad"; size?: number }) {
+  const r = (size - 6) / 2;
+  const c = 2 * Math.PI * r;
+  return (
+    <svg className={`ring ${tone}`} width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden>
+      <circle className="ring-track" cx={size / 2} cy={size / 2} r={r} />
+      <circle className="ring-fill" cx={size / 2} cy={size / 2} r={r} strokeDasharray={c} strokeDashoffset={c * (1 - Math.min(100, Math.max(0, value)) / 100)} transform={`rotate(-90 ${size / 2} ${size / 2})`} />
     </svg>
   );
 }

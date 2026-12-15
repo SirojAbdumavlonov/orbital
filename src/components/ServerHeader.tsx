@@ -2,9 +2,11 @@ import { closing } from "../lib/closing";
 import { AppWindow, Archive, History, DatabaseZap, BellRing, X as CloseIcon, Unplug, Bot, Layers, LogIn, NotebookPen, HardDrive, PackageCheck, Stethoscope, ArrowLeftRight, Rocket, ScrollText, Users as UsersIcon, KeyRound, Radar, Download, ListTree, PackageSearch, Settings2, ShieldHalf, Waypoints } from "lucide-react";
 import { AREAS, Area, areaOfCategory, suggestTools, TOOL_AREA } from "../lib/toolAreas";
 import { moveInGrid } from "../lib/gridKeys";
-import { useFailed } from "../lib/health";
+import { useFailed, useSessionHealth } from "../lib/health";
+import { rebootNow } from "../lib/reboot";
+import { ServerAvatar } from "./ServerAvatar";
 import { metricsDelay } from "../lib/polling";
-import { Activity, Boxes, Cable, Clock, Cpu, Database, FolderTree, Gauge, Globe, ListChecks, LockKeyhole, Network, PanelRightClose, PanelRightOpen, Plus, RefreshCw, ShieldCheck, SquareTerminal, X } from "lucide-react";
+import { Activity, Boxes, Cable, Clock, Cpu, Database, FolderTree, Gauge, Globe, ListChecks, LockKeyhole, Network, PanelRightClose, PanelRightOpen, Plus, Power, RefreshCw, ShieldCheck, SquareTerminal, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, asApiError, DetectedTool, InstallOption } from "../lib/api";
 import { runJob, useRunningJob } from "../lib/jobs";
@@ -342,8 +344,12 @@ export function ServerHeader({ s, hasPane }: { s: SessionState; hasPane?: boolea
         </div>
       )}
       <div className="header-top drag" data-tauri-drag-region>
+        <ServerAvatar name={s.profile.name} colour={s.profile.color} />
         <div className="header-title" data-tauri-drag-region>
-          <strong>{s.profile.name}</strong>
+          <span className="header-name" data-tauri-drag-region>
+            <strong>{s.profile.name}</strong>
+            {isSsh(s) && !s.lost && <HealthPill sid={s.info.id} />}
+          </span>
           <small className="selectable">
             {s.info.label}
             {s.info.via.length > 0 ? `  ·  via ${s.info.via.map((v) => v.replace(/:22$/, "")).join(" → ")}` : ""}
@@ -360,7 +366,7 @@ export function ServerHeader({ s, hasPane }: { s: SessionState; hasPane?: boolea
             <span className="badge">{PROTOCOL_NAMES[s.info.protocol]}</span>
           </div>
         ) : (
-          <div className="signal" aria-label="Live server load">
+          s.tab !== "monitor" && <div className="signal" aria-label="Live server load">
             <div className="signal-item" title={last?.cpuModel}>
               <b><LiveNumber value={last?.cpuPercent} suffix="%" /></b>
               <Sparkline values={cpuHist} />
@@ -375,6 +381,12 @@ export function ServerHeader({ s, hasPane }: { s: SessionState; hasPane?: boolea
               <b><LiveNumber value={last?.load[0]} decimals={2} /></b>
               <span style={{ gridRow: "span 2" }}>Load 1m</span>
             </div>
+          </div>
+        )}
+        {isSsh(s) && !s.lost && (
+          <div className="header-actions">
+            <button className="btn" title="Restart the server (asks first)" onClick={() => void rebootNow(s)}><Power size={14} />Restart</button>
+            <button className="btn primary" onClick={() => setTab(s.info.id, "terminal")}><SquareTerminal size={14} />Open terminal</button>
           </div>
         )}
       </div>
@@ -422,6 +434,17 @@ export function ServerHeader({ s, hasPane }: { s: SessionState; hasPane?: boolea
       <TearGhost ghost={tabTear.ghost} label={tabTear.ghost ? tabLabel(tabTear.ghost.id) : ""} />
       <TearGhost ghost={chipTear.ghost} label={chipTear.ghost ? sessions[chipTear.ghost.id]?.profile.name ?? "" : ""} />
     </header>
+  );
+}
+
+/** One word for how the server is doing, beside its name (the reasons are its tooltip). */
+function HealthPill({ sid }: { sid: string }) {
+  const h = useSessionHealth(sid);
+  if (h.level === "unknown") return null;
+  return (
+    <span className={`pill ${h.level}`} title={h.reasons.join("\n") || undefined}>
+      {h.level === "ok" ? "Healthy" : h.level === "bad" ? "Needs attention" : "Worth a look"}
+    </span>
   );
 }
 
