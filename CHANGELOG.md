@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 3.1.1 (2026-12-15)
+
 - **Smoother guided tours**: a tour now waits until it has found the control before showing its card, so the card no longer flashes in the middle of the window first. Between steps the highlight and the card glide to the next control instead of jumping.
 
 ## 3.1.0 (2026-12-15)
