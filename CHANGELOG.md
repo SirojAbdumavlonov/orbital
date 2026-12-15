@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **Smoother guided tours**: a tour now waits until it has found the control before showing its card, so the card no longer flashes in the middle of the window first. Between steps the highlight and the card glide to the next control instead of jumping.
+
 ## 3.1.0 (2026-12-15)
 
 - **Domains without paid accounts**: Orbital looks up .com and .uz domains for free (registrar, expiry date, who serves the DNS) and warns before they expire. The Namecheap connection is gone, since Namecheap allows its API only for large or paying accounts; Cloudflare, which is free, stays.

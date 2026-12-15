@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { cardPlace, FINDERS, Go, useTour, Box } from "../lib/tour";
+import { reducedMotion } from "../lib/settings";
 import { useStore } from "../store";
 
 let closing = false;
@@ -34,15 +35,20 @@ export function TourOverlay() {
   const [missing, setMissing] = useState(false);
   const step = guide?.steps[index];
   const card = useRef<HTMLDivElement>(null);
+  // The card is shown once its control is found, never in the middle first. After that,
+  // a new step glides the ring and the card to their next place instead of jumping.
+  const [seen, setSeen] = useState(false);
+  const [armed, setArmed] = useState(false);
+  const lastPos = useRef<{ left: number; top: number } | null>(null);
 
   // Go where the step is, then look for its control for a couple of seconds.
   useEffect(() => {
     if (!guide || !step) return;
-    setBox(null);
+    // The old ring stays until the new control is found, so it can glide there.
     setMissing(false);
     arrive(step.go);
     // "page" means the screen itself: nothing to ring, the card waits in the corner.
-    if (!step.target || step.target === "page") return;
+    if (!step.target || step.target === "page") { setBox(null); return; }
     let alive = true;
     const find = FINDERS[step.target];
     const started = Date.now();
@@ -59,8 +65,10 @@ export function TourOverlay() {
       const r = el?.getBoundingClientRect();
       if (el && r && r.width > 0 && r.height > 0) {
         // A different element (the finder matched another one first) starts the wait over.
-        if (el !== lastEl) { lastEl = el; foundAt = Date.now(); stillSince = foundAt; shown = false; }
-        if (!shown) el.scrollIntoView({ block: "nearest" });
+        if (el !== lastEl) {
+          lastEl = el; foundAt = Date.now(); stillSince = foundAt; shown = false;
+          el.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
+        }
         const next = { x: r.left, y: r.top, w: r.width, h: r.height };
         const sig = `${next.x}|${next.y}|${next.w}|${next.h}`;
         // Still sliding or fading in (the control or a dialog around it)? Then it isn't there yet.
@@ -85,6 +93,21 @@ export function TourOverlay() {
     return () => { alive = false; cancelAnimationFrame(raf); };
   }, [guide?.id, index]);
 
+  const onPage = step?.target === "page";
+  const noTarget = !!step && !step.target;
+  // Looking for the control: keep the card where it was, or hide it the very first time.
+  const waiting = !!step && !onPage && !noTarget && !box && !missing;
+  const hidden = waiting && !seen;
+  // The first placement happens without transitions; they switch on two frames later.
+  useEffect(() => {
+    if (!guide) { setSeen(false); setArmed(false); return; }
+    if (hidden) return;
+    setSeen(true);
+    let b = 0;
+    const a = requestAnimationFrame(() => { b = requestAnimationFrame(() => setArmed(true)); });
+    return () => { cancelAnimationFrame(a); cancelAnimationFrame(b); };
+  }, [guide?.id, hidden]);
+
   useEffect(() => {
     if (!guide) return;
     const key = (e: KeyboardEvent) => {
@@ -99,16 +122,16 @@ export function TourOverlay() {
 
   useLayoutEffect(() => { card.current?.focus({ preventScroll: true }); }, [index, guide?.id]);
 
-  if (!guide || !step) return null;
-  const onPage = step.target === "page";
+  if (!guide || !step) { lastPos.current = null; return null; }
   const view = { w: window.innerWidth, h: window.innerHeight };
-  const pos = onPage ? { left: view.w - 340 - 20, top: view.h - 200 - 20, centred: false } : cardPlace(box, view);
+  const place = onPage ? { left: view.w - 340 - 20, top: view.h - 200 - 20 } : waiting && lastPos.current ? lastPos.current : cardPlace(box, view);
+  if (!hidden) lastPos.current = { left: place.left, top: place.top };
   const last = index === guide.steps.length - 1;
   const pad = 5;
   return (
-    <div className="tour" role="presentation">
+    <div className={`tour ${armed ? "glide" : ""}`} role="presentation">
       {onPage ? null : box ? <div className="tour-ring" style={{ left: box.x - pad, top: box.y - pad, width: box.w + pad * 2, height: box.h + pad * 2 }} /> : <div className="tour-dim" />}
-      <div ref={card} tabIndex={-1} className="tour-card" role="dialog" aria-label={guide.title} style={{ left: pos.left, top: pos.top }}>
+      <div ref={card} tabIndex={-1} className={`tour-card ${hidden ? "wait" : ""}`} role="dialog" aria-label={guide.title} style={{ left: place.left, top: place.top }}>
         <div className="tour-head">
           <span className="faint">{guide.title} · {index + 1} of {guide.steps.length}</span>
           <button className="icon-btn" aria-label="End the tour" title="End the tour (Esc)" onClick={stop}><X size={14} /></button>
