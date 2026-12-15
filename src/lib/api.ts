@@ -1240,14 +1240,13 @@ export interface AuthorizedKeys { user: string; path: string; keys: AuthorizedKe
 
 // ---------- DNS ----------
 
-export type DnsProvider = "cloudflare" | "namecheap";
+export type DnsProvider = "cloudflare";
 export interface DomainFound { registrar: string | null; expires: string | null; nameservers: string[]; checkedAt: string; error: string | null }
 export interface Domain { id: string; name: string; registrar: string | null; loginUrl: string | null; expires: string | null; notes: string | null; found: DomainFound; dnsHost: string | null }
 export interface DomainInput { name: string; registrar: string | null; loginUrl: string | null; expires: string | null; notes: string | null }
-export interface Nameservers { default: boolean; list: string[] }
 export type DnsType = "A" | "AAAA" | "CNAME" | "TXT" | "MX";
 
-export interface DnsAccount { id: string; name: string; kind: DnsProvider; createdAt: string; username: string | null }
+export interface DnsAccount { id: string; name: string; kind: DnsProvider; createdAt: string }
 export interface DnsZone { id: string; name: string; status: string; nameServers: string[]; expires: string | null }
 export interface DnsRecord {
   id: string;
@@ -1848,10 +1847,7 @@ export const api = {
   /** `skipChannels`: channels a server's own watcher already sends to (Server alerts). */
   sendAlert: (alert: AlertOut, skipChannels?: string[]) => invoke<SendResult[]>("send_alert", { alert, skipChannels: skipChannels ?? null }),
   dnsAccounts: () => invoke<DnsAccount[]>("dns_accounts"),
-  addDnsAccount: (name: string, kind: DnsProvider, token: string, username: string | null = null) => invoke<DnsAccount>("add_dns_account", { name, kind, token, username }),
-  publicAddress: () => invoke<string>("public_address"),
-  dnsNameservers: (accountId: string, zone: string) => invoke<Nameservers>("dns_nameservers", { accountId, zone }),
-  setDnsNameservers: (accountId: string, zone: string, list: string[]) => invoke<Nameservers>("set_dns_nameservers", { accountId, zone, list }),
+  addDnsAccount: (name: string, kind: DnsProvider, token: string) => invoke<DnsAccount>("add_dns_account", { name, kind, token }),
   domains: () => invoke<Domain[]>("domains"),
   addDomain: (input: DomainInput) => invoke<Domain>("add_domain", { input }),
   updateDomain: (id: string, input: DomainInput) => invoke<Domain>("update_domain", { id, input }),

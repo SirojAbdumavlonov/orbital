@@ -47,7 +47,6 @@ pub mod logsearch;
 pub mod metric_store;
 pub mod metrics;
 pub mod migrate;
-pub mod namecheap;
 pub mod netcheck;
 pub mod netinfo;
 pub mod nginx;

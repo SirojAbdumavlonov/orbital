@@ -1,6 +1,6 @@
 import type { DnsAccount, DnsZone, Domain } from "./api";
 
-export const PROVIDER_NAME = { cloudflare: "Cloudflare", namecheap: "Namecheap" } as const;
+export const PROVIDER_NAME = { cloudflare: "Cloudflare" } as const;
 
 /** One domain as the list shows it: what was saved and what a connected account knows. */
 export interface DomainRow {

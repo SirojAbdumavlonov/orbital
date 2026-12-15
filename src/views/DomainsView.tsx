@@ -3,7 +3,7 @@ import { PaneClose } from "../components/PaneClose";
 import { CheckCircle2, CircleDashed, Cloud, Globe, Pencil, Plus, RefreshCw, Search, Trash2, XCircle } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { confirm, DrawerClose, Modal, Rows } from "../components/ui";
-import { api, asApiError, DnsAccount, DnsCheck, DnsProvider, DnsRecord, DnsRecordInput, DnsType, DnsZone, Domain, Nameservers } from "../lib/api";
+import { api, asApiError, DnsAccount, DnsCheck, DnsProvider, DnsRecord, DnsRecordInput, DnsType, DnsZone, Domain } from "../lib/api";
 import { domainRows, PROVIDER_NAME } from "../lib/domains";
 import { MyDomains } from "./MyDomains";
 import { isSsh, useStore } from "../store";
@@ -98,24 +98,17 @@ export function DomainsView() {
 }
 
 function AccountDialog({ onClose, onAdded }: { onClose: () => void; onAdded: (a: DnsAccount) => void }) {
-  const [kind, setKind] = useState<DnsProvider>("cloudflare");
+  const kind: DnsProvider = "cloudflare";
   const [name, setName] = useState("");
   const [token, setToken] = useState("");
-  const [user, setUser] = useState("");
-  const [ip, setIp] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const namecheap = kind === "namecheap";
-  const ready = !!token.trim() && (!namecheap || !!user.trim());
-  // Namecheap only takes calls from addresses on the account's list: show this computer's.
-  useEffect(() => {
-    if (namecheap && !ip) void api.publicAddress().then(setIp).catch((e) => setError(asApiError(e).message));
-  }, [namecheap]);
+  const ready = !!token.trim();
   async function save() {
     setBusy(true);
     setError(null);
     try {
-      onAdded(await api.addDnsAccount(name.trim() || PROVIDER_NAME[kind], kind, token, namecheap ? user : null));
+      onAdded(await api.addDnsAccount(name.trim() || PROVIDER_NAME[kind], kind, token));
     } catch (e) {
       setError(asApiError(e).message);
     } finally {
@@ -123,30 +116,15 @@ function AccountDialog({ onClose, onAdded }: { onClose: () => void; onAdded: (a:
     }
   }
   return (
-    <Modal title="Connect a provider" subtitle="Change the DNS records of your domains from Orbital." onClose={onClose}
+    <Modal title="Connect Cloudflare" subtitle="Change the DNS records of your domains from Orbital. Free with any Cloudflare account." onClose={onClose}
       footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy || !ready} onClick={save}>{busy ? "Checking…" : "Connect"}</button></>}>
       <div className="form">
-        <div className="segmented">
-          {(["cloudflare", "namecheap"] as const).map((k) => <button key={k} className={kind === k ? "on" : ""} onClick={() => { setKind(k); setError(null); setToken(""); }}>{PROVIDER_NAME[k]}</button>)}
-        </div>
-        {namecheap ? (
-          <>
-            <ol className="steps">
-              <li>At Namecheap open <b>Profile → Tools → API Access</b> and turn API access on.</li>
-              <li>Add this computer's address to <b>Whitelisted IPs</b>: <span className="mono">{ip ?? "…"}</span></li>
-              <li>Copy the API key and paste it below.</li>
-            </ol>
-            <div className="notice" style={{ margin: 0 }}>Namecheap turns the API on only for accounts with 20 or more domains, $50 on the balance, or $50 spent in the last two years. If yours has none of these, add the domain by name in My domains instead.</div>
-            <label className="field"><span>Namecheap user name</span><input className="input mono" value={user} onChange={(e) => setUser(e.target.value)} /></label>
-          </>
-        ) : (
-          <ol className="steps">
-            <li>Open <span className="mono">dash.cloudflare.com/profile/api-tokens</span> and click <b>Create Token</b>.</li>
-            <li>Use the <b>Edit zone DNS</b> template and choose the domains Orbital may change (or all of them).</li>
-            <li>Create the token and paste it below. Cloudflare shows it only once.</li>
-          </ol>
-        )}
-        <label className="field"><span>{namecheap ? "API key" : "API token"}</span>
+        <ol className="steps">
+          <li>Open <span className="mono">dash.cloudflare.com/profile/api-tokens</span> and click <b>Create Token</b>.</li>
+          <li>Use the <b>Edit zone DNS</b> template and choose the domains Orbital may change (or all of them).</li>
+          <li>Create the token and paste it below. Cloudflare shows it only once.</li>
+        </ol>
+        <label className="field"><span>API token</span>
           <input className="input mono" type="password" value={token} onChange={(e) => setToken(e.target.value)} onKeyDown={(e) => e.key === "Enter" && ready && save()} />
           <small className="hint">Kept in Orbital's encrypted vault on this computer (behind Touch ID when that is on), never in the activity log. Orbital checks it by listing your domains before saving.</small>
         </label>
@@ -191,7 +169,7 @@ function CheckPage({ hasAccounts, onConnect }: { hasAccounts: boolean; onConnect
         {target && <CheckPanel key={`${target.name}|${target.type}|${target.expected.join()}`} {...target} keepChecking={target.expected.length > 0} />}
         {!hasAccounts && (
           <div className="setting" style={{ marginTop: 18 }}>
-            <div className="setting-text"><b>Domains on Cloudflare or Namecheap?</b><small>Connect your account to add and change records here, then watch them go live.</small></div>
+            <div className="setting-text"><b>Domains on Cloudflare?</b><small>Connect your account to add and change records here, then watch them go live.</small></div>
             <div className="setting-control"><button className="btn" onClick={onConnect}><Cloud size={13} /> Connect a provider</button></div>
           </div>
         )}
@@ -325,7 +303,6 @@ function ZonePage({ account, zone }: { account: DnsAccount; zone: DnsZone }) {
   const [editing, setEditing] = useState<DnsRecord | "new" | null>(null);
   /** Records saved in this visit: their drawer keeps checking until they are live. */
   const [watch, setWatch] = useState<Set<string>>(new Set());
-  const [servers, setServers] = useState(false);
   const cloudflare = account.kind === "cloudflare";
 
   const load = async () => {
@@ -365,7 +342,6 @@ function ZonePage({ account, zone }: { account: DnsAccount; zone: DnsZone }) {
         <b className="mono">{zone.name}</b>
         {zone.status === "active" ? <span className="badge ok">active</span> : <span className="badge warn">{zone.status}</span>}
         <span className="spacer" />
-        {!cloudflare && <button className="btn" onClick={() => setServers(true)}>Nameservers…</button>}
         <div className="search"><Search size={14} /><input className="input" placeholder="Filter records" value={q} onChange={(e) => setQ(e.target.value)} /></div>
         <button className="btn primary" onClick={() => setEditing("new")}><Plus size={13} /> Add record</button>
         <button className="icon-btn" aria-label="Refresh" onClick={load}><RefreshCw size={14} className={loading ? "spin" : ""} /></button>
@@ -427,7 +403,6 @@ function ZonePage({ account, zone }: { account: DnsAccount; zone: DnsZone }) {
           )}
         </div>
       )}
-      {servers && <NameserversDialog account={account} zone={zone} onClose={() => setServers(false)} />}
       {editing && (
         <RecordDialog account={account} zone={zone} record={editing === "new" ? null : editing} onClose={() => setEditing(null)}
           onSaved={(r) => {
@@ -502,62 +477,6 @@ function RecordDialog({ account, zone, record, onClose, onSaved }: { account: Dn
             <span>Proxy through Cloudflare<br /><span className="faint" style={{ fontSize: 12 }}>Hides the server's address and adds Cloudflare's cache and protection. Leave off for SSH, mail and anything that isn't a website.</span></span>
           </label>
         )}
-        {error && <div className="notice bad-text" style={{ margin: 0 }}>{error}</div>}
-      </div>
-    </Modal>
-  );
-}
-
-/** Which nameservers answer for a domain. Changing them moves all of its DNS elsewhere. */
-function NameserversDialog({ account, zone, onClose }: { account: DnsAccount; zone: DnsZone; onClose: () => void }) {
-  const toast = useStore((x) => x.toast);
-  const [now, setNow] = useState<Nameservers | null>(null);
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    api.dnsNameservers(account.id, zone.name).then(setNow).catch((e) => setError(asApiError(e).message));
-  }, []);
-  const typed = text.split(/[\s,]+/).filter(Boolean);
-
-  async function change(list: string[]) {
-    const ok = await confirm({
-      title: `Change the nameservers of ${zone.name}?`,
-      body: "The website and e-mail follow the records kept at the new nameservers. Add them there first, or both can stop working for hours.",
-      confirmLabel: "Change nameservers",
-      danger: true,
-      requireText: zone.name,
-    });
-    if (!ok) return;
-    setBusy(true);
-    setError(null);
-    try {
-      setNow(await api.setDnsNameservers(account.id, zone.name, list));
-      setText("");
-      toast({ kind: "success", title: "Nameservers changed", body: "The world follows within a day or two." });
-    } catch (e) {
-      setError(asApiError(e).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <Modal title="Nameservers" subtitle={<span className="mono">{zone.name}</span>} onClose={onClose}
-      footer={<><button className="btn" onClick={onClose}>Close</button>
-        {now && !now.default && <button className="btn" disabled={busy} onClick={() => change([])}>Use Namecheap's</button>}
-        <button className="btn primary" disabled={busy || typed.length < 2} onClick={() => change(typed)}>Change…</button></>}>
-      <div className="form">
-        {!now && !error && <div className="faint">Asking {PROVIDER_NAME[account.kind]}…</div>}
-        {now && (
-          <div className="field"><span>Now</span>
-            <div className="mono">{now.list.join("\n") || "none"}</div>
-            {now.default && <small className="hint">Namecheap's own.</small>}
-          </div>
-        )}
-        <label className="field"><span>New nameservers</span>
-          <textarea className="input mono" rows={3} placeholder={"ns1.example.net\nns2.example.net"} value={text} onChange={(e) => setText(e.target.value)} />
-          <small className="hint">One per line, at least two, exactly as the new DNS provider shows them.</small>
-        </label>
         {error && <div className="notice bad-text" style={{ margin: 0 }}>{error}</div>}
       </div>
     </Modal>

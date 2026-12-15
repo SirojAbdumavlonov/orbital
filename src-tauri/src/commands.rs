@@ -8,7 +8,6 @@ use orbital_core::deploy::{App, AppInput, Checkout, DeployRecord};
 use orbital_core::dns::{DnsAccount, DnsCheck, DnsRecord, DnsZone, ProviderKind, RecordInput, RecordType};
 use orbital_core::docker::{ComposeAction, ComposeTarget, Container, ContainerAction, ContainerStats};
 use orbital_core::domains::{Domain, DomainInput};
-use orbital_core::engine::Nameservers;
 use orbital_core::engine::{DeployEvent, Engine, ImportReport, PresenceStatus, SessionInfo};
 use orbital_core::fail2ban::Fail2banStatus;
 use orbital_core::firewall::{UfwRuleInput, UfwRuleRef, UfwStatus};
@@ -1355,8 +1354,8 @@ pub fn dns_accounts(engine: Eng) -> R<Vec<DnsAccount>> {
 }
 
 #[tauri::command]
-pub async fn add_dns_account(engine: Eng<'_>, name: String, kind: ProviderKind, token: String, username: Option<String>) -> R<DnsAccount> {
-    engine.add_dns_account(&name, kind, &token, username.as_deref()).await
+pub async fn add_dns_account(engine: Eng<'_>, name: String, kind: ProviderKind, token: String) -> R<DnsAccount> {
+    engine.add_dns_account(&name, kind, &token).await
 }
 
 #[tauri::command]
@@ -1394,21 +1393,6 @@ pub async fn update_dns_record(
 #[tauri::command]
 pub async fn delete_dns_record(engine: Eng<'_>, account_id: String, zone_id: String, record_id: String, label: String) -> R<()> {
     engine.delete_dns_record(&account_id, &zone_id, &record_id, &label).await
-}
-
-#[tauri::command]
-pub async fn public_address(engine: Eng<'_>) -> R<String> {
-    engine.public_address().await
-}
-
-#[tauri::command]
-pub async fn dns_nameservers(engine: Eng<'_>, account_id: String, zone: String) -> R<Nameservers> {
-    engine.dns_nameservers(&account_id, &zone).await
-}
-
-#[tauri::command]
-pub async fn set_dns_nameservers(engine: Eng<'_>, account_id: String, zone: String, list: Vec<String>) -> R<Nameservers> {
-    engine.set_dns_nameservers(&account_id, &zone, &list).await
 }
 
 #[tauri::command]

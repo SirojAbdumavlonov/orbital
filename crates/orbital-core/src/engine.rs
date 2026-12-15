@@ -60,7 +60,6 @@ mod engine_admin;
 mod engine_backup;
 #[path = "engine_domains.rs"]
 mod engine_domains;
-pub use engine_domains::Nameservers;
 #[path = "engine_more.rs"]
 mod more;
 #[path = "engine_notify.rs"]

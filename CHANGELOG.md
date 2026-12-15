@@ -4,6 +4,9 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **Domains without paid accounts**: Orbital looks up .com and .uz domains for free (registrar, expiry date, who serves the DNS) and warns before they expire. The Namecheap connection is gone, since Namecheap allows its API only for large or paying accounts; Cloudflare, which is free, stays.
+- **Tables and side panels**: table rows, the list of pages in the sidebar and the details panel of a service or container follow the new look.
+
 ## 3.0.1 (2026-12-15)
 
 - **Telegram bot commands**: a bot paired before the buttons arrived now lists /menu, /status and /help in Telegram. Update the bot from its tab.

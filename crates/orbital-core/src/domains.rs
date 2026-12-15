@@ -136,6 +136,18 @@ pub fn rdap_base(bootstrap: &[u8], domain: &str) -> Option<String> {
     Some(format!("{}/", url.trim_end_matches('/')))
 }
 
+/// The registries of the endings people here use most, free and without an account,
+/// asked when IANA's list can't be fetched.
+const BUILTIN_RDAP: [(&str, &str); 2] = [("com", "https://rdap.verisign.com/com/v1/"), ("uz", "https://rdap.cctld.uz/")];
+
+pub fn builtin_rdap(domain: &str) -> Option<String> {
+    let tld = domain.rsplit('.').next()?;
+    BUILTIN_RDAP
+        .iter()
+        .find(|(t, _)| t.eq_ignore_ascii_case(tld))
+        .map(|(_, u)| (*u).to_string())
+}
+
 /// Registrar, expiry date and nameservers from a registry's RDAP answer.
 pub fn parse_rdap(body: &[u8]) -> Option<Found> {
     let v: Value = serde_json::from_slice(body).ok()?;
@@ -347,6 +359,9 @@ mod tests {
         assert_eq!(rdap_base(boot, "example.uz").unwrap(), "https://rdap.example.uz/");
         assert_eq!(rdap_base(boot, "a.example.com").unwrap(), "https://rdap.example.net/com/v1/");
         assert_eq!(rdap_base(boot, "example.zz"), None);
+        assert_eq!(builtin_rdap("shop.Example.COM").unwrap(), "https://rdap.verisign.com/com/v1/");
+        assert_eq!(builtin_rdap("example.uz").unwrap(), "https://rdap.cctld.uz/");
+        assert_eq!(builtin_rdap("example.zz"), None);
         let host = |n: &str| dns_host(&[n.to_string()]).unwrap();
         assert_eq!(host("hera.ns.cloudflare.com"), "Cloudflare");
         assert_eq!(host("dns1.registrar-servers.com"), "Namecheap");

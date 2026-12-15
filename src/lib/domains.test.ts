@@ -7,7 +7,7 @@ const saved = (name: string, more: Partial<Domain> = {}): Domain => ({
   found: { registrar: "Found Registrar", expires: "2027-05-01", nameservers: [], checkedAt: "", error: null },
   ...more,
 });
-const account: DnsAccount = { id: "n", name: "Shop", kind: "namecheap", createdAt: "", username: "alex" };
+const account: DnsAccount = { id: "n", name: "Shop", kind: "cloudflare", createdAt: "" };
 const zone = (name: string, expires: string | null): DnsZone => ({ id: name, name, status: "active", nameServers: [], expires });
 
 describe("the domain list", () => {
@@ -18,7 +18,7 @@ describe("the domain list", () => {
       { n: [zone("a.example.com", "2027-01-01"), zone("c.example.com", null)] },
     );
     expect(rows.map((r) => [r.name, r.registrar, r.expires, !!r.zone])).toEqual([
-      ["a.example.com", "Namecheap", "2027-01-01", true],
+      ["a.example.com", "Cloudflare", "2027-01-01", true],
       ["b.example.com", "Typed", "2027-05-01", false],
       ["c.example.com", null, null, true],
     ]);
