@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **Telegram bot commands**: a bot paired before the buttons arrived now lists /menu, /status and /help in Telegram. Update the bot from its tab.
+
 ## 3.0.0 (2026-12-15)
 
 - **A new look**: the sidebar and pages are now rounded panels, servers have coloured initials with a status dot, and tabs are pills.

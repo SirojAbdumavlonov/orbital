@@ -36,7 +36,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
-VERSION = "1.6.0"
+VERSION = "1.6.1"
 CONFIG = "/etc/orbital-agent/config.json"
 STATE_DIR = "/var/lib/orbital-agent"
 STATE = STATE_DIR + "/state.json"
@@ -537,6 +537,13 @@ def images():
     return out
 
 
+COMMANDS = [
+    {"command": "menu", "description": "Buttons: services, containers, restart"},
+    {"command": "status", "description": "Quick check"},
+    {"command": "help", "description": "What I can do"},
+]
+
+
 def paged(items, page, prefix, label):
     """The buttons of one page: one per item, then the page turner."""
     pages = max(1, (len(items) + PAGE - 1) // PAGE)
@@ -874,6 +881,7 @@ class Agent:
         self.cfg_mtime = 0
         self.state = load_json(STATE, {})
         self.tg = None
+        self.commands_for = None
         self.provider = None
         self.conv = Conversation()
         self.approvals = {}  # id -> (tool_id, name, input, message_id, created)
@@ -939,10 +947,18 @@ class Agent:
             f"Paired with {self.server}. " + self.hello(),
         )
         self.show_menu(msg["chat"]["id"])
+
+    def register_commands(self):
+        """Telegram's command list and Menu button. Once per bot, on every start:
+        a bot paired before the list existed would otherwise never get it."""
+        token = self.cfg.get("telegram_token")
+        if self.commands_for == token:
+            return
         try:
-            self.tg.call("setMyCommands", commands=[{"command": "menu", "description": "Buttons: services, containers, restart"}, {"command": "status", "description": "Quick check"}, {"command": "help", "description": "What I can do"}])
-        except Exception:
-            pass
+            self.tg.call("setMyCommands", commands=COMMANDS)
+            self.commands_for = token
+        except Exception as e:
+            log("error", error=f"command list: {e}")
 
     def hello(self):
         if self.cfg.get("provider") == "none":
@@ -1234,6 +1250,7 @@ class Agent:
             back = outage.ok(time.time())
             if back:
                 log(back.pop("event"), **back)
+            self.register_commands()
             for u in updates:
                 offset = u["update_id"] + 1
                 try:
