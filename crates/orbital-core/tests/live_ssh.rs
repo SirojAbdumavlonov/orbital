@@ -2097,6 +2097,26 @@ async fn config_backups_are_listed_read_and_restored() {
     assert!(audit
         .iter()
         .any(|ev| ev.action == "config.restore" && ev.outcome == Outcome::Success));
+
+    // Saved through a symlink (sites-enabled → sites-available), the backup goes next
+    // to the real file and is still listed and readable from the link.
+    let (available, enabled) = (format!("{dir}/available"), format!("{dir}/enabled"));
+    engine.mkdir(&s.id, &available).await.unwrap();
+    engine.mkdir(&s.id, &enabled).await.unwrap();
+    let (real, link) = (format!("{available}/shop"), format!("{enabled}/shop"));
+    engine.write_file(&s.id, &real, "old\n", None).await.unwrap();
+    let made = engine.run_command(&s.id, &format!("ln -s '{real}' '{link}'"), false).await.unwrap();
+    assert!(made.ok(), "{}", made.combined());
+    let saved = engine.safe_write(&s.id, &link, "new\n", false, false, None).await.unwrap();
+    let backup = saved.backup_path.expect("a backup");
+    assert!(backup.contains("/available/shop.orbital-bak-"), "{backup}");
+    assert_eq!(
+        engine.list_dir(&s.id, &enabled).await.unwrap().len(),
+        1,
+        "only the link is in enabled/"
+    );
+    assert_eq!(engine.list_backups(&s.id, &link, false).await.unwrap(), vec![backup.clone()]);
+    assert_eq!(engine.read_backup(&s.id, &link, &backup, false).await.unwrap(), "old\n");
     engine.remove(&s.id, &dir, true).await.unwrap();
 
     // Config history finds backups made under the home folder, grouped by file

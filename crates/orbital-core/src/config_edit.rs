@@ -3,7 +3,8 @@
 //!
 //! 1. content is uploaded to a private temp file,
 //! 2. validators that accept a file path check the temp file *before* install,
-//! 3. the original is backed up (`<file>.orbital-bak-<timestamp>`, last 5 kept),
+//! 3. the original is backed up (`<file>.orbital-bak-<timestamp>`, last 5 kept; for a
+//!    symlink next to the file it points to, never in a folder like sites-enabled),
 //! 4. the new content is written in place (owner, mode and inode preserved),
 //! 5. whole-config validators (`nginx -t`, `sshd -t`, …) run after install and
 //!    the original is restored automatically if they fail.
@@ -91,6 +92,28 @@ pub struct SafeWriteReport {
     pub new_mtime: Option<u32>,
     /// e.g. "nginx" -> UI offers "Reload nginx now".
     pub suggested_reload: Option<String>,
+}
+
+/// Sets `$r` to where `path`'s backups belong: the file a symlink points to, else `path`
+/// itself. A backup beside a link in `sites-enabled/` would be loaded as another site.
+fn resolve_link(path: &str) -> String {
+    let f = quote(path);
+    format!("r={f}; if [ -L {f} ]; then t=$(readlink -f -- {f}) && [ -n \"$t\" ] && r=$t; fi")
+}
+
+/// Backs up `path` and writes `tmp` over it. Prints `BACKUP <backup path>`, `EMPTY` or `NEW`.
+/// An empty file (one just made with New file, say) has nothing worth keeping: no backup.
+fn install_script(path: &str, tmp: &str, ts: &str) -> String {
+    let (f, t) = (quote(path), quote(tmp));
+    format!(
+        "set -e; trap \"rm -f -- {t}\" EXIT; {resolve}; \
+         if [ -s {f} ]; then b=\"$r.orbital-bak-{ts}\"; cp -p -- {f} \"$b\"; cat -- {t} > {f}; printf 'BACKUP %s\\n' \"$b\"; \
+         ls -1t -- \"$r\".orbital-bak-* 2>/dev/null | tail -n +6 | while IFS= read -r old; do rm -f -- \"$old\"; done; \
+         elif [ -e {f} ]; then cat -- {t} > {f}; echo EMPTY; \
+         else mkdir -p -- {d}; cp -- {t} {f}; chmod 644 -- {f}; echo NEW; fi",
+        resolve = resolve_link(path),
+        d = quote(&parent(path))
+    )
 }
 
 fn render(cmd: &str, file: &str, path: &str) -> String {
@@ -184,19 +207,9 @@ impl SshSession {
         }
 
         // 3+4. backup and install in place.
-        let ts = chrono::Utc::now().format("%Y%m%d%H%M%S");
-        let (f, t) = (quote(path), quote(&tmp));
-        let backup = format!("{path}.orbital-bak-{ts}");
-        let b = quote(&backup);
-        // An empty file (one just made with New file, say) has nothing worth keeping: no backup.
-        let script = format!(
-            "set -e; trap 'rm -f -- {t}' EXIT; \
-             if [ -s {f} ]; then cp -p -- {f} {b}; cat -- {t} > {f}; echo BACKUP; \
-             ls -1t -- {f}.orbital-bak-* 2>/dev/null | tail -n +6 | while IFS= read -r old; do rm -f -- \"$old\"; done; \
-             elif [ -e {f} ]; then cat -- {t} > {f}; echo EMPTY; \
-             else mkdir -p -- {d}; cp -- {t} {f}; chmod 644 -- {f}; echo NEW; fi",
-            d = quote(&parent(path))
-        );
+        let ts = chrono::Utc::now().format("%Y%m%d%H%M%S").to_string();
+        let f = quote(path);
+        let script = install_script(path, &tmp, &ts);
         let out = self.run_maybe_privileged(&script, privileged).await?;
         if !out.ok() {
             cleanup().await;
@@ -209,8 +222,8 @@ impl SshSession {
                 stderr: msg,
             });
         }
-        let backup_path = out.stdout.contains("BACKUP").then(|| backup.clone());
-        let was_empty = out.stdout.contains("EMPTY");
+        let backup_path = out.stdout.lines().find_map(|l| l.strip_prefix("BACKUP ")).map(String::from);
+        let was_empty = out.stdout.lines().any(|l| l == "EMPTY");
 
         // 5. post-install validation with automatic rollback.
         if let Some(val) = validator.as_ref().filter(|v| v.stage == ValidateStage::PostInstall) {
@@ -219,7 +232,7 @@ impl SshSession {
                 .await?;
             if !o.ok() {
                 let rollback = match &backup_path {
-                    Some(_) => format!("cat -- {b} > {f} && rm -f -- {b}"),
+                    Some(b) => format!("cat -- {b} > {f} && rm -f -- {b}", b = quote(b)),
                     // It was there but empty: empty it again, keeping the file.
                     None if was_empty => format!(": > {f}"),
                     None => format!("rm -f -- {f}"),
@@ -227,7 +240,10 @@ impl SshSession {
                 let rb = self.run_maybe_privileged(&rollback, privileged).await?;
                 let mut output = o.combined();
                 if !rb.ok() {
-                    output.push_str(&format!("\n\n⚠ ROLLBACK FAILED: {} — backup kept at {backup}", rb.combined()));
+                    output.push_str(&format!("\n\n⚠ ROLLBACK FAILED: {}", rb.combined()));
+                    if let Some(b) = &backup_path {
+                        output.push_str(&format!(" — backup kept at {b}"));
+                    }
                 }
                 return Err(Error::ValidationFailed {
                     validator: val.name.clone(),
@@ -253,7 +269,7 @@ impl SshSession {
     pub async fn read_backup(&self, path: &str, backup: &str, privileged: bool) -> Result<String> {
         validate_path(path)?;
         validate_path(backup)?;
-        if !is_backup_of(path, backup) {
+        if !is_backup_of(path, backup) && !self.is_backup_of_target(path, backup, privileged).await? {
             return Err(Error::InvalidInput(format!("{backup} isn't a backup of {path}")));
         }
         let o = self
@@ -266,12 +282,26 @@ impl SshSession {
         Ok(o.stdout)
     }
 
+    /// Is `backup` a backup of the file that `path` links to?
+    async fn is_backup_of_target(&self, path: &str, backup: &str, privileged: bool) -> Result<bool> {
+        let o = self
+            .run_maybe_privileged(&format!("{}; printf '%s\\n' \"$r\"", resolve_link(path)), privileged)
+            .await?
+            .check()?;
+        Ok(is_backup_of(o.stdout.trim_end_matches('\n'), backup))
+    }
+
     pub async fn list_backups(&self, path: &str, privileged: bool) -> Result<Vec<String>> {
         validate_path(path)?;
         let o = self
             // Backups made before the app was renamed end in `.outpost-bak-`.
             .run_maybe_privileged(
-                &format!("ls -1t -- {p}.orbital-bak-* {p}.outpost-bak-* 2>/dev/null || true", p = quote(path)),
+                // Next to a link's target, and next to the link itself, where older versions put them.
+                &format!(
+                    "{resolve}; if [ \"$r\" = {p} ]; then ls -1t -- {p}.orbital-bak-* {p}.outpost-bak-* 2>/dev/null; else ls -1t -- \"$r\".orbital-bak-* \"$r\".outpost-bak-* {p}.orbital-bak-* {p}.outpost-bak-* 2>/dev/null; fi || true",
+                    resolve = resolve_link(path),
+                    p = quote(path)
+                ),
                 privileged,
             )
             .await?;
@@ -303,6 +333,57 @@ mod tests {
         assert!(!is_backup_of("/etc/hosts", "/etc/hosts.orbital-bak-1/../../shadow"));
         assert!(!is_backup_of("/etc/hosts", "/etc/hostsX.orbital-bak-1"));
     }
+    #[cfg(unix)]
+    #[test]
+    fn a_link_is_backed_up_next_to_the_file_it_points_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let (available, enabled) = (root.join("sites-available"), root.join("sites enabled"));
+        std::fs::create_dir(&available).unwrap();
+        std::fs::create_dir(&enabled).unwrap();
+        let (real, link) = (available.join("shop"), enabled.join("shop"));
+        std::fs::write(&real, "old\n").unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let tmp = root.join("staged");
+        let run = |path: &std::path::Path, ts: &str| {
+            std::fs::write(&tmp, "new\n").unwrap();
+            let o = std::process::Command::new("sh")
+                .arg("-c")
+                .arg(install_script(path.to_str().unwrap(), tmp.to_str().unwrap(), ts))
+                .output()
+                .unwrap();
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+            assert!(!tmp.exists(), "the staged file is cleaned up");
+            String::from_utf8(o.stdout).unwrap()
+        };
+
+        let backup = available.join("shop.orbital-bak-20261216120000");
+        assert_eq!(run(&link, "20261216120000"), format!("BACKUP {}\n", backup.display()));
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), "old\n");
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "new\n");
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert_eq!(
+            std::fs::read_dir(&enabled).unwrap().count(),
+            1,
+            "nothing but the link in sites-enabled"
+        );
+
+        // Only five are kept, counted where they are.
+        for i in 1..=6 {
+            run(&link, &format!("2026121612000{i}"));
+        }
+        let kept = std::fs::read_dir(&available)
+            .unwrap()
+            .filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().contains("orbital-bak-"))
+            .count();
+        assert_eq!(kept, 5);
+
+        // An ordinary file is still backed up beside itself.
+        let plain = root.join("app.conf");
+        std::fs::write(&plain, "a\n").unwrap();
+        assert_eq!(run(&plain, "1"), format!("BACKUP {}.orbital-bak-1\n", plain.display()));
+    }
+
     #[test]
     fn detection() {
         assert_eq!(detect_validator("/etc/nginx/sites-enabled/shop").unwrap().command, "nginx -t");
