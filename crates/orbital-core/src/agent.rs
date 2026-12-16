@@ -377,7 +377,7 @@ pub fn parse_status(out: &str) -> AgentStatus {
     }
     st.latest_version = VERSION.to_string();
     // An agent that doesn't say its version is older than any that does.
-    st.update_available = st.installed && st.version.as_deref() != Some(VERSION);
+    st.update_available = st.installed && crate::watch::version_older(st.version.as_deref(), VERSION);
     st
 }
 

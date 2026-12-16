@@ -63,6 +63,7 @@ export const SETTINGS: SettingEntry[] = [
   { section: "Terminal", title: "Open terminals in tmux", words: "keep running session reconnect" },
   { section: "Terminal", title: "Show typing at once", words: "lag latency slow echo ping" },
   { section: "Terminal", title: "Suggest commands", words: "autocomplete history completion" },
+  { section: "Starting Orbital", title: "Keep running when the window is closed", words: "tray menu bar background quit exit close minimise notification area" },
   { section: "Starting Orbital", title: "Reopen the servers you had open", words: "restore session launch startup" },
   { section: "Starting Orbital", title: "Servers open on", words: "default tab start monitor terminal files connect" },
   { section: "Starting Orbital", title: "Files opens in", words: "start folder home directory" },

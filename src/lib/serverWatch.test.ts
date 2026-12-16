@@ -1,7 +1,17 @@
 import { markPending } from "./watchSync";
 import { describe, expect, it } from "vitest";
 import type { WatchStatus } from "./api";
-import { deliveryView, keyLabel, watchActivity, watchedChannel } from "./serverWatch";
+import { channelsToSkip, deliveryView, keyLabel, watchActivity, watchedChannel } from "./serverWatch";
+import type { NotifyChannel } from "./api";
+
+describe("channelsToSkip", () => {
+  const tg = (id: string, chatId: string) => ({ id, config: { kind: "telegram", chatId, chatName: "" } }) as unknown as NotifyChannel;
+  it("leaves out this computer's channels for the chat the watcher messages", () => {
+    expect(channelsToSkip("from-laptop", "42", [tg("here", "42"), tg("other", "7")])).toEqual(["from-laptop", "here"]);
+    expect(channelsToSkip("here", "42", [tg("here", "42")])).toEqual(["here"]);
+    expect(channelsToSkip("old", undefined, [tg("here", "42")])).toEqual(["old"]);
+  });
+});
 
 const NOW = 1_800_000_000;
 const base: WatchStatus = {

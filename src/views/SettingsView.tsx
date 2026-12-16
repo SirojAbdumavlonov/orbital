@@ -330,7 +330,7 @@ export function SettingsView() {
               {[1, 3, 7].map((n) => <button key={n} className={st.jobDays === n ? "on" : ""} onClick={() => st.set({ jobDays: n })}>{n} {n === 1 ? "day" : "days"}</button>)}
             </div>
           </Row>
-          <Row title="Ask before closing with open terminals" hint="Closing Orbital's window ends its terminals and whatever runs in them. Orbital asks first; terminals in tmux keep running and aren't counted.">
+          <Row title="Ask before closing with open terminals" hint="Quitting Orbital, or closing a window that doesn't stay open in the background, ends its terminals and whatever runs in them. Orbital asks first; terminals in tmux keep running and aren't counted.">
             <input type="checkbox" className="switch" checked={st.confirmClose} onChange={(e) => st.set({ confirmClose: e.target.checked })} />
           </Row>
           <Row title="Open terminals in tmux" hint="New terminals run inside tmux (sessions orbital-1, orbital-2, …), so a long command keeps going when the connection drops, and opening a terminal again picks the session up. Needs tmux on the server; without it you get a normal shell.">
@@ -344,6 +344,9 @@ export function SettingsView() {
           </Row>
 
           <h3 className="settings-title">Starting Orbital</h3>
+          <Row title="Keep running when the window is closed" hint={isMac ? "Closing the window leaves Orbital running in the menu bar, with its connections, terminals, jobs and uptime checks. Quit from the menu bar icon or with ⌘Q." : isWindows ? "Closing the window leaves Orbital running in the notification area, with its connections, terminals, jobs and uptime checks. Right-click its icon to quit." : "Closing the window leaves Orbital running in the panel, with its connections, terminals, jobs and uptime checks. Quit from its icon. On a desktop without tray icons, closing quits."}>
+            <input type="checkbox" className="switch" checked={st.keepRunning} onChange={(e) => st.set({ keepRunning: e.target.checked })} />
+          </Row>
           <Row title="Reopen the servers you had open" hint="At launch, Orbital connects again to the servers that were open when it closed, on the same tab and folder. Servers that need a password or a new host key are left for you to open.">
             <input type="checkbox" className="switch" checked={st.restoreSession} onChange={(e) => st.set({ restoreSession: e.target.checked })} />
           </Row>

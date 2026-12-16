@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { WatchStatus } from "./api";
+import { api, type NotifyChannel, type WatchStatus } from "./api";
 
 // Server alerts: the watcher on the server sends Telegram alerts itself, so
 // they arrive while Orbital is closed. This file holds the pure words for
@@ -115,31 +115,59 @@ export function watchActivity(line: string): { time: string; text: string; tone?
 }
 
 const KEY = "orbital.serverWatch";
+const CHATS_KEY = "orbital.serverWatchChats";
 
-/** Servers (profile id → the Telegram channel its watcher uses) whose watcher is on. */
-export const useWatched = create<{ byProfile: Record<string, string>; note(profileId: string, channelId: string | null): void }>((set, get) => ({
-  byProfile: (() => {
+function readMap(key: string): Record<string, string> {
+  try {
+    const v = JSON.parse(localStorage.getItem(key) ?? "{}");
+    return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+  } catch {
+    return {};
+  }
+}
+
+interface Watched {
+  /** profile id → the channel id its watcher was set up with (from whichever computer). */
+  byProfile: Record<string, string>;
+  /** profile id → the Telegram chat its watcher messages. */
+  chats: Record<string, string>;
+  note(profileId: string, channelId: string | null, chatId?: string | null): void;
+}
+
+/** Servers whose watcher is on, and where it sends. */
+export const useWatched = create<Watched>((set, get) => ({
+  byProfile: readMap(KEY),
+  chats: readMap(CHATS_KEY),
+  note(profileId, channelId, chatId) {
+    const byProfile = { ...get().byProfile };
+    const chats = { ...get().chats };
+    if (channelId) byProfile[profileId] = channelId;
+    else delete byProfile[profileId];
+    if (channelId && chatId) chats[profileId] = chatId;
+    else if (!channelId) delete chats[profileId];
+    if (byProfile[profileId] === get().byProfile[profileId] && chats[profileId] === get().chats[profileId]) return;
     try {
-      const v = JSON.parse(localStorage.getItem(KEY) ?? "{}");
-      return v && typeof v === "object" && !Array.isArray(v) ? v : {};
-    } catch {
-      return {};
-    }
-  })(),
-  note(profileId, channelId) {
-    const cur = get().byProfile;
-    if ((cur[profileId] ?? null) === channelId) return;
-    const next = { ...cur };
-    if (channelId) next[profileId] = channelId;
-    else delete next[profileId];
-    try {
-      localStorage.setItem(KEY, JSON.stringify(next));
+      localStorage.setItem(KEY, JSON.stringify(byProfile));
+      localStorage.setItem(CHATS_KEY, JSON.stringify(chats));
     } catch {
       /* this run only */
     }
-    set({ byProfile: next });
+    set({ byProfile, chats });
   },
 }));
+
+/**
+ * This computer's channels that reach the same place as a server's watcher:
+ * the one it was set up with, and any other for the same Telegram chat (the
+ * same bot added on a second computer has another id). Pure; tested.
+ */
+export function channelsToSkip(channelId: string | undefined, chatId: string | undefined, channels: NotifyChannel[]): string[] {
+  const out = channelId ? [channelId] : [];
+  for (const c of channels) {
+    if (chatId && c.config.kind === "telegram" && c.config.chatId === chatId && !out.includes(c.id)) out.push(c.id);
+  }
+  return out;
+}
 
 /** A problem's key in words: "cert:old.example.com" → "Certificate old.example.com". Pure; tested. */
 export function keyLabel(key: string): string {
@@ -149,10 +177,12 @@ export function keyLabel(key: string): string {
   return `${names[kind] ?? kind}${what ? ` ${what.replace(/\.service$/, "")}` : ""}`;
 }
 
-/** The channel to leave out of this computer's alerts about a server: its own watcher sends there. */
-export function skipFor(profileId: string): string[] {
-  const c = useWatched.getState().byProfile[profileId];
-  return c ? [c] : [];
+/** The channels to leave out of this computer's alerts about a server: its own watcher sends there. */
+export async function skipFor(profileId: string): Promise<string[]> {
+  const { byProfile, chats } = useWatched.getState();
+  if (!byProfile[profileId]) return [];
+  const channels = chats[profileId] ? await api.notifyChannels().catch(() => []) : [];
+  return channelsToSkip(byProfile[profileId], chats[profileId], channels);
 }
 
 /** The channel to leave out for this server, from its status: only while the watcher is on. Pure; tested. */

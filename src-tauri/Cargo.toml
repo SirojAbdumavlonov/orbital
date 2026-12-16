@@ -15,7 +15,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 orbital-core = { path = "../crates/orbital-core" }
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -27,6 +27,8 @@ tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-opener = "2"
+# Opening Orbital again shows the running one, whose window may be hidden in the tray.
+tauri-plugin-single-instance = "2"
 # Files: paste files, text or an image copied on this computer (macOS, Windows, Linux X11 and Wayland).
 arboard = { version = "3.7", features = ["wayland-data-control"] }
 png = "0.17"

@@ -8,7 +8,8 @@
         "width": 1320,
         "height": 840,
         "minWidth": 980,
-        "minHeight": 620
+        "minHeight": 620,
+        "backgroundThrottling": "throttle"
       }
     ]
   },

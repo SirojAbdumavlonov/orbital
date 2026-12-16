@@ -44,7 +44,7 @@ export function ClosedAlerts() {
         if (!st.installed) {
           await runJob((p) => api.watchInstall(sid, { channelId: telegram.id, checks: ALL_ON, thresholds, interval: 5 }, p), { key: `watch:${sid}`, title: `Setting up server alerts on ${s.profile.name}`, sid, done: (x) => (x.testError ? "Set up, but the test message didn't arrive" : "Server alerts are on") });
           useWatched.getState().note(s.profile.id, telegram.id);
-        } else useWatched.getState().note(s.profile.id, st.channelId);
+        } else useWatched.getState().note(s.profile.id, st.channelId, st.chatId);
       } catch (e) {
         useStore.getState().toast({ kind: "error", title: `Couldn't set up ${s.profile.name}`, body: asApiError(e).message });
       }

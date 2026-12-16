@@ -83,6 +83,8 @@ export interface Settings {
   terminalCopyOnSelect: boolean;
   /** Ask before closing a window would end terminals that aren't in tmux. */
   confirmClose: boolean;
+  /** Closing the main window hides it and Orbital keeps running in the menu bar or tray. */
+  keepRunning: boolean;
   /** How long finished jobs stay in the Jobs list. */
   jobDays: number;
   /** Hours between usage statistics reports while Orbital is open. */
@@ -136,6 +138,7 @@ const DEFAULTS: Settings = {
   editorWhitespace: "boundary",
   terminalCopyOnSelect: false,
   confirmClose: true,
+  keepRunning: true,
   jobDays: 7,
   statsHours: 3,
   language: "en",

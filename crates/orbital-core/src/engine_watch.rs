@@ -47,36 +47,55 @@ impl Engine {
         let s = self.session(sid).await?;
         let refuse = |e: Error| self.refused_as(&s, Category::Command, "watch.install", "server alerts", e);
         w::validate(setup).map_err(refuse)?;
-        let (chat_id, channel, token) = self.watch_channel(&setup.channel_id).map_err(refuse)?;
-        let target = format!("Telegram: {channel}");
-        progress::step("Checking the bot with Telegram …");
-        let base = self.telegram_base();
-        // A revoked token is caught here, in words, before anything changes on the server.
-        if let Err(e) = nt::telegram_bot(&base, token.as_str()).await {
-            if matches!(e, Error::InvalidInput(_)) {
-                return Err(refuse(e));
+        let before = s.watch_status().await.ok().filter(|st| st.installed);
+        // A newer Orbital on another computer may have put a newer watcher there.
+        let newer = before
+            .as_ref()
+            .is_some_and(|st| st.version.is_some() && !st.update_available && st.version.as_deref() != Some(w::VERSION));
+        // Channels belong to one computer. The server's own id coming back from
+        // a computer that doesn't have it means: keep the bot that's there.
+        let there = before
+            .as_ref()
+            .filter(|st| st.channel_id.as_deref() == Some(setup.channel_id.as_str()) && st.config_error.is_none())
+            .filter(|_| nt::get(&self.db, &setup.channel_id).is_err());
+        let (target, write, config) = if let Some(st) = there {
+            let channel = st.channel.clone().unwrap_or_else(|| "the bot on the server".into());
+            (
+                format!("Telegram: {channel}"),
+                w::MERGE_CONFIG,
+                w::settings_patch(setup).map_err(refuse)?,
+            )
+        } else {
+            let (chat_id, channel, token) = self.watch_channel(&setup.channel_id).map_err(refuse)?;
+            progress::step("Checking the bot with Telegram …");
+            let base = self.telegram_base();
+            // A revoked token is caught here, in words, before anything changes on the server.
+            if let Err(e) = nt::telegram_bot(&base, token.as_str()).await {
+                if matches!(e, Error::InvalidInput(_)) {
+                    return Err(refuse(e));
+                }
             }
-        }
-        // What was changed on the server itself stays (ignored problems, daily summary).
-        let keep = match s.watch_status().await {
-            Ok(st) if st.installed => w::Kept {
-                ignore: st.ignore,
-                daily: st.daily,
-            },
-            _ => w::Kept::default(),
+            // What was changed on the server itself stays (ignored problems, daily summary).
+            let keep = before.as_ref().map_or_else(w::Kept::default, |st| w::Kept {
+                ignore: st.ignore.clone(),
+                daily: st.daily.clone(),
+            });
+            let config = w::config_json(setup, token.as_str(), &chat_id, &channel, &s.profile.name, &base, &keep).map_err(refuse)?;
+            (format!("Telegram: {channel}"), w::WRITE_CONFIG, config)
         };
-        let config = w::config_json(setup, token.as_str(), &chat_id, &channel, &s.profile.name, &base, &keep).map_err(refuse)?;
         let short = std::time::Duration::from_secs(60);
         progress::step("Preparing the server …");
         self.system_exec_quiet(&s, "watch.prepare", &target, w::PREPARE_SCRIPT, std::time::Duration::from_secs(600))
             .await?
             .check()?;
-        progress::step("Installing the watcher …");
-        self.system_exec_with(&s, "watch.upload", &target, w::WRITE_SCRIPT, Some(w::WATCH_PY.as_bytes()), short)
-            .await?
-            .check()?;
+        if !newer {
+            progress::step("Installing the watcher …");
+            self.system_exec_with(&s, "watch.upload", &target, w::WRITE_SCRIPT, Some(w::WATCH_PY.as_bytes()), short)
+                .await?
+                .check()?;
+        }
         progress::step("Saving its settings …");
-        self.system_exec_with(&s, "watch.configure", &target, w::WRITE_CONFIG, Some(config.as_bytes()), short)
+        self.system_exec_with(&s, "watch.configure", &target, write, Some(config.as_bytes()), short)
             .await?
             .check()?;
         progress::step("Starting the checks …");
@@ -133,16 +152,19 @@ impl Engine {
         )
         .await?
         .check()?;
-        self.system_exec_with(
-            &s,
-            "watch.upload",
-            "server alerts",
-            w::WRITE_SCRIPT,
-            Some(w::WATCH_PY.as_bytes()),
-            short,
-        )
-        .await?
-        .check()?;
+        let found = s.watch_status().await.ok().and_then(|st| st.version);
+        if found.is_none() || found.as_deref() == Some(w::VERSION) || w::version_older(found.as_deref(), w::VERSION) {
+            self.system_exec_with(
+                &s,
+                "watch.upload",
+                "server alerts",
+                w::WRITE_SCRIPT,
+                Some(w::WATCH_PY.as_bytes()),
+                short,
+            )
+            .await?
+            .check()?;
+        }
         let st = s.watch_status().await?;
         if st.active || st.scheduler.as_deref() == Some("none") {
             // Keep the chosen interval; watchers from before the choice ran every minute.
