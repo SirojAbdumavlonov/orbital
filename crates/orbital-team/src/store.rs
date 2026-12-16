@@ -19,7 +19,7 @@ pub const MAX_AUDIT_BATCH: usize = 200;
 pub const MAX_AUDIT_BLOB: usize = 64 * 1024;
 pub const CHANGES_PAGE: i64 = 500;
 pub const INVITE_MAX_SECS: i64 = 30 * 24 * 3600;
-const MAX_WRAPPED: usize = 1024;
+const MAX_WRAPPED: usize = 48 * 1024;
 
 /// Why a call was refused. The server turns each into an HTTP status.
 #[derive(Debug)]

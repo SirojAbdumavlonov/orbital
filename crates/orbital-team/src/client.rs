@@ -92,7 +92,10 @@ pub async fn create_team(
     let key = TeamKey::generate();
     let keys = identity.public();
     let id = new_team_id();
-    let wrapped_key = wrap_key(&key, &keys.boxk, &wrap_context(&id, 1, &keys.member_id()))?;
+    let mut roster = Roster::default();
+    roster.admins.insert(keys.member_id());
+    roster.members.insert(keys.member_id());
+    let wrapped_key = hand_over(&identity, &key, &keys.boxk, &wrap_context(&id, 1, &keys.member_id()), &roster)?;
     let body = CreateTeam {
         id,
         name: name.into(),
@@ -145,6 +148,26 @@ pub async fn join_team(server: &str, team: &str, secret: &str, member_name: &str
         },
         joined,
     ))
+}
+
+/// What this computer believes about a team, kept by the app between runs. It only ever
+/// grows from things the user verified or a trusted admin signed; never from what the
+/// server says on its own.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Trust {
+    /// The newest epoch a key was accepted for. An older one is refused.
+    pub epoch: i64,
+    pub roster: Roster,
+}
+
+impl Trust {
+    /// For someone who just joined: the only person trusted is whoever made the invite.
+    pub fn invited_by(member: &str) -> Trust {
+        let mut t = Trust::default();
+        t.roster.admins.insert(member.to_string());
+        t.roster.members.insert(member.to_string());
+        t
+    }
 }
 
 /// One record as the app sees it after opening it.
@@ -226,13 +249,29 @@ impl TeamClient {
         self.call(Method::GET, &self.t(""), None).await
     }
 
-    /// The team key for the current epoch, once approved.
-    pub fn open_key(&self, info: &TeamInfo) -> Result<TeamKey> {
+    /// The team key for the current epoch, once approved. It is accepted only if a member
+    /// trusted to hand out keys signed it; the answer includes the trust to save.
+    pub fn open_key(&self, info: &TeamInfo, trust: &Trust) -> Result<(TeamKey, Trust)> {
         let w = info
             .wrapped_key
             .as_ref()
             .ok_or_else(|| Error::Invalid("you have not been approved yet".into()))?;
-        unwrap_key(&self.me, &w.key, &wrap_context(&self.team, w.epoch, &self.member))
+        if w.epoch != info.epoch || w.epoch < trust.epoch {
+            return Err(Error::Crypto(
+                "the team server offered an older team key than this computer has already seen".into(),
+            ));
+        }
+        let (key, by, roster) = receive(&self.me, &w.key, &wrap_context(&self.team, w.epoch, &self.member))?;
+        if by != self.member && !trust.roster.admins.contains(&by) {
+            return Err(Error::Crypto(
+                "the team key was not handed over by an admin this computer trusts, so it was not accepted".into(),
+            ));
+        }
+        let mut next = Trust { epoch: w.epoch, roster };
+        next.roster.admins.insert(by.clone());
+        next.roster.members.insert(by);
+        next.roster.members.insert(self.member.clone());
+        Ok((key, next))
     }
 
     /// Makes an invite and returns the link to send to the person (the secret is only in
@@ -246,7 +285,7 @@ impl TeamClient {
             expires_at: unix_now() + valid_for_secs,
         };
         let info: InviteInfo = self.call(Method::POST, &self.t("/invites"), Self::json(&n)).await?;
-        Ok((info, invite_link(&self.base, &self.team, &secret)))
+        Ok((info, invite_link(&self.base, &self.team, &secret, &self.member)))
     }
 
     pub async fn invites(&self) -> Result<Vec<InviteInfo>> {
@@ -259,19 +298,31 @@ impl TeamClient {
             .map(|_| ())
     }
 
-    /// Hands the team key to a pending member. The caller has checked their fingerprint.
-    pub async fn approve(&self, key: &TeamKey, epoch: i64, member: &MemberInfo) -> Result<()> {
-        let wrapped = wrap_key(key, &member.keys.boxk, &wrap_context(&self.team, epoch, &member.id))?;
+    /// Hands the team key to a pending member whose fingerprint the caller has checked.
+    /// Returns the trust to save, which now includes them.
+    pub async fn approve(&self, key: &TeamKey, trust: &Trust, member: &MemberInfo) -> Result<Trust> {
+        if member.keys.member_id() != member.id {
+            return Err(Error::Crypto(
+                "the team server listed this member with keys that are not theirs".into(),
+            ));
+        }
+        let mut next = trust.clone();
+        next.roster.members.insert(member.id.clone());
+        if member.role >= Role::Admin {
+            next.roster.admins.insert(member.id.clone());
+        }
+        let ctx = wrap_context(&self.team, trust.epoch, &member.id);
+        let wrapped = hand_over(&self.me, key, &member.keys.boxk, &ctx, &next.roster)?;
         self.call::<serde_json::Value>(
             Method::PUT,
             &self.t(&format!("/members/{}/key", member.id)),
             Self::json(&Approve {
-                epoch,
+                epoch: trust.epoch,
                 wrapped_key: wrapped,
             }),
         )
-        .await
-        .map(|_| ())
+        .await?;
+        Ok(next)
     }
 
     pub async fn set_role(&self, member: &str, role: Role) -> Result<()> {
@@ -354,15 +405,43 @@ impl TeamClient {
     }
 
     /// Moves the team to a new key, for after someone who held the old one was removed.
-    /// Every live record is opened with `old` and sealed again. Returns the new key and epoch;
-    /// the caller must save them. Fails with `conflict` if a record changed meanwhile: retry.
-    pub async fn rotate(&self, old: &TeamKey) -> Result<(TeamKey, i64)> {
+    /// The key goes only to members in `trust`: if the server lists anyone else as active,
+    /// nothing is sent. Every live record is opened with `old` and sealed again. Returns the
+    /// new key and the trust to save. Fails with `conflict` if a record changed meanwhile.
+    pub async fn rotate(&self, old: &TeamKey, trust: &Trust) -> Result<(TeamKey, Trust)> {
         let info = self.info().await?;
+        if info.epoch != trust.epoch {
+            return Err(Error::Crypto("the team key changed elsewhere; sync before rotating it".into()));
+        }
         let epoch = info.epoch + 1;
         let new = TeamKey::generate();
+        let active: Vec<&MemberInfo> = info.members.iter().filter(|m| m.state == MemberState::Active).collect();
+        let unknown: Vec<String> = active
+            .iter()
+            .filter(|m| m.keys.member_id() != m.id || !trust.roster.members.contains(&m.id))
+            .map(|m| format!("{} ({})", m.name, m.keys.fingerprint()))
+            .collect();
+        if !unknown.is_empty() {
+            return Err(Error::Crypto(format!(
+                "check these members' fingerprints first, this computer has not verified them: {}",
+                unknown.join(", ")
+            )));
+        }
+        let mut next = Trust {
+            epoch,
+            roster: Roster::default(),
+        };
+        for m in &active {
+            next.roster.members.insert(m.id.clone());
+            if trust.roster.admins.contains(&m.id) {
+                next.roster.admins.insert(m.id.clone());
+            }
+        }
+        next.roster.admins.insert(self.member.clone());
         let mut wrapped_keys = BTreeMap::new();
-        for m in info.members.iter().filter(|m| m.state == MemberState::Active) {
-            wrapped_keys.insert(m.id.clone(), wrap_key(&new, &m.keys.boxk, &wrap_context(&self.team, epoch, &m.id))?);
+        for m in &active {
+            let ctx = wrap_context(&self.team, epoch, &m.id);
+            wrapped_keys.insert(m.id.clone(), hand_over(&self.me, &new, &m.keys.boxk, &ctx, &next.roster)?);
         }
         let pulled = self.pull(old, 0).await?;
         if !pulled.undecryptable.is_empty() {
@@ -390,7 +469,7 @@ impl TeamClient {
             }),
         )
         .await?;
-        Ok((new, epoch))
+        Ok((new, next))
     }
 
     /// Sends audit events (already turned into bytes by the app); each one gets `seq`.

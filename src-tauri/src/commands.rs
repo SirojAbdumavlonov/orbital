@@ -1348,6 +1348,83 @@ pub async fn send_alert(
     Ok(engine.send_alert_skipping(&alert, &skip_channels.unwrap_or_default()).await)
 }
 
+use orbital_core::engine::{TeamInviteRow, TeamSummary, TeamView};
+
+#[tauri::command]
+pub fn teams(engine: Eng) -> R<Vec<TeamSummary>> {
+    engine.team_list()
+}
+
+#[tauri::command]
+pub async fn team_create(engine: Eng<'_>, server: String, setup_token: String, name: String, my_name: String) -> R<TeamSummary> {
+    engine.team_create(&server, &setup_token, &name, &my_name).await
+}
+
+#[tauri::command]
+pub async fn team_join(engine: Eng<'_>, link: String, my_name: String) -> R<TeamSummary> {
+    engine.team_join(&link, &my_name).await
+}
+
+#[tauri::command]
+pub async fn team_sync(engine: Eng<'_>, id: String) -> R<TeamView> {
+    engine.team_sync(&id).await
+}
+
+#[tauri::command]
+pub async fn team_share(engine: Eng<'_>, id: String, kind: String, local_id: String) -> R<()> {
+    engine.team_share(&id, &kind, &local_id).await
+}
+
+#[tauri::command]
+pub fn team_accept(engine: Eng, id: String, item: String, rev: i64) -> R<()> {
+    engine.team_accept(&id, &item, rev)
+}
+
+#[tauri::command]
+pub async fn team_unshare(engine: Eng<'_>, id: String, item: String) -> R<()> {
+    engine.team_unshare(&id, &item).await
+}
+
+#[tauri::command]
+pub async fn team_invite(engine: Eng<'_>, id: String, role: String, label: String) -> R<String> {
+    engine.team_invite(&id, &role, &label).await
+}
+
+#[tauri::command]
+pub async fn team_invites(engine: Eng<'_>, id: String) -> R<Vec<TeamInviteRow>> {
+    engine.team_invites(&id).await
+}
+
+#[tauri::command]
+pub async fn team_revoke_invite(engine: Eng<'_>, id: String, invite: String) -> R<()> {
+    engine.team_revoke_invite(&id, &invite).await
+}
+
+#[tauri::command]
+pub async fn team_approve(engine: Eng<'_>, id: String, member: String, fingerprint: String) -> R<()> {
+    engine.team_approve(&id, &member, &fingerprint).await
+}
+
+#[tauri::command]
+pub async fn team_verify(engine: Eng<'_>, id: String, member: String, fingerprint: String) -> R<()> {
+    engine.team_verify(&id, &member, &fingerprint).await
+}
+
+#[tauri::command]
+pub async fn team_set_role(engine: Eng<'_>, id: String, member: String, role: String) -> R<()> {
+    engine.team_set_role(&id, &member, &role).await
+}
+
+#[tauri::command]
+pub async fn team_remove_member(engine: Eng<'_>, id: String, member: String) -> R<Option<String>> {
+    engine.team_remove_member(&id, &member).await
+}
+
+#[tauri::command]
+pub async fn team_leave(engine: Eng<'_>, id: String, local_only: bool) -> R<()> {
+    engine.team_leave(&id, local_only).await
+}
+
 #[tauri::command]
 pub fn dns_accounts(engine: Eng) -> R<Vec<DnsAccount>> {
     engine.dns_accounts()

@@ -64,6 +64,9 @@ mod engine_domains;
 mod more;
 #[path = "engine_notify.rs"]
 mod notify_calls;
+#[path = "engine_team.rs"]
+mod team_calls;
+pub use team_calls::{ItemStatus, TeamInviteRow, TeamItem, TeamMember, TeamSummary, TeamView};
 #[path = "engine_watch.rs"]
 mod watch_calls;
 pub use more::{ConnectionTest, ImageResult};
@@ -113,6 +116,8 @@ pub struct Engine {
     tunnels: Mutex<HashMap<String, Tunnel>>,
     log_streams: Mutex<HashMap<String, (String, Stream)>>,
     deploying: Mutex<HashSet<String>>,
+    /// One team operation at a time: each reads, changes and saves the team's keys.
+    team_lock: Mutex<()>,
     /// DNS provider clients, kept once their token was read (like a connection).
     dns_clients: Mutex<HashMap<String, Arc<engine_domains::Provider>>>,
     domain_endpoints: std::sync::RwLock<engine_domains::Endpoints>,
@@ -188,6 +193,7 @@ impl Engine {
             launch_verified: std::sync::atomic::AtomicBool::new(false),
             tunnels: Mutex::new(HashMap::new()),
             log_streams: Mutex::new(HashMap::new()),
+            team_lock: Mutex::new(()),
             deploying: Mutex::new(HashSet::new()),
             dns_clients: Mutex::new(HashMap::new()),
             domain_endpoints: Default::default(),

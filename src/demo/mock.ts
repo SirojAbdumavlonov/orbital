@@ -64,6 +64,21 @@ const authReport = () => ({
 });
 
 // DNS: one Cloudflare account; records "propagate" a few seconds after they change.
+const demoTeam = {
+  in: true,
+  members: [
+    { id: "m1", name: "Alex", role: "owner", pending: false, me: true, fingerprint: "7F3A-92C1-K8QD-5M2X", verified: true },
+    { id: "m2", name: "Robin", role: "admin", pending: false, me: false, fingerprint: "B41N-6WZP-03HT-9RVE", verified: true },
+    { id: "m3", name: "Sam", role: "member", pending: true, me: false, fingerprint: "QX72-1DMA-V5KJ-8C4N", verified: false },
+  ],
+  items: [
+    { id: "t1", kind: "server", rev: 1, status: "new", localId: null, name: "staging-web", detail: "deploy@198.51.100.24:22", sudo: false, localDetail: null, by: "Robin" },
+    { id: "t2", kind: "server", rev: 3, status: "changed", localId: "l2", name: "api-01", detail: "deploy@203.0.113.40:2222", sudo: false, localDetail: "deploy@203.0.113.18:22", by: "Robin" },
+    { id: "t3", kind: "snippet", rev: 2, status: "same", localId: "l3", name: "Disk space", detail: "df -h /", sudo: false, localDetail: null, by: "Alex" },
+    { id: "t4", kind: "snippet", rev: 1, status: "edited", localId: "l4", name: "Restart the API", detail: "systemctl restart api", sudo: true, localDetail: "systemctl restart api && systemctl status api --no-pager", by: "Alex" },
+  ],
+};
+
 const dnsAccounts: any[] = [{ id: "cf1", name: "Personal", kind: "cloudflare", createdAt: "2026-11-01T10:00:00Z" }];
 const inDays = (n: number) => new Date(Date.now() + n * 86400_000).toISOString().slice(0, 10);
 const demoDomain = (name: string, registrar: string, days: number, dnsHost: string, ns: string[], more: object = {}) => ({
@@ -2067,6 +2082,27 @@ export function install() {
       case "remove_domain": demoDomains.splice(demoDomains.findIndex((x) => x.id === args.id), 1); return null;
       case "refresh_domain": { const d = demoDomains.find((x) => x.id === args.id); d.found.checkedAt = new Date().toISOString(); return { ...d }; }
       case "open_domain_login": return null;
+      case "teams": return demoTeam.in ? [{ id: "demo-team", name: "Platform", server: "https://team.example.com" }] : [];
+      case "team_create": case "team_join": demoTeam.in = true; return { id: "demo-team", name: "Platform", server: "https://team.example.com" };
+      case "team_sync": return JSON.parse(JSON.stringify({ id: "demo-team", name: "Platform", server: "https://team.example.com", myRole: "owner", pending: false, myFingerprint: "7F3A-92C1-K8QD-5M2X", members: demoTeam.members, items: demoTeam.items, warnings: [] }));
+      case "team_accept": {
+        const i = demoTeam.items.find((x) => x.id === (args as any).item);
+        if (i) Object.assign(i, { status: "same", localId: i.localId ?? i.id, localDetail: null });
+        return null;
+      }
+      case "team_share": return null;
+      case "team_unshare": demoTeam.items = demoTeam.items.filter((x) => x.id !== (args as any).item); return null;
+      case "team_invite": return "orbital://join?server=https%3A%2F%2Fteam.example.com&team=demo&secret=demo-only&by=0123456789abcdef0123456789abcdef";
+      case "team_invites": return [{ id: "inv1", role: "member", label: "New contractor", expiresAt: Math.floor(Date.now() / 1000) + 5 * 86400, used: false }];
+      case "team_revoke_invite": return null;
+      case "team_approve": case "team_verify": {
+        const m = demoTeam.members.find((x) => x.id === (args as any).member);
+        if (m) Object.assign(m, { pending: false, verified: true });
+        return null;
+      }
+      case "team_set_role": { const m = demoTeam.members.find((x) => x.id === (args as any).member); if (m) m.role = (args as any).role; return null; }
+      case "team_remove_member": demoTeam.members = demoTeam.members.filter((x) => x.id !== (args as any).member); return null;
+      case "team_leave": demoTeam.in = false; return null;
       case "dns_accounts": return dnsAccounts.map((a) => ({ ...a }));
       case "add_dns_account": {
         await new Promise((r) => setTimeout(r, 600));

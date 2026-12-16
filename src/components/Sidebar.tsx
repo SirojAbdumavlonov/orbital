@@ -5,7 +5,7 @@ import { OPEN_COMMANDS } from "../lib/commands";
 import { useOfferSshImport } from "../lib/sshImportable";
 import { Animated } from "./ui";
 import { JobsMenu } from "./JobsMenu";
-import { Activity, AppWindow, BookOpen, HeartPulse, SquareCode, ChevronDown, ChevronLeft, ChevronRight, FileInput, Globe, Home, KeyRound, LifeBuoy, Loader2, MessageSquare, Moon, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Search, Settings, Sparkles, SquareTerminal, Sun, Unplug } from "lucide-react";
+import { Users, Activity, AppWindow, BookOpen, HeartPulse, SquareCode, ChevronDown, ChevronLeft, ChevronRight, FileInput, Globe, Home, KeyRound, LifeBuoy, Loader2, MessageSquare, Moon, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Search, Settings, Sparkles, SquareTerminal, Sun, Unplug } from "lucide-react";
 import { isMac, KEYS } from "../lib/platform";
 import { useResolvedTheme, useSettings } from "../lib/settings";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -156,6 +156,9 @@ export function Sidebar() {
         <JobsMenu />
         <button title={rail ? "Changes" : undefined} className={`nav-item ${globalView === "changes" ? "on" : ""}`} onClick={() => setGlobalView("changes")}>
           <Sparkles size={15} /> Changes
+        </button>
+        <button title={rail ? "Teams" : undefined} className={`nav-item ${globalView === "teams" ? "on" : ""}`} onClick={() => setGlobalView("teams")}>
+          <Users size={15} /> Teams
         </button>
         <button title={rail ? "Domains" : undefined} className={`nav-item ${globalView === "domains" ? "on" : ""}`} onClick={() => setGlobalView("domains")}>
           <Globe size={15} /> Domains

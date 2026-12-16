@@ -9,9 +9,9 @@ description = "Orbital teams: end-to-end encrypted sharing of servers and snippe
 [features]
 default = []
 # The HTTP client the app uses to talk to a team server.
-client = ["dep:reqwest", "dep:url", "dep:serde_json"]
+client = ["dep:reqwest", "dep:url"]
 # The team server itself (the `orbital-team-server` program).
-server = ["dep:axum", "dep:tokio", "dep:rusqlite", "dep:serde_json"]
+server = ["dep:axum", "dep:tokio", "dep:rusqlite"]
 
 [[bin]]
 name = "orbital-team-server"
@@ -19,7 +19,7 @@ required-features = ["server"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", optional = true }
+serde_json = "1"
 thiserror = "2"
 base64 = "0.22"
 hex = "0.4"

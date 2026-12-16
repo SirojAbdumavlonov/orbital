@@ -379,7 +379,15 @@ export interface ContainerStats {
 
 export type ContainerAction = "start" | "stop" | "restart" | "pause" | "unpause" | "remove" | "forceRemove";
 
-export type AuditCategory = "connection" | "file" | "config" | "service" | "docker" | "terminal" | "command" | "security" | "dns" | "uptime" | "notify";
+export type AuditCategory = "connection" | "file" | "config" | "service" | "docker" | "terminal" | "command" | "security" | "dns" | "team" | "uptime" | "notify";
+
+export type TeamRole = "viewer" | "member" | "admin" | "owner";
+export type TeamItemStatus = "new" | "changed" | "edited" | "same" | "removed";
+export interface TeamSummary { id: string; name: string; server: string }
+export interface TeamMember { id: string; name: string; role: TeamRole; pending: boolean; me: boolean; fingerprint: string; verified: boolean }
+export interface TeamItem { id: string; kind: "server" | "snippet"; rev: number; status: TeamItemStatus; localId: string | null; name: string; detail: string; sudo: boolean; localDetail: string | null; by: string | null }
+export interface TeamView { id: string; name: string; server: string; myRole: TeamRole; pending: boolean; myFingerprint: string; members: TeamMember[]; items: TeamItem[]; warnings: string[] }
+export interface TeamInviteRow { id: string; role: TeamRole; label: string; expiresAt: number; used: boolean }
 
 // ---------- monitoring history (metric_store.rs) ----------
 /** One bucket of a server's history (Unix seconds; % for cpu, mem, disk; bytes/s for rx, tx). */
@@ -1846,6 +1854,21 @@ export const api = {
   /** Pass an alert on to Telegram, email or the agent (whichever channels take it). */
   /** `skipChannels`: channels a server's own watcher already sends to (Server alerts). */
   sendAlert: (alert: AlertOut, skipChannels?: string[]) => invoke<SendResult[]>("send_alert", { alert, skipChannels: skipChannels ?? null }),
+  teams: () => invoke<TeamSummary[]>("teams"),
+  teamCreate: (server: string, setupToken: string, name: string, myName: string) => invoke<TeamSummary>("team_create", { server, setupToken, name, myName }),
+  teamJoin: (link: string, myName: string) => invoke<TeamSummary>("team_join", { link, myName }),
+  teamSync: (id: string) => invoke<TeamView>("team_sync", { id }),
+  teamShare: (id: string, kind: string, localId: string) => invoke<void>("team_share", { id, kind, localId }),
+  teamAccept: (id: string, item: string, rev: number) => invoke<void>("team_accept", { id, item, rev }),
+  teamUnshare: (id: string, item: string) => invoke<void>("team_unshare", { id, item }),
+  teamInvite: (id: string, role: TeamRole, label: string) => invoke<string>("team_invite", { id, role, label }),
+  teamInvites: (id: string) => invoke<TeamInviteRow[]>("team_invites", { id }),
+  teamRevokeInvite: (id: string, invite: string) => invoke<void>("team_revoke_invite", { id, invite }),
+  teamApprove: (id: string, member: string, fingerprint: string) => invoke<void>("team_approve", { id, member, fingerprint }),
+  teamVerify: (id: string, member: string, fingerprint: string) => invoke<void>("team_verify", { id, member, fingerprint }),
+  teamSetRole: (id: string, member: string, role: TeamRole) => invoke<void>("team_set_role", { id, member, role }),
+  teamRemoveMember: (id: string, member: string) => invoke<string | null>("team_remove_member", { id, member }),
+  teamLeave: (id: string, localOnly: boolean) => invoke<void>("team_leave", { id, localOnly }),
   dnsAccounts: () => invoke<DnsAccount[]>("dns_accounts"),
   addDnsAccount: (name: string, kind: DnsProvider, token: string) => invoke<DnsAccount>("add_dns_account", { name, kind, token }),
   domains: () => invoke<Domain[]>("domains"),

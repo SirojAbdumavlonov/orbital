@@ -113,3 +113,17 @@ orbital-team-server
   audit viewer), the install script and Docker image, and "remove this person's key from every
   server".
 - Not planned for the first version: sharing passwords or keys, SSO, a hosted service.
+
+## How the app knows whom to trust
+
+Encrypting a key to someone proves nothing about who did it, and the team server knows
+everybody's public keys. So:
+
+- A team key is only accepted as a **signed hand-off**, from a member this computer trusts to
+  hand out keys. A joiner starts out trusting one person: the inviter, whose id is in the invite
+  link (`by=`), which reaches them outside the server. After that, trust comes from the roster a
+  trusted admin signed, or from a fingerprint the user compared themselves.
+- A key for an older epoch than one already seen is refused.
+- A rotation wraps the new key only for members this computer has verified. If the server
+  lists anyone else as active, nothing is sent and the admin is asked to check them first.
+- Shared servers and snippets wait for the user to accept that exact revision.

@@ -2,7 +2,7 @@
 //! `cargo test -p orbital-team --all-features`.
 #![cfg(all(feature = "server", feature = "client"))]
 
-use orbital_team::client::{create_team, join_team, Item, TeamClient};
+use orbital_team::client::{create_team, join_team, Item, TeamClient, Trust};
 use orbital_team::crypto::*;
 use orbital_team::proto::*;
 use orbital_team::server::{self, App};
@@ -37,14 +37,18 @@ fn code(e: Error) -> (u16, String) {
     }
 }
 
-/// A team with an owner; returns the owner's client, the team key and the epoch (1).
-async fn team(h: &Harness) -> (TeamClient, TeamKey) {
+/// A team with an owner: their client, the team key and what their computer trusts.
+async fn team(h: &Harness) -> (TeamClient, TeamKey, Trust) {
     let (owner, key, _) = create_team(&h.url, SETUP, "Platform", "Olga", Identity::generate()).await.unwrap();
-    (owner, key)
+    let (opened, trust) = owner
+        .open_key(&owner.info().await.unwrap(), &Trust::invited_by(&owner.member))
+        .unwrap();
+    assert_eq!(opened, key);
+    (owner, key, trust)
 }
 
-/// Joins as `role` and gets approved; returns the new member's client and the key they received.
-async fn add(h: &Harness, owner: &TeamClient, key: &TeamKey, name: &str, role: Role) -> (TeamClient, TeamKey) {
+/// Joins as `role` and is approved by the owner, whose trust grows to include them.
+async fn add(h: &Harness, owner: &TeamClient, key: &TeamKey, trust: &mut Trust, name: &str, role: Role) -> (TeamClient, TeamKey) {
     let (_, link) = owner.create_invite(role, name, 3600).await.unwrap();
     let l = parse_invite_link(&link).unwrap();
     let (me, joined) = join_team(&h.url, &l.team, &l.secret, name, Identity::generate()).await.unwrap();
@@ -52,8 +56,8 @@ async fn add(h: &Harness, owner: &TeamClient, key: &TeamKey, name: &str, role: R
     let info = owner.info().await.unwrap();
     let pending = info.members.iter().find(|m| m.id == joined.member_id).unwrap();
     assert_eq!(pending.state, MemberState::Pending);
-    owner.approve(key, info.epoch, pending).await.unwrap();
-    let k = me.open_key(&me.info().await.unwrap()).unwrap();
+    *trust = owner.approve(key, trust, pending).await.unwrap();
+    let (k, _) = me.open_key(&me.info().await.unwrap(), &Trust::invited_by(&l.by)).unwrap();
     (me, k)
 }
 
@@ -75,7 +79,11 @@ async fn a_team_is_created_only_with_the_setup_token_and_the_creator_gets_the_ke
     );
     assert_eq!(info.members.len(), 1);
     assert_eq!(info.members[0].id, created.member_id);
-    assert_eq!(owner.open_key(&info).unwrap(), key, "the creator can open the first key");
+    assert_eq!(
+        owner.open_key(&info, &Trust::invited_by(&owner.member)).unwrap().0,
+        key,
+        "the creator can open the first key"
+    );
     // The same id cannot be created twice, and names are checked.
     assert!(health_ok(&h).await);
     let e = create_team(&h.url, SETUP, "  ", "Olga", Identity::generate()).await.err().unwrap();
@@ -89,7 +97,7 @@ async fn health_ok(h: &Harness) -> bool {
 #[tokio::test]
 async fn a_member_joins_with_an_invite_waits_for_approval_then_reads_what_was_shared() {
     let h = harness().await;
-    let (owner, key) = team(&h).await;
+    let (owner, key, trust) = team(&h).await;
     owner
         .put(&key, 1, "srv-1", "server", 0, br#"{"name":"web-01","host":"203.0.113.10"}"#)
         .await
@@ -106,7 +114,7 @@ async fn a_member_joins_with_an_invite_waits_for_approval_then_reads_what_was_sh
         (info.my_state, info.members.len(), info.wrapped_key.is_none()),
         (MemberState::Pending, 0, true)
     );
-    assert!(dana.open_key(&info).is_err());
+    assert!(dana.open_key(&info, &Trust::invited_by(&l.by)).is_err());
     assert_eq!(code(dana.pull(&key, 0).await.err().unwrap()).0, 403);
     assert_eq!(code(dana.put(&key, 1, "x", "server", 0, b"{}").await.err().unwrap()).0, 403);
 
@@ -116,9 +124,9 @@ async fn a_member_joins_with_an_invite_waits_for_approval_then_reads_what_was_sh
     assert_eq!(pending.state, MemberState::Pending);
     assert_eq!(pending.keys, dana.keys(), "the server did not swap her keys");
     assert_eq!(pending.keys.fingerprint(), dana.keys().fingerprint());
-    owner.approve(&key, oinfo.epoch, pending).await.unwrap();
+    owner.approve(&key, &trust, pending).await.unwrap();
 
-    let dkey = dana.open_key(&dana.info().await.unwrap()).unwrap();
+    let dkey = dana.open_key(&dana.info().await.unwrap(), &Trust::invited_by(&l.by)).unwrap().0;
     assert_eq!(dkey, key);
     let got = dana.pull(&dkey, 0).await.unwrap();
     assert_eq!(got.items.len(), 1);
@@ -145,7 +153,7 @@ async fn a_member_joins_with_an_invite_waits_for_approval_then_reads_what_was_sh
 #[tokio::test]
 async fn an_expired_invite_is_refused() {
     let h = harness().await;
-    let (owner, _) = team(&h).await;
+    let (owner, _, _) = team(&h).await;
     let (invite, link) = owner.create_invite(Role::Member, "late", 60).await.unwrap();
     let l = parse_invite_link(&link).unwrap();
     // Ask the store directly with a clock a day ahead.
@@ -169,10 +177,10 @@ async fn an_expired_invite_is_refused() {
 #[tokio::test]
 async fn roles_decide_who_can_write_invite_and_remove() {
     let h = harness().await;
-    let (owner, key) = team(&h).await;
-    let (viewer, vkey) = add(&h, &owner, &key, "Vic", Role::Viewer).await;
-    let (member, mkey) = add(&h, &owner, &key, "Mia", Role::Member).await;
-    let (admin, akey) = add(&h, &owner, &key, "Abe", Role::Admin).await;
+    let (owner, key, mut trust) = team(&h).await;
+    let (viewer, vkey) = add(&h, &owner, &key, &mut trust, "Vic", Role::Viewer).await;
+    let (member, mkey) = add(&h, &owner, &key, &mut trust, "Mia", Role::Member).await;
+    let (admin, akey) = add(&h, &owner, &key, &mut trust, "Abe", Role::Admin).await;
 
     // Writing: members and above. Reading: everyone approved.
     assert_eq!(code(viewer.put(&vkey, 1, "a", "server", 0, b"{}").await.err().unwrap()).0, 403);
@@ -212,8 +220,8 @@ async fn roles_decide_who_can_write_invite_and_remove() {
 #[tokio::test]
 async fn records_keep_their_order_and_a_second_writer_is_told_to_look_first() {
     let h = harness().await;
-    let (owner, key) = team(&h).await;
-    let (other, okey) = add(&h, &owner, &key, "Otto", Role::Member).await;
+    let (owner, key, mut trust) = team(&h).await;
+    let (other, okey) = add(&h, &owner, &key, &mut trust, "Otto", Role::Member).await;
 
     let r1 = owner.put(&key, 1, "r1", "server", 0, b"{\"v\":1}").await.unwrap();
     assert_eq!((r1.rev, r1.seq), (1, 1));
@@ -267,7 +275,7 @@ async fn records_keep_their_order_and_a_second_writer_is_told_to_look_first() {
 #[tokio::test]
 async fn the_server_cannot_move_a_blob_to_another_record_or_revision() {
     let h = harness().await;
-    let (owner, key) = team(&h).await;
+    let (owner, key, _) = team(&h).await;
     owner.put(&key, 1, "a", "server", 0, b"{\"who\":\"a\"}").await.unwrap();
     owner.put(&key, 1, "b", "server", 0, b"{\"who\":\"b\"}").await.unwrap();
     // A dishonest server copies a's blob into b (same kind, same revision).
@@ -299,9 +307,9 @@ async fn the_server_cannot_move_a_blob_to_another_record_or_revision() {
 #[tokio::test]
 async fn removing_someone_locks_them_out_and_rotating_the_key_protects_what_comes_next() {
     let h = harness().await;
-    let (owner, key) = team(&h).await;
-    let (leaver, lkey) = add(&h, &owner, &key, "Lee", Role::Member).await;
-    let (stayer, _) = add(&h, &owner, &key, "Sam", Role::Member).await;
+    let (owner, key, mut trust) = team(&h).await;
+    let (leaver, lkey) = add(&h, &owner, &key, &mut trust, "Lee", Role::Member).await;
+    let (stayer, _) = add(&h, &owner, &key, &mut trust, "Sam", Role::Member).await;
     owner.put(&key, 1, "s1", "server", 0, b"{\"n\":\"one\"}").await.unwrap();
     owner.put(&key, 1, "s2", "snippet", 0, b"{\"n\":\"two\"}").await.unwrap();
     owner.delete(1, "s2", "snippet", 1).await.unwrap();
@@ -312,15 +320,27 @@ async fn removing_someone_locks_them_out_and_rotating_the_key_protects_what_come
     assert_eq!(code(leaver.info().await.err().unwrap()).0, 401);
     assert_eq!(code(leaver.pull(&lkey, 0).await.err().unwrap()).0, 401);
 
-    let (new_key, epoch) = owner.rotate(&key).await.unwrap();
-    assert_eq!(epoch, 2);
+    let before = trust.clone();
+    let (new_key, after) = owner.rotate(&key, &trust).await.unwrap();
+    trust = after;
+    assert_eq!(trust.epoch, 2);
+    assert!(!trust.roster.members.contains(&leaver.member));
     assert_ne!(new_key, key);
     let info = owner.info().await.unwrap();
     assert_eq!(info.epoch, 2);
     assert_eq!(info.members.len(), 2, "the removed member is no longer listed");
 
     // The remaining member gets the new key, and the records open with it but not with the old one.
-    let skey = stayer.open_key(&stayer.info().await.unwrap()).unwrap();
+    let skey = stayer
+        .open_key(
+            &stayer.info().await.unwrap(),
+            &Trust {
+                epoch: before.epoch,
+                roster: Trust::invited_by(&owner.member).roster,
+            },
+        )
+        .unwrap()
+        .0;
     assert_eq!(skey, new_key);
     let got = stayer.pull(&skey, 0).await.unwrap();
     assert!(got.undecryptable.is_empty());
@@ -341,14 +361,14 @@ async fn removing_someone_locks_them_out_and_rotating_the_key_protects_what_come
     );
     owner.put(&new_key, 2, "s3", "server", 0, b"{}").await.unwrap();
     // A second rotation without a removal is also fine, and the epoch counts up.
-    assert_eq!(owner.rotate(&new_key).await.unwrap().1, 3);
+    assert_eq!(owner.rotate(&new_key, &trust).await.unwrap().1.epoch, 3);
 }
 
 #[tokio::test]
 async fn a_member_can_leave_and_a_pending_one_can_be_turned_away() {
     let h = harness().await;
-    let (owner, key) = team(&h).await;
-    let (mia, _) = add(&h, &owner, &key, "Mia", Role::Member).await;
+    let (owner, key, mut trust) = team(&h).await;
+    let (mia, _) = add(&h, &owner, &key, &mut trust, "Mia", Role::Member).await;
     assert!(mia.remove(&mia.member).await.unwrap().rotate_needed);
     assert_eq!(code(mia.info().await.err().unwrap()).0, 401);
 
@@ -434,8 +454,8 @@ async fn every_request_needs_a_fresh_signature_that_is_used_once() {
 #[tokio::test]
 async fn the_audit_log_is_sealed_deduplicated_and_for_admins() {
     let h = harness().await;
-    let (owner, key) = team(&h).await;
-    let (member, mkey) = add(&h, &owner, &key, "Mo", Role::Member).await;
+    let (owner, key, mut trust) = team(&h).await;
+    let (member, mkey) = add(&h, &owner, &key, &mut trust, "Mo", Role::Member).await;
 
     let events = vec![
         (1, br#"{"action":"service.restart","target":"nginx"}"#.to_vec()),
@@ -498,7 +518,7 @@ async fn the_app_only_talks_to_https_servers_or_this_computer() {
 #[tokio::test]
 async fn bad_bodies_and_sizes_are_refused_cleanly() {
     let h = harness().await;
-    let (owner, key) = team(&h).await;
+    let (owner, key, _) = team(&h).await;
     let big = vec![b'x'; 300 * 1024];
     assert_eq!(code(owner.put(&key, 1, "big", "server", 0, &big).await.err().unwrap()).0, 400);
     let (inv, _) = owner.create_invite(Role::Member, "dup", 3600).await.unwrap();
@@ -511,4 +531,65 @@ async fn bad_bodies_and_sizes_are_refused_cleanly() {
     // An unknown team looks like an unauthorised caller, not like a missing team.
     let stranger = TeamClient::new(&h.url, "00000000000000000000000000000000", Identity::generate()).unwrap();
     assert_eq!(code(stranger.info().await.err().unwrap()).0, 401);
+}
+
+// What a team server that has turned hostile could try. It controls its database, so the
+// tests reach into the answers it would give.
+
+#[tokio::test]
+async fn a_team_key_made_up_by_the_server_is_not_accepted() {
+    let h = harness().await;
+    let (owner, key, mut trust) = team(&h).await;
+    let (mia, _) = add(&h, &owner, &key, &mut trust, "Mia", Role::Member).await;
+    let honest = mia.info().await.unwrap();
+    let pinned = Trust::invited_by(&owner.member);
+    let ctx = wrap_context(&mia.team, 1, &mia.member);
+    let evil_key = TeamKey::generate();
+
+    // Wrapped to Mia's public key, but signed by nobody.
+    let mut info = honest.clone();
+    info.wrapped_key = Some(WrappedKey {
+        epoch: 1,
+        key: wrap_key(&evil_key, &mia.keys().boxk, &ctx).unwrap(),
+    });
+    assert!(mia.open_key(&info, &pinned).is_err());
+
+    // Signed properly, by the server's own keys, with a roster naming itself an admin.
+    let server = Identity::generate();
+    let mut roster = Roster::default();
+    roster.admins.insert(server.public().member_id());
+    info.wrapped_key = Some(WrappedKey {
+        epoch: 1,
+        key: hand_over(&server, &evil_key, &mia.keys().boxk, &ctx, &roster).unwrap(),
+    });
+    let e = mia.open_key(&info, &pinned).unwrap_err();
+    assert!(e.to_string().contains("not handed over by an admin"), "{e}");
+
+    assert_eq!(mia.open_key(&honest, &pinned).unwrap().0, key);
+}
+
+#[tokio::test]
+async fn an_older_team_key_replayed_by_the_server_is_not_accepted() {
+    let h = harness().await;
+    let (owner, key, mut trust) = team(&h).await;
+    let (mia, _) = add(&h, &owner, &key, &mut trust, "Mia", Role::Member).await;
+    let old = mia.info().await.unwrap();
+    let (_, _) = owner.rotate(&key, &trust).await.unwrap();
+    let (_, seen) = mia.open_key(&mia.info().await.unwrap(), &Trust::invited_by(&owner.member)).unwrap();
+    assert_eq!(seen.epoch, 2);
+    assert!(mia.open_key(&old, &seen).is_err());
+}
+
+#[tokio::test]
+async fn a_member_slipped_in_by_the_server_does_not_receive_the_next_key() {
+    let h = harness().await;
+    let (owner, key, trust) = team(&h).await;
+    // The server can add an active member by itself. Here that is done with a second trust
+    // value, so the owner's saved trust never learns of them.
+    let mut other = trust.clone();
+    let (ghost, _) = add(&h, &owner, &key, &mut other, "Ghost", Role::Member).await;
+    let e = owner.rotate(&key, &trust).await.unwrap_err();
+    assert!(e.to_string().contains("Ghost"), "{e}");
+    assert_eq!(owner.info().await.unwrap().epoch, 1, "nothing was rotated");
+    let _ = ghost;
 }

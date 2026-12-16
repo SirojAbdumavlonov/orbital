@@ -220,6 +220,27 @@ const MIGRATIONS: &[&str] = &[
     );
     ALTER TABLE dns_accounts ADD COLUMN username TEXT;
     "#,
+    // v13: teams this computer is in, and what each shares. Keys are in the vault.
+    r#"
+    CREATE TABLE teams (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        server TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    );
+    CREATE TABLE team_items (
+        team_id TEXT NOT NULL,
+        id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        rev INTEGER NOT NULL,
+        accepted_rev INTEGER NOT NULL DEFAULT 0,
+        deleted INTEGER NOT NULL DEFAULT 0,
+        local_id TEXT,
+        remote TEXT NOT NULL,
+        updated_by TEXT NOT NULL,
+        PRIMARY KEY (team_id, id)
+    );
+    "#,
 ];
 
 impl Database {

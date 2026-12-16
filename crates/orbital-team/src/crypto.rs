@@ -264,6 +264,66 @@ pub fn unwrap_key(me: &Identity, wrapped_b64: &str, context: &str) -> Result<Tea
     TeamKey::from_bytes(&aead_open(&k, context.as_bytes(), &raw[32..])?)
 }
 
+// ---------- signed hand-offs ----------
+
+/// Who the person handing over a key has verified: member ids (each is a hash of that
+/// member's public keys), and which of them may hand out keys.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Roster {
+    pub admins: std::collections::BTreeSet<String>,
+    pub members: std::collections::BTreeSet<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Handoff {
+    by: PublicKeys,
+    /// The wrapped key, as `wrap_key` made it.
+    key: String,
+    roster: Roster,
+    sig: String,
+}
+
+fn handoff_message(context: &str, key: &str, roster: &Roster) -> Vec<u8> {
+    let roster = serde_json_bytes(roster);
+    format!("orbital-team-handoff-v1\n{context}\n{key}\n{}", hex::encode(sha256(&[&roster]))).into_bytes()
+}
+
+fn serde_json_bytes<T: Serialize>(v: &T) -> Vec<u8> {
+    serde_json::to_vec(v).expect("serialises")
+}
+
+/// Wraps `key` for one member and signs the result together with the sender's roster.
+/// Wrapping alone proves nothing: anyone who knows a public key can wrap to it.
+pub fn hand_over(me: &Identity, key: &TeamKey, recipient: &[u8; 32], context: &str, roster: &Roster) -> Result<String> {
+    let wrapped = wrap_key(key, recipient, context)?;
+    let sig = B64.encode(me.sign.sign(&handoff_message(context, &wrapped, roster)).to_bytes());
+    let h = Handoff {
+        by: me.public(),
+        key: wrapped,
+        roster: roster.clone(),
+        sig,
+    };
+    Ok(B64.encode(serde_json_bytes(&h)))
+}
+
+/// Opens a hand-off: the key, the id of the member who signed it, and their roster. The
+/// caller decides whether that member is someone it trusts.
+pub fn receive(me: &Identity, handoff_b64: &str, context: &str) -> Result<(TeamKey, String, Roster)> {
+    let bad = || Error::Crypto("the team key did not arrive in a form that can be checked".into());
+    let raw = B64.decode(handoff_b64).map_err(|_| bad())?;
+    let h: Handoff = serde_json::from_slice(&raw).map_err(|_| bad())?;
+    let sig = B64
+        .decode(&h.sig)
+        .ok()
+        .and_then(|v| Signature::from_slice(&v).ok())
+        .ok_or_else(bad)?;
+    VerifyingKey::from_bytes(&h.by.sign)
+        .map_err(|_| bad())?
+        .verify(&handoff_message(context, &h.key, &h.roster), &sig)
+        .map_err(|_| Error::Crypto("the signature on the team key does not match".into()))?;
+    Ok((unwrap_key(me, &h.key, context)?, h.by.member_id(), h.roster))
+}
+
 // ---------- signed requests ----------
 
 fn request_message(method: &str, target: &str, time: i64, nonce: &str, body: &[u8]) -> Vec<u8> {
@@ -322,8 +382,10 @@ pub fn invite_hash(secret: &str) -> String {
     hex::encode(sha256(&[b"orbital-team-invite-v1", secret.as_bytes()]))
 }
 
-/// `orbital://join?server=…&team=…&secret=…` for the invitee to open.
-pub fn invite_link(server: &str, team: &str, secret: &str) -> String {
+/// `orbital://join?server=…&team=…&secret=…&by=…` for the invitee to open. `by` is the
+/// inviter's member id: it reaches the invitee outside the team server, so it is what they
+/// check the first team key against.
+pub fn invite_link(server: &str, team: &str, secret: &str, by: &str) -> String {
     let enc = |s: &str| -> String {
         s.bytes()
             .map(|b| {
@@ -335,7 +397,13 @@ pub fn invite_link(server: &str, team: &str, secret: &str) -> String {
             })
             .collect()
     };
-    format!("orbital://join?server={}&team={}&secret={}", enc(server), enc(team), enc(secret))
+    format!(
+        "orbital://join?server={}&team={}&secret={}&by={}",
+        enc(server),
+        enc(team),
+        enc(secret),
+        enc(by)
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -343,12 +411,14 @@ pub struct InviteLink {
     pub server: String,
     pub team: String,
     pub secret: String,
+    /// The inviter's member id.
+    pub by: String,
 }
 
 pub fn parse_invite_link(link: &str) -> Result<InviteLink> {
     let bad = || Error::Invalid("this is not an Orbital team invite link".into());
     let query = link.trim().strip_prefix("orbital://join?").ok_or_else(bad)?;
-    let (mut server, mut team, mut secret) = (None, None, None);
+    let (mut server, mut team, mut secret, mut by) = (None, None, None, None);
     for pair in query.split('&') {
         let (k, v) = pair.split_once('=').ok_or_else(bad)?;
         let v = decode_percent(v).ok_or_else(bad)?;
@@ -356,12 +426,19 @@ pub fn parse_invite_link(link: &str) -> Result<InviteLink> {
             "server" => server = Some(v),
             "team" => team = Some(v),
             "secret" => secret = Some(v),
+            "by" => by = Some(v),
             _ => {}
         }
     }
-    match (server, team, secret) {
-        (Some(server), Some(team), Some(secret)) if !server.is_empty() && !team.is_empty() && !secret.is_empty() => {
-            Ok(InviteLink { server, team, secret })
+    match (server, team, secret, by) {
+        (Some(server), Some(team), Some(secret), Some(by))
+            if !server.is_empty()
+                && !team.is_empty()
+                && !secret.is_empty()
+                && by.len() == 32
+                && by.bytes().all(|b| b.is_ascii_hexdigit()) =>
+        {
+            Ok(InviteLink { server, team, secret, by })
         }
         _ => Err(bad()),
     }
@@ -510,12 +587,35 @@ mod tests {
     }
 
     #[test]
+    fn a_hand_off_names_its_signer_and_breaks_if_anything_is_changed() {
+        let (admin, member) = (Identity::generate(), Identity::generate());
+        let key = TeamKey::generate();
+        let mut roster = Roster::default();
+        roster.admins.insert(admin.public().member_id());
+        let h = hand_over(&admin, &key, &member.public().boxk, "t|1|m", &roster).unwrap();
+        let (got, by, r) = receive(&member, &h, "t|1|m").unwrap();
+        assert_eq!((got, by, &r), (key.clone(), admin.public().member_id(), &roster));
+        assert!(receive(&member, &h, "t|2|m").is_err(), "bound to its epoch");
+        let bare = wrap_key(&key, &member.public().boxk, "t|1|m").unwrap();
+        assert!(receive(&member, &bare, "t|1|m").is_err(), "an unsigned wrap is not a hand-off");
+        let mut json: serde_json::Value = serde_json::from_slice(&B64.decode(&h).unwrap()).unwrap();
+        json["roster"]["admins"] = serde_json::json!(["someone-else"]);
+        let edited = B64.encode(serde_json::to_vec(&json).unwrap());
+        assert!(receive(&member, &edited, "t|1|m").is_err(), "the roster is signed too");
+    }
+
+    #[test]
     fn invite_links_round_trip_and_reject_other_text() {
         let secret = new_invite_secret();
         assert_eq!(secret.len(), 43);
         assert_eq!(invite_hash(&secret), invite_hash(&secret));
         assert_ne!(invite_hash(&secret), invite_hash(&new_invite_secret()));
-        let link = invite_link("https://team.example.com:8443/base", "abc123", &secret);
+        let link = invite_link(
+            "https://team.example.com:8443/base",
+            "abc123",
+            &secret,
+            "0123456789abcdef0123456789abcdef",
+        );
         assert!(
             link.starts_with("orbital://join?server=https%3A%2F%2Fteam.example.com%3A8443%2Fbase&team=abc123&secret="),
             "{link}"
@@ -526,7 +626,8 @@ mod tests {
             InviteLink {
                 server: "https://team.example.com:8443/base".into(),
                 team: "abc123".into(),
-                secret
+                secret,
+                by: "0123456789abcdef0123456789abcdef".into(),
             }
         );
         for bad in [

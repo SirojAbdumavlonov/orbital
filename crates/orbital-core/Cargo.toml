@@ -39,6 +39,7 @@ tokio-util = { version = "0.7", features = ["io"] }
 percent-encoding = "2"
 x509-parser = "0.17"
 base64 = "0.22"
+orbital-team = { path = "../orbital-team", features = ["client"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
@@ -48,3 +49,4 @@ objc2-local-authentication = { version = "0.3", features = ["LAContext", "block2
 
 [dev-dependencies]
 tempfile = "3"
+orbital-team = { path = "../orbital-team", features = ["client", "server"] }
