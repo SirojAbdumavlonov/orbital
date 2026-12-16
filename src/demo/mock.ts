@@ -2083,6 +2083,7 @@ export function install() {
       case "refresh_domain": { const d = demoDomains.find((x) => x.id === args.id); d.found.checkedAt = new Date().toISOString(); return { ...d }; }
       case "open_domain_login": return null;
       case "teams": return demoTeam.in ? [{ id: "demo-team", name: "Platform", server: "https://team.example.com" }] : [];
+      case "team_default_server": return "https://team.example.com";
       case "team_create": case "team_join": demoTeam.in = true; return { id: "demo-team", name: "Platform", server: "https://team.example.com" };
       case "team_sync": return JSON.parse(JSON.stringify({ id: "demo-team", name: "Platform", server: "https://team.example.com", myRole: "owner", pending: false, myFingerprint: "7F3A-92C1-K8QD-5M2X", members: demoTeam.members, items: demoTeam.items, warnings: [] }));
       case "team_accept": {

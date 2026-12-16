@@ -5,10 +5,16 @@
 //!   ORBITAL_TEAM_BIND               address to listen on (default 127.0.0.1:8787)
 //!   ORBITAL_TEAM_BOOTSTRAP_TOKEN    the token that allows creating a team (16+ characters);
 //!                                   if not set, one is made and printed the first time only
+//!   ORBITAL_TEAM_OPEN               set to 1 to let anyone create a team (rate limited, with
+//!                                   per-team limits on members and storage)
 //!
 //! It speaks plain HTTP: put a reverse proxy with TLS in front of it.
 
-use orbital_team::{crypto::random_bytes, server, store::Store};
+use orbital_team::{
+    crypto::random_bytes,
+    server,
+    store::{Limits, Store},
+};
 use std::path::Path;
 
 fn fail(msg: impl std::fmt::Display) -> ! {
@@ -53,7 +59,13 @@ async fn main() {
         "orbital-team-server {} listening on http://{bind} (database {db})",
         env!("CARGO_PKG_VERSION")
     );
-    if let Err(e) = server::serve(listener, server::App::new(store)).await {
+    let app = if setting("ORBITAL_TEAM_OPEN", "") == "1" {
+        println!("Anyone who can reach this server can create a team on it.");
+        server::App::open(store.with_limits(Limits::open()))
+    } else {
+        server::App::new(store)
+    };
+    if let Err(e) = server::serve(listener, app).await {
         fail(e);
     }
 }

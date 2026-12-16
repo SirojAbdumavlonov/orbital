@@ -805,6 +805,23 @@ impl Engine {
     }
 }
 
+/// The team server this build creates teams on: the `ORBITAL_TEAM_URL` build variable.
+/// Empty or unset means none, and the user types an address. Development builds also read
+/// it from the environment they are started in.
+pub fn default_server() -> Option<String> {
+    let run = if cfg!(debug_assertions) {
+        std::env::var("ORBITAL_TEAM_URL").ok()
+    } else {
+        None
+    };
+    pick_server(run.as_deref().or(option_env!("ORBITAL_TEAM_URL")))
+}
+
+fn pick_server(value: Option<&str>) -> Option<String> {
+    let v = value?.trim().trim_end_matches('/');
+    (!v.is_empty()).then(|| v.to_string())
+}
+
 fn role(text: &str) -> Result<Role> {
     Role::parse(text).ok_or_else(|| Error::InvalidInput("that is not a role".into()))
 }
@@ -837,6 +854,16 @@ mod tests {
             "server",
             &serde_json::to_vec(&serde_json::json!({"name": "web", "host": host, "port": 22, "username": user})).unwrap(),
         )
+    }
+
+    #[test]
+    fn an_empty_build_variable_means_no_built_in_server() {
+        assert_eq!(super::pick_server(None), None);
+        assert_eq!(super::pick_server(Some("  ")), None);
+        assert_eq!(
+            super::pick_server(Some("https://team.example.com/")).as_deref(),
+            Some("https://team.example.com")
+        );
     }
 
     #[test]

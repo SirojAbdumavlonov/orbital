@@ -1855,6 +1855,7 @@ export const api = {
   /** `skipChannels`: channels a server's own watcher already sends to (Server alerts). */
   sendAlert: (alert: AlertOut, skipChannels?: string[]) => invoke<SendResult[]>("send_alert", { alert, skipChannels: skipChannels ?? null }),
   teams: () => invoke<TeamSummary[]>("teams"),
+  teamDefaultServer: () => invoke<string | null>("team_default_server"),
   teamCreate: (server: string, setupToken: string, name: string, myName: string) => invoke<TeamSummary>("team_create", { server, setupToken, name, myName }),
   teamJoin: (link: string, myName: string) => invoke<TeamSummary>("team_join", { link, myName }),
   teamSync: (id: string) => invoke<TeamView>("team_sync", { id }),

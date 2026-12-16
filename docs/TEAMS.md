@@ -93,15 +93,67 @@ one team would need merge rules between servers and is not planned.
 ## Hosting
 
 `orbital-team-server` speaks plain HTTP and expects to sit behind a reverse proxy that does TLS
-(Caddy, nginx). The app refuses `http://` team servers except on localhost. Creating a team on a
-server needs the **bootstrap token** printed when the server first starts, so strangers cannot
-create teams on someone else's server.
+(Caddy, nginx). The app refuses `http://` team servers except on localhost.
 
-```
-ORBITAL_TEAM_DB=/var/lib/orbital-team/team.db \
-ORBITAL_TEAM_BIND=127.0.0.1:8787 \
-orbital-team-server
-```
+By default, creating a team needs the **setup token** printed when the server first starts, so
+strangers cannot create teams on someone else's server. With `ORBITAL_TEAM_OPEN=1` anyone can
+create one, within limits: 5 new teams an hour per address and 100 in all, 5,000 teams, and per
+team 50 members, 200 open invites, 5,000 records and 5 MiB. The per-address limit reads
+`X-Forwarded-For` only from a proxy on the same machine.
+
+### On a Linux server
+
+1. Point a DNS record at the server, for example `team-test.example.com`.
+2. Build the program (needs [Rust](https://rustup.rs) and a C compiler), from a checkout of this
+   repository:
+
+   ```sh
+   cargo build --release -p orbital-team --features server --bin orbital-team-server
+   sudo install -m 755 target/release/orbital-team-server /usr/local/bin/
+   ```
+
+3. Save as `/etc/systemd/system/orbital-team.service`:
+
+   ```ini
+   [Unit]
+   Description=Orbital team server
+   After=network.target
+
+   [Service]
+   DynamicUser=yes
+   StateDirectory=orbital-team
+   Environment=ORBITAL_TEAM_DB=/var/lib/orbital-team/team.db
+   Environment=ORBITAL_TEAM_BIND=127.0.0.1:8787
+   Environment=ORBITAL_TEAM_OPEN=1
+   ExecStart=/usr/local/bin/orbital-team-server
+   Restart=on-failure
+
+   [Install]
+   WantedBy=multi-user.target
+   ```
+
+   then `sudo systemctl daemon-reload && sudo systemctl enable --now orbital-team`. The setup
+   token is in `journalctl -u orbital-team` from the first start.
+4. Put TLS in front. With Caddy, in `/etc/caddy/Caddyfile`:
+
+   ```
+   team-test.example.com {
+       reverse_proxy 127.0.0.1:8787
+   }
+   ```
+
+   With nginx, a normal site with a certificate and, in its `location /`:
+   `proxy_pass http://127.0.0.1:8787;`, `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`
+   and `client_max_body_size 16m;`.
+5. Check it: `curl https://team-test.example.com/v1/health` answers `{"ok":true,…}`.
+6. Back up `/var/lib/orbital-team/` regularly.
+
+### Making it the app's default server
+
+The address is the `ORBITAL_TEAM_URL` build variable. For releases, set it as a repository
+variable on GitHub (Settings → Secrets and variables → Actions → Variables). A development build
+reads it from its environment: `ORBITAL_TEAM_URL=https://team-test.example.com npm run tauri dev`.
+Unset, the app asks for an address and a setup token.
 
 ## Built and not built
 
@@ -112,7 +164,7 @@ orbital-team-server
 - Next: the app side (Settings → Team, create/join, sync into the sidebar, members and roles,
   audit viewer), the install script and Docker image, and "remove this person's key from every
   server".
-- Not planned for the first version: sharing passwords or keys, SSO, a hosted service.
+- Not planned for the first version: sharing passwords or keys, SSO.
 
 ## How the app knows whom to trust
 

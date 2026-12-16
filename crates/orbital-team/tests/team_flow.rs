@@ -593,3 +593,80 @@ async fn a_member_slipped_in_by_the_server_does_not_receive_the_next_key() {
     assert_eq!(owner.info().await.unwrap().epoch, 1, "nothing was rotated");
     let _ = ghost;
 }
+
+#[tokio::test]
+async fn an_open_server_lets_anyone_create_a_few_teams() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("team.db")).unwrap();
+    store.set_bootstrap(SETUP).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let app = App::open(store.with_limits(orbital_team::store::Limits::open()));
+    tokio::spawn(async move { server::serve(listener, app).await.unwrap() });
+
+    for _ in 0..server::OPEN_PER_ADDRESS {
+        create_team(&url, "", "Platform", "Olga", Identity::generate()).await.unwrap();
+    }
+    let e = create_team(&url, "", "Platform", "Olga", Identity::generate()).await.err().unwrap();
+    assert_eq!(code(e), (409, "slow_down".to_string()));
+    // A wrong token is still refused, and the right one is not rate limited.
+    let e = create_team(&url, "not-the-setup-token", "Platform", "Olga", Identity::generate())
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(code(e).0, 403);
+    create_team(&url, SETUP, "Platform", "Olga", Identity::generate()).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_team_cannot_take_more_than_its_share_of_the_server() {
+    use orbital_team::store::Limits;
+    let dir = tempfile::tempdir().unwrap();
+    let limits = Limits {
+        teams: 1,
+        team_bytes: 2000,
+        record_rows: 2,
+        invites: 1,
+        ..Limits::open()
+    };
+    let store = Store::open(&dir.path().join("team.db")).unwrap().with_limits(limits);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let app = App::open(store);
+    tokio::spawn(async move { server::serve(listener, app).await.unwrap() });
+
+    let (owner, _, _) = create_team(&url, "", "Platform", "Olga", Identity::generate()).await.unwrap();
+    let e = create_team(&url, "", "Second", "Olga", Identity::generate()).await.err().unwrap();
+    assert_eq!(code(e), (409, "server_full".to_string()));
+
+    owner.create_invite(Role::Member, "one", 3600).await.unwrap();
+    let e = owner.create_invite(Role::Member, "two", 3600).await.err().unwrap();
+    assert_eq!(code(e), (409, "team_full".to_string()));
+
+    let store = Store::open(&dir.path().join("team.db")).unwrap().with_limits(limits);
+    let who = store.member(&owner.team, &owner.member).unwrap();
+    let put = |id: &str, base_rev: i64, bytes: usize, deleted: bool| {
+        let blob = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, vec![7u8; bytes]);
+        let p = RecordPut {
+            kind: "server".into(),
+            base_rev,
+            epoch: 1,
+            blob,
+            deleted,
+        };
+        store.put_record(&who, id, &p, 1)
+    };
+    put("a", 0, 600, false).unwrap();
+    assert!(put("b", 0, 3000, false).is_err(), "over the space a team gets");
+    put("b", 0, 300, false).unwrap();
+    assert!(put("c", 0, 10, false).is_err(), "over the number of records");
+    put("a", 1, 0, true).unwrap();
+    let batch = AuditBatch {
+        epoch: 1,
+        events: vec![AuditEventIn {
+            seq: 1,
+            blob: base64::Engine::encode(&base64::engine::general_purpose::STANDARD, vec![7u8; 3000]),
+        }],
+    };
+    assert!(store.push_audit(&who, &batch, 1).is_err(), "the audit log counts too");
+}

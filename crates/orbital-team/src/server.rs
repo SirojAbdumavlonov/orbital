@@ -9,7 +9,7 @@ use crate::proto::*;
 use crate::store::{Fail, Me, Store};
 use axum::{
     body::Bytes,
-    extract::{Path, Query, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State},
     http::{header, HeaderMap, Method, StatusCode, Uri},
     response::{IntoResponse, Response},
     routing::{delete, get, post, put},
@@ -17,25 +17,68 @@ use axum::{
 };
 use serde::{de::DeserializeOwned, Serialize};
 use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// How far a request's time may differ from the server's clock.
 pub const CLOCK_SKEW_SECS: i64 = 300;
 
+/// How many teams may be created without the setup token, per hour.
+pub const OPEN_PER_ADDRESS: usize = 5;
+pub const OPEN_PER_HOUR: usize = 100;
+
 pub struct App {
     pub store: Store,
     /// Signatures seen recently, with the time they were made.
     seen: Mutex<HashMap<String, i64>>,
+    /// `Some` when anyone may create a team: who did in the last hour, and when.
+    open: Option<Mutex<Vec<(IpAddr, i64)>>>,
 }
 
 impl App {
+    /// Only someone with the setup token can create a team.
     pub fn new(store: Store) -> Arc<App> {
         Arc::new(App {
             store,
             seen: Mutex::new(HashMap::new()),
+            open: None,
         })
     }
+
+    /// Anyone can create a team, a few per hour. Give the store `Limits::open()` too.
+    pub fn open(store: Store) -> Arc<App> {
+        Arc::new(App {
+            store,
+            seen: Mutex::new(HashMap::new()),
+            open: Some(Mutex::new(Vec::new())),
+        })
+    }
+}
+
+/// The caller's address. A proxy on this machine says who it forwards for; nobody else is believed.
+fn caller(peer: IpAddr, headers: &HeaderMap) -> IpAddr {
+    if !peer.is_loopback() {
+        return peer;
+    }
+    headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .next_back()
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.rsplit(',').next())
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(peer)
+}
+
+fn take_open_slot(made: &Mutex<Vec<(IpAddr, i64)>>, from: IpAddr, t: i64) -> bool {
+    let mut made = made.lock().unwrap_or_else(|e| e.into_inner());
+    made.retain(|(_, at)| t - at < 3600);
+    if made.len() >= OPEN_PER_HOUR || made.iter().filter(|(ip, _)| *ip == from).count() >= OPEN_PER_ADDRESS {
+        return false;
+    }
+    made.push((from, t));
+    true
 }
 
 pub fn now() -> i64 {
@@ -140,7 +183,11 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/teams/{team}/members/{member}/key", put(approve))
         .route("/v1/teams/{team}/members/{member}/role", put(set_role))
         .route("/v1/teams/{team}/members/{member}", delete(remove))
-        .route("/v1/teams/{team}/rotate", post(rotate))
+        // A new key comes with every record sealed again, so this body is the large one.
+        .route(
+            "/v1/teams/{team}/rotate",
+            post(rotate).layer(DefaultBodyLimit::max(16 * 1024 * 1024)),
+        )
         .route("/v1/teams/{team}/records", get(changes))
         .route("/v1/teams/{team}/records/{id}", put(put_record))
         .route("/v1/teams/{team}/audit", post(push_audit).get(list_audit))
@@ -151,14 +198,27 @@ async fn health() -> Res {
     ok(serde_json::json!({ "ok": true, "version": env!("CARGO_PKG_VERSION") }))
 }
 
-async fn create_team(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes) -> Res {
+async fn create_team(State(app): State<Arc<App>>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, body: Bytes) -> Res {
     let token = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
         .unwrap_or("");
-    if !app.store.check_bootstrap(token)? {
-        return Err(Fail::Forbidden("creating a team here needs this server's setup token".into()));
+    match &app.open {
+        Some(made) if token.trim().is_empty() => {
+            if !take_open_slot(made, caller(peer.ip(), &headers), now()) {
+                return Err(Fail::Conflict {
+                    code: "slow_down",
+                    message: "too many teams were created here in the last hour; try again later".into(),
+                    current: None,
+                });
+            }
+        }
+        _ => {
+            if !app.store.check_bootstrap(token)? {
+                return Err(Fail::Forbidden("creating a team here needs this server's setup token".into()));
+            }
+        }
     }
     ok(app.store.create_team(&parse(&body)?, now())?)
 }
@@ -295,5 +355,35 @@ async fn list_audit(
 
 /// Serves the API on `listener` until the program ends.
 pub async fn serve(listener: tokio::net::TcpListener, app: Arc<App>) -> std::io::Result<()> {
-    axum::serve(listener, router(app)).await
+    axum::serve(listener, router(app).into_make_service_with_connect_info::<SocketAddr>()).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_local_proxy_may_say_who_is_calling() {
+        let mut h = HeaderMap::new();
+        h.insert("x-forwarded-for", "198.51.100.9, 203.0.113.7".parse().unwrap());
+        let local: IpAddr = "127.0.0.1".parse().unwrap();
+        let direct: IpAddr = "203.0.113.50".parse().unwrap();
+        assert_eq!(caller(local, &h), "203.0.113.7".parse::<IpAddr>().unwrap());
+        assert_eq!(caller(direct, &h), direct);
+        assert_eq!(caller(local, &HeaderMap::new()), local);
+    }
+
+    #[test]
+    fn open_creation_is_limited_per_address_and_per_hour() {
+        let made = Mutex::new(Vec::new());
+        let a: IpAddr = "203.0.113.1".parse().unwrap();
+        for _ in 0..OPEN_PER_ADDRESS {
+            assert!(take_open_slot(&made, a, 1000));
+        }
+        assert!(!take_open_slot(&made, a, 1000));
+        assert!(take_open_slot(&made, "203.0.113.2".parse().unwrap(), 1000));
+        assert!(take_open_slot(&made, a, 1000 + 3600));
+        let many = Mutex::new((0..OPEN_PER_HOUR).map(|i| (IpAddr::from([10, 0, 0, i as u8]), 1000)).collect());
+        assert!(!take_open_slot(&many, a, 1000));
+    }
 }

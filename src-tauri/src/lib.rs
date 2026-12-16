@@ -303,6 +303,7 @@ pub fn run() {
             commands::refresh_domain,
             commands::open_domain_login,
             commands::teams,
+            commands::team_default_server,
             commands::team_create,
             commands::team_join,
             commands::team_sync,

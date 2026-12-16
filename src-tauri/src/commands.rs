@@ -1351,6 +1351,11 @@ pub async fn send_alert(
 use orbital_core::engine::{TeamInviteRow, TeamSummary, TeamView};
 
 #[tauri::command]
+pub fn team_default_server() -> Option<String> {
+    orbital_core::engine::team_default_server()
+}
+
+#[tauri::command]
 pub fn teams(engine: Eng) -> R<Vec<TeamSummary>> {
     engine.team_list()
 }

@@ -13,6 +13,9 @@ export function TeamsView() {
   const [teams, setTeams] = useState<TeamSummary[] | null>(null);
   const [selId, setSelId] = useKept<string | null>("teams:sel", null);
   const [dialog, setDialog] = useState<"create" | "join" | null>(null);
+  // The server this build creates teams on; null = the user types their own.
+  const [builtIn, setBuiltIn] = useState<string | null>(null);
+  useEffect(() => { api.teamDefaultServer().then(setBuiltIn).catch(() => {}); }, []);
   const load = useCallback(() => api.teams().then((l) => { setTeams(l); return l; }).catch(() => { setTeams([]); return [] as TeamSummary[]; }), []);
   useEffect(() => { void load(); }, [load]);
   const sel = teams?.find((t) => t.id === selId) ?? teams?.[0] ?? null;
@@ -36,7 +39,7 @@ export function TeamsView() {
           <div className="empty"><div>
             <h3>Work on the same servers</h3>
             <p>Share server addresses and snippets with your team, encrypted before they leave this computer. Passwords and SSH keys are never shared: everyone signs in as themselves.</p>
-            <p className="faint">A team lives on a team server you run yourself. If a teammate already set one up, ask them for an invite link.</p>
+            <p className="faint">{builtIn ? "If a teammate already made a team, ask them for an invite link." : "A team lives on a team server you run yourself. If a teammate already set one up, ask them for an invite link."}</p>
             <div className="row" style={{ justifyContent: "center", gap: 8, marginTop: 14 }}>
               <button className="btn primary" onClick={() => setDialog("join")}>Join with an invite link</button>
               <button className="btn" onClick={() => setDialog("create")}>Create a team</button>
@@ -44,22 +47,24 @@ export function TeamsView() {
           </div></div>
         ) : <div />}
       </div>
-      {dialog === "create" && <CreateDialog onClose={() => setDialog(null)} onDone={added} />}
+      {dialog === "create" && <CreateDialog builtIn={builtIn} onClose={() => setDialog(null)} onDone={added} />}
       {dialog === "join" && <JoinDialog onClose={() => setDialog(null)} onDone={added} />}
     </div>
   );
 }
 
-function CreateDialog({ onClose, onDone }: { onClose: () => void; onDone: (t: TeamSummary) => void }) {
+function CreateDialog({ builtIn, onClose, onDone }: { builtIn: string | null; onClose: () => void; onDone: (t: TeamSummary) => void }) {
   const [f, setF] = useState({ server: "", token: "", name: "", me: "" });
+  const [ownServer, setOwnServer] = useState(false);
+  const own = !builtIn || ownServer;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const ready = Object.values(f).every((v) => v.trim());
+  const ready = !!f.name.trim() && !!f.me.trim() && (!own || (!!f.server.trim() && !!f.token.trim()));
   async function go() {
     if (!ready || busy) return;
     setBusy(true);
     setError(null);
-    try { onDone(await api.teamCreate(f.server, f.token, f.name, f.me)); } catch (e) { setError(why(e)); setBusy(false); }
+    try { onDone(await api.teamCreate(own ? f.server : builtIn!, own ? f.token : "", f.name, f.me)); } catch (e) { setError(why(e)); setBusy(false); }
   }
   const field = (k: keyof typeof f, label: string, placeholder: string, hint?: string, type = "text") => (
     <label className="field"><span>{label}</span>
@@ -71,10 +76,11 @@ function CreateDialog({ onClose, onDone }: { onClose: () => void; onDone: (t: Te
     <Modal title="Create a team" subtitle="You will be its owner, and can invite people once it exists." onClose={onClose} keepOnOutsideClick
       footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={!ready || busy} onClick={go}>{busy ? "Creating…" : "Create team"}</button></>}>
       <div className="form">
-        {field("server", "Team server address", "https://team.example.com", "Where orbital-team-server is running. It needs https, except on this computer (http://127.0.0.1:8787).")}
-        {field("token", "Setup token", "", "The server printed it the first time it started.", "password")}
         {field("name", "Team name", "Platform")}
         {field("me", "Your name, as teammates will see it", "")}
+        {own && field("server", "Team server address", "https://team.example.com", "Where orbital-team-server is running. It needs https, except on this computer (http://127.0.0.1:8787).")}
+        {own && field("token", "Setup token", "", "The server printed it the first time it started.", "password")}
+        {builtIn && <div><button type="button" className="link-btn" onClick={() => { setOwnServer(!ownServer); setError(null); }}>{ownServer ? "Use Orbital's team server" : "Use my own server"}</button></div>}
         {error && <div className="notice bad-text" style={{ margin: 0 }}>{error}</div>}
       </div>
     </Modal>

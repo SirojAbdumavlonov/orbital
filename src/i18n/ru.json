@@ -4626,5 +4626,8 @@
  "For a server: its name, address, port and user name. For a snippet: its name, description and command. Never passwords or keys.": "У сервера: название, адрес, порт и имя пользователя. У сниппета: название, описание и команда. Пароли и ключи никогда.",
  "Sharing…": "Отправляем…",
  "Share": "Поделиться",
- "Everything you have saved is already shared with this team.": "Всё сохранённое уже расшарено с этой командой."
+ "Everything you have saved is already shared with this team.": "Всё сохранённое уже расшарено с этой командой.",
+ "If a teammate already made a team, ask them for an invite link.": "Если коллега уже создал команду, попросите у него ссылку-приглашение.",
+ "Use Orbital's team server": "Использовать сервер команд Orbital",
+ "Use my own server": "Использовать свой сервер"
 }

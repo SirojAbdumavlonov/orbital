@@ -4626,5 +4626,8 @@
  "For a server: its name, address, port and user name. For a snippet: its name, description and command. Never passwords or keys.": "Server uchun: nomi, manzili, porti va foydalanuvchi nomi. Snippet uchun: nomi, tavsifi va buyrug‘i. Parol va kalitlar hech qachon.",
  "Sharing…": "Ulashilmoqda…",
  "Share": "Ulashish",
- "Everything you have saved is already shared with this team.": "Saqlagan hamma narsangiz bu jamoa bilan allaqachon ulashilgan."
+ "Everything you have saved is already shared with this team.": "Saqlagan hamma narsangiz bu jamoa bilan allaqachon ulashilgan.",
+ "If a teammate already made a team, ask them for an invite link.": "Agar hamkasbingiz jamoa yaratgan bo‘lsa, undan taklif havolasini so‘rang.",
+ "Use Orbital's team server": "Orbital jamoa serveridan foydalanish",
+ "Use my own server": "O‘z serverimdan foydalanish"
 }

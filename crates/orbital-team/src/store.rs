@@ -54,8 +54,67 @@ pub struct Me {
     pub sign_pub: [u8; 32],
 }
 
+/// How much one server, and one team on it, may hold.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    pub teams: i64,
+    pub members: i64,
+    /// Record ids a team may ever use, deleted ones included.
+    pub record_rows: i64,
+    /// Invites a team may have at once.
+    pub invites: i64,
+    /// Stored record and audit blobs of one team, in bytes.
+    pub team_bytes: i64,
+}
+
+impl Default for Limits {
+    /// A server only its owner can create teams on.
+    fn default() -> Limits {
+        Limits {
+            teams: i64::MAX,
+            members: MAX_MEMBERS,
+            record_rows: i64::MAX,
+            invites: i64::MAX,
+            team_bytes: i64::MAX,
+        }
+    }
+}
+
+impl Limits {
+    /// A server where anyone can create a team.
+    pub fn open() -> Limits {
+        Limits {
+            teams: 5000,
+            members: 50,
+            record_rows: 5000,
+            invites: 200,
+            team_bytes: 5 * 1024 * 1024,
+        }
+    }
+}
+
+fn check_team_bytes(tx: &Transaction, team: &str, limit: i64) -> R<()> {
+    if limit == i64::MAX {
+        return Ok(());
+    }
+    let used: i64 = tx.query_row(
+        "SELECT (SELECT COALESCE(SUM(LENGTH(blob)), 0) FROM records WHERE team_id = ?1) + (SELECT COALESCE(SUM(LENGTH(blob)), 0) FROM audit WHERE team_id = ?1)",
+        [team],
+        |r| r.get(0),
+    )?;
+    if used > limit {
+        return Err(Fail::Conflict {
+            code: "team_full",
+            message: "this team has used all the space this server gives a team".into(),
+            current: None,
+        });
+    }
+    Ok(())
+}
+
 pub struct Store {
     conn: Mutex<Connection>,
+    limits: Limits,
 }
 
 const SCHEMA: &str = "
@@ -229,7 +288,15 @@ impl Store {
         let _ = conn.pragma_update(None, "journal_mode", "WAL");
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.execute_batch(SCHEMA)?;
-        Ok(Store { conn: Mutex::new(conn) })
+        Ok(Store {
+            conn: Mutex::new(conn),
+            limits: Limits::default(),
+        })
+    }
+
+    pub fn with_limits(mut self, limits: Limits) -> Store {
+        self.limits = limits;
+        self
     }
 
     fn lock(&self) -> MutexGuard<'_, Connection> {
@@ -283,6 +350,14 @@ impl Store {
             return Err(Fail::Conflict {
                 code: "exists",
                 message: "a team with this id already exists".into(),
+                current: None,
+            });
+        }
+        let teams: i64 = tx.query_row("SELECT COUNT(*) FROM teams", [], |r| r.get(0))?;
+        if teams >= self.limits.teams {
+            return Err(Fail::Conflict {
+                code: "server_full",
+                message: "this team server isn't taking new teams right now".into(),
                 current: None,
             });
         }
@@ -397,6 +472,22 @@ impl Store {
             return Err(Fail::Invalid("an invite must expire within the next 30 days".into()));
         }
         let id = hex_id(8);
+        {
+            let conn = self.lock();
+            // Used and expired ones make room by themselves.
+            conn.execute(
+                "DELETE FROM invites WHERE team_id = ?1 AND (used_by IS NOT NULL OR expires_at <= ?2)",
+                params![me.team, now],
+            )?;
+            let count: i64 = conn.query_row("SELECT COUNT(*) FROM invites WHERE team_id = ?1", [&me.team], |r| r.get(0))?;
+            if count >= self.limits.invites {
+                return Err(Fail::Conflict {
+                    code: "team_full",
+                    message: "this team has too many open invites; withdraw some first".into(),
+                    current: None,
+                });
+            }
+        }
         let r = self.lock().execute(
             "INSERT INTO invites (id, team_id, secret_hash, role, label, expires_at, created_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
@@ -495,10 +586,10 @@ impl Store {
             [team],
             |r| r.get(0),
         )?;
-        if count >= MAX_MEMBERS {
+        if count >= self.limits.members {
             return Err(Fail::Conflict {
                 code: "team_full",
-                message: format!("a team can have at most {MAX_MEMBERS} members"),
+                message: format!("a team can have at most {} members", self.limits.members),
                 current: None,
             });
         }
@@ -722,6 +813,16 @@ impl Store {
             Some(cur) if cur.kind != p.kind => return Err(Fail::Invalid("a record's kind cannot change".into())),
             _ => {}
         }
+        if current.is_none() {
+            let rows: i64 = tx.query_row("SELECT COUNT(*) FROM records WHERE team_id = ?1", [&me.team], |r| r.get(0))?;
+            if rows >= self.limits.record_rows {
+                return Err(Fail::Conflict {
+                    code: "team_full",
+                    message: format!("a team can keep at most {} records", self.limits.record_rows),
+                    current: None,
+                });
+            }
+        }
         if current.as_ref().is_none_or(|c| c.deleted) && !p.deleted {
             let live: i64 = tx.query_row("SELECT COUNT(*) FROM records WHERE team_id = ?1 AND deleted = 0", [&me.team], |r| {
                 r.get(0)
@@ -751,6 +852,10 @@ impl Store {
              ON CONFLICT(team_id, id) DO UPDATE SET rev = ?4, epoch = ?5, blob = ?6, deleted = ?7, updated_by = ?8, updated_at = ?9, seq = ?10",
             params![me.team, rec.id, rec.kind, rec.rev, rec.epoch, rec.blob, rec.deleted as i64, rec.updated_by, rec.updated_at, rec.seq],
         )?;
+        // A full team can still delete things.
+        if !rec.deleted {
+            check_team_bytes(&tx, &me.team, self.limits.team_bytes)?;
+        }
         tx.commit()?;
         Ok(rec)
     }
@@ -800,6 +905,7 @@ impl Store {
                 params![me.team, me.id, e.seq, epoch, e.blob, now],
             )?;
         }
+        check_team_bytes(&tx, &me.team, self.limits.team_bytes)?;
         tx.commit()?;
         Ok(AuditAccepted { accepted })
     }
