@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 
 pub const WATCH_PY: &str = include_str!("watch/orbital_watch.py");
 /// Kept equal to `VERSION` in the script.
-pub const VERSION: &str = "1.5.0";
+pub const VERSION: &str = "1.5.1";
 /// Minutes between checks that can be chosen.
 pub const INTERVALS: [u32; 5] = [1, 2, 5, 10, 15];
 
@@ -464,6 +464,8 @@ pub struct WatchStatus {
     pub channel: Option<String>,
     /// The Telegram channel (Settings → Notifications) it was set up with.
     pub channel_id: Option<String>,
+    /// The Telegram chat it messages (watchers before 1.5.1 don't say).
+    pub chat_id: Option<String>,
     pub checks: Option<WatchChecks>,
     pub thresholds: Option<WatchThresholds>,
     /// Minutes between checks.
@@ -524,6 +526,7 @@ pub fn parse_status(out: &str) -> WatchStatus {
             st.server = s("server");
             st.channel = s("channel");
             st.channel_id = s("channelId");
+            st.chat_id = s("chatId").filter(|c| !c.is_empty());
             st.config_error = s("configError");
             st.daily = s("daily");
             st.ignore = v
@@ -587,8 +590,49 @@ pub fn parse_status(out: &str) -> WatchStatus {
         }
         None => {}
     }
-    st.update_available = st.installed && st.version.as_deref() != Some(VERSION);
+    st.update_available = st.installed && version_older(st.version.as_deref(), VERSION);
     st
+}
+
+/// Whether a script a server runs is older than this Orbital's. A newer one
+/// (installed by a newer Orbital on another computer) is never replaced; one
+/// that doesn't say its version is older than any that does.
+pub fn version_older(found: Option<&str>, ours: &str) -> bool {
+    let parts = |v: &str| v.split('.').map(|p| p.parse::<u64>().ok()).collect::<Option<Vec<_>>>();
+    match (found.and_then(parts), parts(ours)) {
+        (Some(a), Some(b)) => a < b,
+        _ => true,
+    }
+}
+
+/// Changes what's watched and how, in the config already on the server: the
+/// bot token and the chat stay where they are and never leave it. For saving
+/// the settings from a computer that doesn't have this bot.
+pub const MERGE_CONFIG: &str = r#"umask 077 && python3 -c '
+import json, os, sys
+p = "/etc/orbital-watch/config.json"
+c = json.load(open(p))
+c.update(json.load(sys.stdin))
+with open(p + ".new", "w") as f:
+    json.dump(c, f)
+os.chmod(p + ".new", 0o600)
+os.rename(p + ".new", p)
+'"#;
+
+/// What [`MERGE_CONFIG`] takes on stdin.
+pub fn settings_patch(setup: &WatchSetup) -> Result<String> {
+    validate(setup)?;
+    let t = &setup.thresholds;
+    Ok(serde_json::json!({
+        "checks": setup.checks,
+        "interval": setup.interval,
+        "thresholds": {
+            "diskWarn": t.disk_warn, "diskBad": t.disk_bad,
+            "memWarn": t.mem_warn, "memBad": t.mem_bad,
+            "loadWarn": t.load_warn, "loadBad": t.load_bad,
+        },
+    })
+    .to_string())
 }
 
 /// The Activity log line for an update made because Orbital itself was updated.
@@ -678,6 +722,9 @@ mod tests {
     #[test]
     fn version_matches_the_script() {
         assert!(WATCH_PY.contains(&format!("VERSION = \"{VERSION}\"")));
+        assert!(version_older(None, "1.5.1") && version_older(Some("unknown"), "1.5.1"));
+        assert!(version_older(Some("1.5.0"), "1.5.1") && version_older(Some("1.9.0"), "1.10.0"));
+        assert!(!version_older(Some("1.5.1"), "1.5.1") && !version_older(Some("1.6.0"), "1.5.1"));
     }
 
     /// Every long-running service in Orbital's "+" menu is watched when it should run but doesn't.
@@ -811,13 +858,43 @@ mod tests {
         assert_eq!(server_name(&"x".repeat(100)).len(), 60);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn settings_from_another_computer_keep_the_bot() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        std::fs::write(&path, r#"{"token": "keep-me", "chat_id": "42", "channel_id": "a", "interval": 1}"#).unwrap();
+        let script = MERGE_CONFIG.replace("/etc/orbital-watch/config.json", path.to_str().unwrap());
+        let mut child = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(script)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let setup = WatchSetup {
+            channel_id: "a".into(),
+            checks: WatchChecks::default(),
+            thresholds: WatchThresholds::default(),
+            interval: 10,
+        };
+        let patch = settings_patch(&setup).unwrap();
+        child.stdin.take().unwrap().write_all(patch.as_bytes()).unwrap();
+        assert!(child.wait().unwrap().success());
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(v["token"], "keep-me");
+        assert_eq!(v["chat_id"], "42");
+        assert_eq!(v["interval"], 10);
+        assert_eq!(v["checks"]["disk"], true);
+    }
+
     #[test]
     fn parses_status() {
         let out = r#"@@installed
 @@scheduler systemd
 @@active active
 @@result success
-@@json {"version": "1.5.0", "interval": 5, "server": "web-1", "channel": "My phone", "channelId": "c1", "checks": {"disk": true, "memory": true, "load": false, "services": true, "containers": true, "restart": true, "certificates": true}, "thresholds": {"diskWarn": 85, "diskBad": 95, "memWarn": 90, "memBad": 95, "loadWarn": 1.2, "loadBad": 2.0}, "ignore": ["cert:old.example.com"], "daily": "09:00", "delivery": {"state": "stopped", "reason": "blocked", "words": "the bot was blocked in Telegram", "since": 1800000000.0}, "outbox": 0, "held": 0, "dropped": 2, "lastRun": 1800000100.0, "lastSent": null, "checkErrors": {"container": "docker: Cannot connect to the Docker daemon"}, "problems": [{"key": "disk:/", "level": "bad", "text": "Disk / is 97% full", "alerted": true}], "now": 1800000130.0}
+@@json {"version": "1.5.1", "chatId": "-100123", "interval": 5, "server": "web-1", "channel": "My phone", "channelId": "c1", "checks": {"disk": true, "memory": true, "load": false, "services": true, "containers": true, "restart": true, "certificates": true}, "thresholds": {"diskWarn": 85, "diskBad": 95, "memWarn": 90, "memBad": 95, "loadWarn": 1.2, "loadBad": 2.0}, "ignore": ["cert:old.example.com"], "daily": "09:00", "delivery": {"state": "stopped", "reason": "blocked", "words": "the bot was blocked in Telegram", "since": 1800000000.0}, "outbox": 0, "held": 0, "dropped": 2, "lastRun": 1800000100.0, "lastSent": null, "checkErrors": {"container": "docker: Cannot connect to the Docker daemon"}, "problems": [{"key": "disk:/", "level": "bad", "text": "Disk / is 97% full", "alerted": true}], "now": 1800000130.0}
 @@log {"time": "2026-12-02T10:00:00", "event": "stopped", "reason": "blocked"}
 "#;
         let st = parse_status(out);
@@ -831,6 +908,7 @@ mod tests {
         assert!(schedule_script(1).contains("\\n* * * * * root"), "{}", schedule_script(1));
         assert!(schedule_script(7).contains("OnUnitActiveSec=300"), "only the offered intervals");
         assert_eq!(st.channel_id.as_deref(), Some("c1"));
+        assert_eq!(st.chat_id.as_deref(), Some("-100123"));
         assert!(!st.checks.unwrap().load);
         assert_eq!(st.thresholds.unwrap().disk_bad, 95.0);
         assert_eq!(st.problems[0].text, "Disk / is 97% full");

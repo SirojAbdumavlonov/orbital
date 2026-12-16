@@ -3898,16 +3898,23 @@ impl Engine {
             .map_err(|e| self.refused_as(&s, Category::Command, "agent.install", "AI agent", e))?
             .bot;
         let target = format!("@{bot}");
+        // Never put an older agent over one a newer Orbital installed.
+        let newer = s
+            .agent_status()
+            .await
+            .is_ok_and(|st| st.installed && st.version.is_some() && !st.update_available && st.version.as_deref() != Some(a::VERSION));
         let long = std::time::Duration::from_secs(900);
         let short = std::time::Duration::from_secs(60);
         progress::step("Setting up the agent on the server (the first time takes a minute or two) …");
         self.system_exec_quiet(&s, "agent.prepare", &target, a::PREPARE_SCRIPT, long)
             .await?
             .check()?;
-        progress::step("Installing the agent …");
-        self.system_exec_with(&s, "agent.upload", &target, a::WRITE_AGENT, Some(a::AGENT_PY.as_bytes()), short)
-            .await?
-            .check()?;
+        if !newer {
+            progress::step("Installing the agent …");
+            self.system_exec_with(&s, "agent.upload", &target, a::WRITE_AGENT, Some(a::AGENT_PY.as_bytes()), short)
+                .await?
+                .check()?;
+        }
         progress::step("Saving your settings …");
         let config = a::config_json(setup, &bot, &s.profile.name)?;
         self.system_exec_with(&s, "agent.configure", &target, a::WRITE_CONFIG, Some(config.as_bytes()), short)
@@ -3955,6 +3962,10 @@ impl Engine {
     pub async fn agent_update(&self, sid: &str) -> Result<()> {
         use crate::agent as a;
         let s = self.session(sid).await?;
+        let st = s.agent_status().await?;
+        if st.installed && st.version.is_some() && !st.update_available && st.version.as_deref() != Some(a::VERSION) {
+            return Ok(()); // newer than this Orbital's: leave it
+        }
         progress::step("Updating the agent …");
         self.system_exec_quiet(
             &s,

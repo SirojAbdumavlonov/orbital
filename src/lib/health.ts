@@ -286,7 +286,7 @@ export function checkAlerts() {
     for (const m of messages) {
       // Also to Telegram, email or the AI agent, when set up (Settings → Notifications),
       // but not to the chat this server's own watcher already messages (Server alerts).
-      void api.sendAlert({ kind: "health", level: m.kind, title: m.title, body: m.body }, skipFor(profileId)).catch(() => {});
+      void skipFor(profileId).then((skip) => api.sendAlert({ kind: "health", level: m.kind, title: m.title, body: m.body }, skip)).catch(() => {});
       st.toast({ kind: m.kind === "bad" ? "error" : m.kind === "warn" ? "info" : "success", title: m.title, body: m.body, action: { label: "Show", run: () => showServer(profileId) } });
       if (document.visibilityState !== "visible" || !document.hasFocus()) void api.notify(m.title, m.body).catch(() => {});
     }

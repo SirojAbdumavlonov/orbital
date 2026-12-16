@@ -475,7 +475,7 @@ const stopped = new Set<number>();
 const demoWatch: Record<string, any> = {};
 const nowS = () => Date.now() / 1000;
 const watchLine = (event: string, extra: any = {}, agoS = 0) => JSON.stringify({ time: new Date(Date.now() - agoS * 1000).toISOString().slice(0, 19), event, ...extra });
-const DEMO_WATCHER = "1.5.0";
+const DEMO_WATCHER = "1.5.1";
 /** An Activity line for the alert script's update after an Orbital update. */
 function demoAuditNote(profileId: string, note: string, outcome: string) {
   const p = profiles.find((x) => x.id === profileId);

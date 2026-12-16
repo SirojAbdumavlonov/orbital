@@ -2485,6 +2485,40 @@ async fn server_alerts_install_check_and_remove() {
     let st = engine.watch_set_daily(&s.id, None).await.unwrap();
     assert!(st.daily.is_none());
 
+    // From a computer that doesn't have this channel: the settings are saved
+    // and the bot on the server stays as it is.
+    let other = self::engine();
+    other.set_telegram_base("http://127.0.0.1:9");
+    let s2 = sudo_session(&other, &e).await;
+    let remote = w::WatchSetup {
+        interval: 2,
+        ..setup.clone()
+    };
+    let st = other.watch_install(&s2.id, &remote).await.unwrap().status;
+    assert_eq!(st.interval, 2);
+    assert_eq!(st.channel.as_deref(), Some("Phone"));
+    assert_eq!(st.chat_id.as_deref(), Some("100200300"));
+    root("grep -q fakefake /etc/orbital-watch/config.json".into()).await;
+    let unknown = w::WatchSetup {
+        channel_id: "not-the-one-there".into(),
+        ..remote
+    };
+    assert!(other.watch_install(&s2.id, &unknown).await.is_err());
+
+    // A newer watcher, from a newer Orbital elsewhere, is left alone.
+    root(format!(
+        "sed -i 's/^VERSION = \"{}\"/VERSION = \"99.0.0\"/' /opt/orbital-watch/watch.py",
+        w::VERSION
+    ))
+    .await;
+    assert!(!engine.watch_status(&s.id).await.unwrap().update_available);
+    assert_eq!(engine.watch_update(&s.id).await.unwrap().version.as_deref(), Some("99.0.0"));
+    root(format!(
+        "sed -i 's/^VERSION = \"99.0.0\"/VERSION = \"{}\"/' /opt/orbital-watch/watch.py",
+        w::VERSION
+    ))
+    .await;
+
     // New limits reach the installed watcher without reinstalling it.
     let mut limits = setup.thresholds;
     limits.disk_warn = 70.0;

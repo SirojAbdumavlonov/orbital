@@ -3158,7 +3158,7 @@
  "This token can't see any domains.": "Bu token birorta domenni koʻrmaydi.",
  "{0} Connect Cloudflare": "{0} Cloudflare ulash",
  "Connected {0}": "{0} ulandi",
- "Connect Cloudflare": "Cloudflare ulash",
+ "Connect Cloudflare": "Cloudflare’ni ulash",
  "Manage the DNS records of your domains on Cloudflare from Orbital.": "Cloudflaredagi domenlaringiz DNS yozuvlarini Orbitaldan boshqaring.",
  "Checking the token…": "Token tekshirilmoqda…",
  "Open {0} and click {1}.": "{0} ni ochib {1} ni bosing.",
@@ -3171,7 +3171,7 @@
  "Asks public DNS resolvers what they answer for a name, the same answer browsers and Let's Encrypt get. Works for domains at any provider: add the record there, then check it here until it shows up.": "Ochiq DNS rezolverlardan nom boʻyicha javobni soʻraydi — brauzer va Let's Encrypt oladigan javob. Istalgan provayderdagi domen uchun ishlaydi: yozuvni u yerda qoʻshib, paydo boʻlguncha shu yerda tekshiring.",
  "Should answer (optional)": "Qanday javob kerak (ixtiyoriy)",
  "Your servers:": "Serverlaringiz:",
- "Domains on Cloudflare?": "Domenlaringiz Cloudflaredami?",
+ "Domains on Cloudflare?": "Domenlar Cloudflare’dami?",
  "Connect your account to add and change records here, then watch them go live.": "Hisobingizni ulang: yozuvlarni shu yerda qoʻshib oʻzgartiring va ularning ishga tushishini kuzating.",
  "any answer": "istalgan javob",
  "Live: every resolver answers correctly": "Ishlayapti: barcha rezolverlar toʻgʻri javob beryapti",
@@ -4527,9 +4527,7 @@
  "↑ Sent {0}": "↑ Yuborildi {0}",
  "{0} free": "{0} bo'sh",
  "See what uses the space": "Joyni nima egallagan",
- "Connect Cloudflare": "Cloudflare’ni ulash",
  "Change the DNS records of your domains from Orbital. Free with any Cloudflare account.": "Domenlaringizning DNS yozuvlarini Orbital’dan o‘zgartiring. Har qanday Cloudflare hisobida bepul.",
- "Domains on Cloudflare?": "Domenlar Cloudflare’dami?",
  "API key": "API kaliti",
  "Quitting Orbital, or closing a window that doesn't stay open in the background, ends its terminals and whatever runs in them. Orbital asks first; terminals in tmux keep running and aren't counted.": "Orbital'dan chiqish yoki fonda qolmaydigan oynani yopish terminallarni va ularda ishlayotgan hamma narsani tugatadi. Orbital avval soʻraydi; tmux ichidagi terminallar ishlayveradi va hisoblanmaydi.",
  "Keep running when the window is closed": "Oyna yopilganda ishlashda davom etish",
@@ -4539,5 +4537,7 @@
  "Open Orbital": "Orbital'ni ochish",
  "Quit Orbital": "Orbital'dan chiqish",
  "Quit Orbital?": "Orbital'dan chiqilsinmi?",
- "Quit": "Chiqish"
+ "Quit": "Chiqish",
+ "The bot already set up on this server": "Bu serverda allaqachon sozlangan bot",
+ "Set up from another computer{0}. Its bot stays as it is.": "Boshqa kompyuterdan sozlangan{0}. Uning boti o'zgarmaydi."
 }

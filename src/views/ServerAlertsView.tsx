@@ -43,7 +43,7 @@ export function ServerAlertsView({ s }: { s: SessionState }) {
   const note = useWatched((w) => w.note);
   useEffect(() => {
     if (!st) return;
-    note(s.profile.id, watchedChannel(st));
+    note(s.profile.id, watchedChannel(st), st.chatId);
     const w = useWatcherUpdates.getState();
     w.seen(s.profile.id, st.installed ? st.version ?? "unknown" : null);
     if (!st.installed || !st.updateAvailable) w.notice(s.profile.id, null);
@@ -85,6 +85,9 @@ function Setup({ s, st, onDone, onCancel }: { s: SessionState; st: WatchStatus; 
   const [connecting, setConnecting] = useState(false);
   const [interval, setCheckEvery] = useState(st.interval || 5);
   const job = useRunningJob(`watch:${sid}`);
+  // Set up from another computer: its bot isn't in this one's Settings, and
+  // doesn't need to be. The settings can be saved with the bot left in place.
+  const onServer = st.installed && !st.configError && st.channelId && all && !all.some((c) => c.id === st.channelId) ? st.channelId : null;
   useEffect(() => {
     if (!channelId && channels.length) setChannelId(channels.find((c) => c.enabled)?.id ?? channels[0].id);
   }, [channels]);
@@ -136,7 +139,7 @@ function Setup({ s, st, onDone, onCancel }: { s: SessionState; st: WatchStatus; 
       <div className="form">
         <label className="field">
           <span>Send to</span>
-          {all && channels.length === 0 ? (
+          {all && channels.length === 0 && !onServer ? (
             <div className="notice alerts-first">
               <b>First, connect a Telegram bot</b> (2 minutes, once for all your servers): create it with @BotFather, paste its token, and pick the chat that should get the messages. Then come back to this page; the server is set up in one click.
               <div className="row" style={{ gap: 8, marginTop: 8 }}>
@@ -146,11 +149,13 @@ function Setup({ s, st, onDone, onCancel }: { s: SessionState; st: WatchStatus; 
             </div>
           ) : (
             <select className="input" value={channelId} onChange={(e) => setChannelId(e.target.value)} disabled={!all}>
+              {onServer && <option value={onServer}>The bot already set up on this server</option>}
               {channels.map((c) => (
                 <option key={c.id} value={c.id}>{c.name}{c.config.kind === "telegram" ? ` (${c.config.chatName || c.config.chatId})` : ""}{c.enabled ? "" : " · off in Settings"}</option>
               ))}
             </select>
           )}
+          {onServer && channelId === onServer && <small className="hint">Set up from another computer{st.channel ? ` (${st.channel})` : ""}. Its bot stays as it is.</small>}
           <small className="hint">A Telegram channel from Settings → Notifications. Its alerts about this server then come from the server only, not twice.</small>
         </label>
 

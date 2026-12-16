@@ -1318,6 +1318,8 @@ export interface WatchStatus {
   channel: string | null;
   /** The Telegram channel (Settings → Notifications) it was set up with. */
   channelId: string | null;
+  /** The Telegram chat it messages (watchers before 1.5.1 don't say). */
+  chatId?: string | null;
   checks: WatchChecks | null;
   thresholds: WatchThresholds | null;
   /** Problems the owner chose to ignore (keys like "cert:old.example.com"). */

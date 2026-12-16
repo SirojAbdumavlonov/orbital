@@ -4,8 +4,10 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
-- **Orbital stays running when you close its window**: the close button hides the window and leaves an icon in the menu bar (the notification area on Windows), so connections, terminals, jobs and uptime checks carry on. Open Orbital or quit it from that icon; turn this off in Settings → Starting Orbital. On a Linux desktop without tray icons, closing still quits.
 - **No dark flash on buttons**: highlighted buttons such as Add a server no longer turn dark for a moment when you point at them.
+- **The Telegram bot updates itself**: when you connect to a server whose bot is from an older Orbital, the bot is brought up to date, so new commands such as /menu appear without looking for an Update button.
+- **Server alerts from a second computer**: you can change the alert settings of a server that was set up from another computer, without adding its bot again, and you no longer get the same alert from both. An older Orbital no longer puts an older alert script or bot back.
+- **Orbital stays running when you close its window**: the close button hides the window and leaves an icon in the menu bar (the notification area on Windows), so connections, terminals, jobs and uptime checks carry on. Open Orbital or quit it from that icon; turn this off in Settings → Starting Orbital. On a Linux desktop without tray icons, closing still quits.
 
 ## 3.1.1 (2026-12-15)
 

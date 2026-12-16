@@ -2,7 +2,8 @@ import { useEffect } from "react";
 import { create } from "zustand";
 import { api, ApiError, asApiError } from "./api";
 import { runJob } from "./jobs";
-import { useWatched } from "./serverWatch";
+import { useWatched, watchedChannel } from "./serverWatch";
+import { compareVersions } from "./whatsNew";
 import { isSsh, useStore } from "../store";
 
 // When Orbital is updated and its server-alerts watcher changed, the servers
@@ -49,7 +50,7 @@ export function noticeSignature(notices: Record<string, WatcherNotice>, version:
 /** Servers worth a connection: their watcher was last seen at another version. Pure; tested. */
 export function needsVisit(known: Record<string, string>, latest: string, connected: Set<string>): string[] {
   return Object.entries(known)
-    .filter(([id, v]) => v !== latest && !connected.has(id))
+    .filter(([id, v]) => (!/^\d/.test(v) || compareVersions(v, latest) < 0) && !connected.has(id))
     .map(([id]) => id);
 }
 
@@ -150,6 +151,9 @@ async function updateOn(sid: string, profileId: string, name: string, opened: bo
     return;
   }
   useWatcherUpdates.setState({ latest: st.latestVersion });
+  // Also for a watcher set up from another computer: it says where it sends,
+  // so this computer doesn't send the same alerts there.
+  if (!st.broken) useWatched.getState().note(profileId, watchedChannel(st), st.chatId);
   if (!st.installed) {
     w.seen(profileId, null);
     w.notice(profileId, null);
@@ -171,6 +175,8 @@ async function updateOn(sid: string, profileId: string, name: string, opened: bo
     if (r.updated) {
       w.seen(profileId, r.to);
       w.notice(profileId, null);
+      const after = await api.watchStatus(sid).catch(() => null);
+      if (after && !after.broken) useWatched.getState().note(profileId, watchedChannel(after), after.chatId);
     } else if (r.error) {
       w.notice(profileId, { name, reason: `the update failed: ${r.error}` });
     }
@@ -179,11 +185,31 @@ async function updateOn(sid: string, profileId: string, name: string, opened: bo
   }
 }
 
+/**
+ * The Telegram bot on a connected server, when it's running an older script:
+ * what a release adds to the bot (its commands, its buttons) is only there
+ * once the new script is. A bot that was stopped is left stopped.
+ */
+async function updateBotOn(sid: string, name: string) {
+  const st = await api.agentStatus(sid).catch(() => null);
+  if (!st?.installed || !st.running || !st.updateAvailable) return;
+  await runJob((p) => api.agentUpdate(sid, p), {
+    key: `agent:${sid}`,
+    title: `Updating the Telegram bot on ${name}`,
+    sid,
+    done: () => `The Telegram bot on ${name} is up to date`,
+    quietHere: false,
+  }).catch(() => {
+    /* the job says why; its tab keeps the Update button */
+  });
+}
+
 async function checkConnected(sid: string, profileId: string, name: string) {
   if (busy.has(profileId)) return;
   busy.add(profileId);
   try {
     await updateOn(sid, profileId, name, false);
+    await updateBotOn(sid, name);
   } finally {
     busy.delete(profileId);
   }

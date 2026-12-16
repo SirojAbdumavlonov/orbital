@@ -3171,7 +3171,7 @@
  "Asks public DNS resolvers what they answer for a name, the same answer browsers and Let's Encrypt get. Works for domains at any provider: add the record there, then check it here until it shows up.": "Спрашивает публичные DNS-резолверы, что они отвечают на имя — то же, что получают браузеры и Let's Encrypt. Работает с любым провайдером: добавьте запись там и проверяйте здесь, пока не появится.",
  "Should answer (optional)": "Должен отвечать (необязательно)",
  "Your servers:": "Ваши серверы:",
- "Domains on Cloudflare?": "Домены на Cloudflare?",
+ "Domains on Cloudflare?": "Домены в Cloudflare?",
  "Connect your account to add and change records here, then watch them go live.": "Подключите аккаунт, чтобы добавлять и менять записи здесь и видеть, как они появляются.",
  "any answer": "любой ответ",
  "Live: every resolver answers correctly": "Работает: все резолверы отвечают верно",
@@ -4527,9 +4527,7 @@
  "↑ Sent {0}": "↑ Отправлено {0}",
  "{0} free": "{0} свободно",
  "See what uses the space": "Что занимает место",
- "Connect Cloudflare": "Подключить Cloudflare",
  "Change the DNS records of your domains from Orbital. Free with any Cloudflare account.": "Меняйте DNS-записи своих доменов из Orbital. Бесплатно с любым аккаунтом Cloudflare.",
- "Domains on Cloudflare?": "Домены в Cloudflare?",
  "API key": "Ключ API",
  "Quitting Orbital, or closing a window that doesn't stay open in the background, ends its terminals and whatever runs in them. Orbital asks first; terminals in tmux keep running and aren't counted.": "Выход из Orbital или закрытие окна, которое не остаётся работать в фоне, завершает его терминалы и всё, что в них работает. Orbital сначала спросит; терминалы в tmux продолжают работать и не считаются.",
  "Keep running when the window is closed": "Продолжать работать после закрытия окна",
@@ -4539,5 +4537,7 @@
  "Open Orbital": "Открыть Orbital",
  "Quit Orbital": "Выйти из Orbital",
  "Quit Orbital?": "Выйти из Orbital?",
- "Quit": "Выйти"
+ "Quit": "Выйти",
+ "The bot already set up on this server": "Бот, уже настроенный на этом сервере",
+ "Set up from another computer{0}. Its bot stays as it is.": "Настроено с другого компьютера{0}. Его бот останется как есть."
 }

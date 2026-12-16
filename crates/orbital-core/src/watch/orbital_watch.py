@@ -37,7 +37,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "1.5.0"
+VERSION = "1.5.1"
 
 # Tests point everything at a scratch folder; the installed service never sets this.
 _BASE = os.environ.get("ORBITAL_WATCH_DIR")
@@ -1300,7 +1300,7 @@ def cmd_status():
     out = {"version": VERSION}
     try:
         cfg = load_config()
-        out.update(server=cfg["server"], channel=cfg.get("channel"), channelId=cfg.get("channel_id"), checks=cfg["checks"], thresholds=cfg["thresholds"], interval=interval_of(cfg), ignore=cfg.get("ignore") or [], daily=cfg.get("daily"))
+        out.update(server=cfg["server"], channel=cfg.get("channel"), channelId=cfg.get("channel_id"), chatId=str(cfg.get("chat_id") or ""), checks=cfg["checks"], thresholds=cfg["thresholds"], interval=interval_of(cfg), ignore=cfg.get("ignore") or [], daily=cfg.get("daily"))
     except ConfigError as e:
         out["configError"] = str(e)
     st = load_state()

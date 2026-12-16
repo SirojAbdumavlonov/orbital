@@ -7,6 +7,8 @@ describe("updating server alerts after an Orbital update", () => {
     const known = { a: "1.3.0", b: "1.4.0", c: "unknown", d: "1.3.0" };
     expect(needsVisit(known, "1.4.0", new Set(["d"]))).toEqual(["a", "c"]);
     expect(needsVisit({}, "1.4.0", new Set())).toEqual([]);
+    // Newer, from an Orbital on another computer: nothing to do there.
+    expect(needsVisit({ a: "1.10.0", b: "unknown" }, "1.4.0", new Set())).toEqual(["b"]);
   });
 
   it("says why a server couldn't be reached by itself", () => {
