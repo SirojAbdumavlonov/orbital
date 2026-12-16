@@ -3,6 +3,7 @@
 
 mod clipboard;
 mod commands;
+mod tray;
 
 use orbital_core::db::Database;
 use orbital_core::engine::Engine;
@@ -184,7 +185,17 @@ pub fn run() {
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
 
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    // First, so a second launch hands over before anything else starts. Development
+    // builds share the installed app's identifier and must not hand over to it.
+    if !DEV_BUILD || std::env::var_os("ORBITAL_SINGLE_INSTANCE").is_some() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::show_main(app)));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.menu(tray::app_menu);
+    }
+    builder
         .plugin(tauri_plugin_dialog::init())
         // Updates: signed with Orbital's updater key (public half in tauri.conf.json)
         // and fetched from the release's latest.json; the UI asks before installing.
@@ -193,6 +204,13 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .manage(commands::UptimeWatch::default())
+        .manage(tray::TrayState::default())
+        .on_menu_event(|app, event| tray::menu_event(app, event.id().as_ref()))
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Destroyed = event {
+                tray::window_gone(window.app_handle(), window.label());
+            }
+        })
         .setup(|app| {
             #[cfg(target_os = "macos")]
             set_app_icon();
@@ -222,6 +240,10 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            tray::tray_sync,
+            tray::hide_to_tray,
+            tray::report_terminals,
+            tray::quit_now,
             commands::list_profiles,
             commands::create_profile,
             commands::update_profile,
@@ -534,8 +556,18 @@ pub fn run() {
             commands::delete_uptime_check,
             commands::run_uptime_check,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Orbital");
+        .build(tauri::generate_context!())
+        .expect("error while running Orbital")
+        .run(|_app, _event| {
+            // A click on the Dock icon brings back a window that was closed to the menu bar.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                let hidden = _app.get_webview_window("main").is_some_and(|w| !w.is_visible().unwrap_or(true));
+                if hidden || _app.webview_windows().is_empty() {
+                    tray::show_main(_app);
+                }
+            }
+        });
 }
 
 #[cfg(test)]

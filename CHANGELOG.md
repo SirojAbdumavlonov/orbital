@@ -4,6 +4,9 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **Orbital stays running when you close its window**: the close button hides the window and leaves an icon in the menu bar (the notification area on Windows), so connections, terminals, jobs and uptime checks carry on. Open Orbital or quit it from that icon; turn this off in Settings → Starting Orbital. On a Linux desktop without tray icons, closing still quits.
+- **No dark flash on buttons**: highlighted buttons such as Add a server no longer turn dark for a moment when you point at them.
+
 ## 3.1.1 (2026-12-15)
 
 - **Smoother guided tours**: a tour now waits until it has found the control before showing its card, so the card no longer flashes in the middle of the window first. Between steps the highlight and the card glide to the next control instead of jumping.

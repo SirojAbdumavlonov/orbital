@@ -298,7 +298,6 @@
  "Keep finished jobs": "Хранить завершённые задачи",
  "How long the Jobs list in the sidebar remembers what ran, across restarts. Only names and outcomes are kept, not command output.": "Сколько список задач в боковой панели помнит, что выполнялось, в том числе после перезапуска. Хранятся только названия и итоги, без вывода команд.",
  "Ask before closing with open terminals": "Спрашивать перед закрытием с открытыми терминалами",
- "Closing Orbital's window ends its terminals and whatever runs in them. Orbital asks first; terminals in tmux keep running and aren't counted.": "Закрытие окна Orbital завершает его терминалы и всё, что в них работает. Orbital сначала спросит; терминалы в tmux продолжают работать и не считаются.",
  "Open terminals in tmux": "Открывать терминалы в tmux",
  "New terminals run inside tmux (sessions orbital-1, orbital-2, …), so a long command keeps going when the connection drops, and opening a terminal again picks the session up. Needs tmux on the server; without it you get a normal shell.": "Новые терминалы работают внутри tmux (сессии orbital-1, orbital-2, …): долгая команда продолжается при обрыве связи, а новый терминал подхватывает сессию. Нужен tmux на сервере; без него будет обычная оболочка.",
  "Show typing at once": "Показывать набранное сразу",
@@ -4531,5 +4530,14 @@
  "Connect Cloudflare": "Подключить Cloudflare",
  "Change the DNS records of your domains from Orbital. Free with any Cloudflare account.": "Меняйте DNS-записи своих доменов из Orbital. Бесплатно с любым аккаунтом Cloudflare.",
  "Domains on Cloudflare?": "Домены в Cloudflare?",
- "API key": "Ключ API"
+ "API key": "Ключ API",
+ "Quitting Orbital, or closing a window that doesn't stay open in the background, ends its terminals and whatever runs in them. Orbital asks first; terminals in tmux keep running and aren't counted.": "Выход из Orbital или закрытие окна, которое не остаётся работать в фоне, завершает его терминалы и всё, что в них работает. Orbital сначала спросит; терминалы в tmux продолжают работать и не считаются.",
+ "Keep running when the window is closed": "Продолжать работать после закрытия окна",
+ "Closing the window leaves Orbital running in the menu bar, with its connections, terminals, jobs and uptime checks. Quit from the menu bar icon or with ⌘Q.": "После закрытия окна Orbital продолжает работать в строке меню: подключения, терминалы, задачи и проверки доступности остаются. Выйти можно через значок в строке меню или ⌘Q.",
+ "Closing the window leaves Orbital running in the notification area, with its connections, terminals, jobs and uptime checks. Right-click its icon to quit.": "После закрытия окна Orbital продолжает работать в области уведомлений: подключения, терминалы, задачи и проверки доступности остаются. Чтобы выйти, щёлкните его значок правой кнопкой.",
+ "Closing the window leaves Orbital running in the panel, with its connections, terminals, jobs and uptime checks. Quit from its icon. On a desktop without tray icons, closing quits.": "После закрытия окна Orbital продолжает работать на панели: подключения, терминалы, задачи и проверки доступности остаются. Выйти можно через его значок. Если в системе нет значков в трее, закрытие окна завершает Orbital.",
+ "Open Orbital": "Открыть Orbital",
+ "Quit Orbital": "Выйти из Orbital",
+ "Quit Orbital?": "Выйти из Orbital?",
+ "Quit": "Выйти"
 }

@@ -298,7 +298,6 @@
  "Keep finished jobs": "Tugagan vazifalarni saqlash",
  "How long the Jobs list in the sidebar remembers what ran, across restarts. Only names and outcomes are kept, not command output.": "Yon paneldagi Vazifalar roʻyxati nima bajarilganini qancha eslab qoladi, qayta ishga tushishdan keyin ham. Faqat nom va natijalar saqlanadi, buyruq chiqishi emas.",
  "Ask before closing with open terminals": "Ochiq terminallar bilan yopishdan oldin soʻrash",
- "Closing Orbital's window ends its terminals and whatever runs in them. Orbital asks first; terminals in tmux keep running and aren't counted.": "Orbital oynasini yopish terminallarni va ularda ishlayotgan hamma narsani tugatadi. Orbital avval soʻraydi; tmux ichidagi terminallar ishlayveradi va hisoblanmaydi.",
  "Open terminals in tmux": "Terminallarni tmux ichida ochish",
  "New terminals run inside tmux (sessions orbital-1, orbital-2, …), so a long command keeps going when the connection drops, and opening a terminal again picks the session up. Needs tmux on the server; without it you get a normal shell.": "Yangi terminallar tmux ichida ishlaydi (orbital-1, orbital-2, … sessiyalari): aloqa uzilsa ham uzoq buyruq davom etadi, terminalni qayta ochsangiz sessiya tiklanadi. Serverda tmux kerak; boʻlmasa oddiy qobiq ochiladi.",
  "Show typing at once": "Yozilganni darhol koʻrsatish",
@@ -4531,5 +4530,14 @@
  "Connect Cloudflare": "Cloudflare’ni ulash",
  "Change the DNS records of your domains from Orbital. Free with any Cloudflare account.": "Domenlaringizning DNS yozuvlarini Orbital’dan o‘zgartiring. Har qanday Cloudflare hisobida bepul.",
  "Domains on Cloudflare?": "Domenlar Cloudflare’dami?",
- "API key": "API kaliti"
+ "API key": "API kaliti",
+ "Quitting Orbital, or closing a window that doesn't stay open in the background, ends its terminals and whatever runs in them. Orbital asks first; terminals in tmux keep running and aren't counted.": "Orbital'dan chiqish yoki fonda qolmaydigan oynani yopish terminallarni va ularda ishlayotgan hamma narsani tugatadi. Orbital avval soʻraydi; tmux ichidagi terminallar ishlayveradi va hisoblanmaydi.",
+ "Keep running when the window is closed": "Oyna yopilganda ishlashda davom etish",
+ "Closing the window leaves Orbital running in the menu bar, with its connections, terminals, jobs and uptime checks. Quit from the menu bar icon or with ⌘Q.": "Oyna yopilganda Orbital menyu qatorida ishlashda davom etadi: ulanishlar, terminallar, vazifalar va uptime tekshiruvlari qoladi. Chiqish uchun menyu qatoridagi belgidan yoki ⌘Q dan foydalaning.",
+ "Closing the window leaves Orbital running in the notification area, with its connections, terminals, jobs and uptime checks. Right-click its icon to quit.": "Oyna yopilganda Orbital bildirishnomalar maydonida ishlashda davom etadi: ulanishlar, terminallar, vazifalar va uptime tekshiruvlari qoladi. Chiqish uchun uning belgisini oʻng tugma bilan bosing.",
+ "Closing the window leaves Orbital running in the panel, with its connections, terminals, jobs and uptime checks. Quit from its icon. On a desktop without tray icons, closing quits.": "Oyna yopilganda Orbital panelda ishlashda davom etadi: ulanishlar, terminallar, vazifalar va uptime tekshiruvlari qoladi. Chiqish uning belgisi orqali. Treyda belgilar boʻlmagan tizimda oynani yopish Orbital'dan chiqadi.",
+ "Open Orbital": "Orbital'ni ochish",
+ "Quit Orbital": "Orbital'dan chiqish",
+ "Quit Orbital?": "Orbital'dan chiqilsinmi?",
+ "Quit": "Chiqish"
 }
