@@ -2518,7 +2518,7 @@ async fn server_alerts_install_check_and_remove() {
     assert_eq!(st.interval, 2);
     assert_eq!(st.channel.as_deref(), Some("Phone"));
     assert_eq!(st.chat_id.as_deref(), Some("100200300"));
-    root("grep -q fakefake /etc/orbital-watch/config.json".into()).await;
+    root("grep -q 'fake[f]ake' /etc/orbital-watch/config.json".into()).await;
     let unknown = w::WatchSetup {
         channel_id: "not-the-one-there".into(),
         ..remote
