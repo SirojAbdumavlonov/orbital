@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 3.2.0 (2026-12-16)
+
 - **Backups of linked config files go to the right place**: editing a site through its link in `sites-enabled` used to leave the backup in that folder, where nginx loaded it as a second site. The backup is now kept next to the real file.
 - **Teams (early)**: share server addresses and snippets with teammates, through Orbital's team server or one you run yourself. Everything is encrypted on your computer first, passwords and SSH keys are never shared, new members are let in after you compare a code with them, and nothing a teammate shares or edits reaches your computer until you accept it.
 - **No dark flash on buttons**: highlighted buttons such as Add a server no longer turn dark for a moment when you point at them.
