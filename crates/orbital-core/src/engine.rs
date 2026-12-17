@@ -66,7 +66,10 @@ mod more;
 mod notify_calls;
 #[path = "engine_team.rs"]
 mod team_calls;
-pub use team_calls::{default_server as team_default_server, ItemStatus, TeamInviteRow, TeamItem, TeamMember, TeamSummary, TeamView};
+pub use team_calls::{
+    default_server as team_default_server, AccessState, FormerMember, ItemStatus, TeamAccess, TeamInviteRow, TeamItem, TeamMember,
+    TeamSshKey, TeamSummary, TeamView,
+};
 #[path = "engine_watch.rs"]
 mod watch_calls;
 pub use more::{ConnectionTest, ImageResult};

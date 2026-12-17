@@ -189,6 +189,25 @@ pub fn without_line(text: &str, line: &str) -> Result<String> {
     Ok(out)
 }
 
+/// The file without every line whose key has one of these fingerprints, whatever its
+/// options or comment, and how many lines that took out.
+pub fn without_fingerprints(text: &str, fingerprints: &[String]) -> (String, usize) {
+    let mut removed = 0;
+    let mut out = String::new();
+    for l in text.lines() {
+        let theirs = split_line(l)
+            .and_then(|(_, a, b, _)| fingerprint(&a, &b))
+            .is_some_and(|f| fingerprints.contains(&f));
+        if theirs {
+            removed += 1;
+        } else {
+            out.push_str(l);
+            out.push('\n');
+        }
+    }
+    (out, removed)
+}
+
 /// Would removing `line` leave no key from this computer that can sign in?
 /// `None` when it's safe. Only matters when this connection signs in with a key.
 pub fn lockout_reason(keys: &[AuthorizedKey], line: &str, key_login: bool) -> Option<String> {

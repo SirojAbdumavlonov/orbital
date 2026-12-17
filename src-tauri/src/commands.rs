@@ -519,6 +519,11 @@ pub async fn run_backup(engine: Eng<'_>, session_id: String, id: String, progres
 }
 
 #[tauri::command]
+pub async fn test_backup_restore(engine: Eng<'_>, session_id: String, id: String, progress: Channel<ProgressEvent>) -> R<String> {
+    progress::run_job(progress.id(), sink(progress), engine.test_backup_restore(&session_id, &id)).await
+}
+
+#[tauri::command]
 pub async fn restore_scheduled_backup(
     engine: Eng<'_>,
     session_id: String,
@@ -1348,7 +1353,7 @@ pub async fn send_alert(
     Ok(engine.send_alert_skipping(&alert, &skip_channels.unwrap_or_default()).await)
 }
 
-use orbital_core::engine::{TeamInviteRow, TeamSummary, TeamView};
+use orbital_core::engine::{TeamAccess, TeamInviteRow, TeamSummary, TeamView};
 
 #[tauri::command]
 pub fn team_default_server() -> Option<String> {
@@ -1423,6 +1428,38 @@ pub async fn team_set_role(engine: Eng<'_>, id: String, member: String, role: St
 #[tauri::command]
 pub async fn team_remove_member(engine: Eng<'_>, id: String, member: String) -> R<Option<String>> {
     engine.team_remove_member(&id, &member).await
+}
+
+#[tauri::command]
+pub async fn team_publish_key(engine: Eng<'_>, id: String, public_line: String) -> R<()> {
+    engine.team_publish_key(&id, &public_line).await
+}
+
+#[tauri::command]
+pub async fn team_access_check(engine: Eng<'_>, id: String, member: String, session_id: String) -> R<TeamAccess> {
+    engine.team_access_check(&id, &member, &session_id).await
+}
+
+#[tauri::command]
+pub async fn team_access_give(
+    engine: Eng<'_>,
+    id: String,
+    member: String,
+    fingerprint: String,
+    hours: Option<u32>,
+    session_id: String,
+) -> R<()> {
+    engine.team_access_give(&id, &member, &fingerprint, hours, &session_id).await
+}
+
+#[tauri::command]
+pub async fn team_access_take(engine: Eng<'_>, id: String, member: String, session_id: String) -> R<usize> {
+    engine.team_access_take(&id, &member, &session_id).await
+}
+
+#[tauri::command]
+pub async fn team_forget_member(engine: Eng<'_>, id: String, member: String) -> R<()> {
+    engine.team_forget_member(&id, &member).await
 }
 
 #[tauri::command]
@@ -2182,6 +2219,65 @@ pub async fn compare_folders(
     b_dir: String,
 ) -> R<orbital_core::foldercompare::FolderDiff> {
     engine.compare_folders(&a_session_id, &a_dir, &b_session_id, &b_dir).await
+}
+
+#[tauri::command]
+pub async fn compare_servers(engine: Eng<'_>, left: String, right: String) -> R<Vec<orbital_core::compare::Section>> {
+    engine.compare_servers(&left, &right).await
+}
+
+#[tauri::command]
+pub async fn backup_checks(engine: Eng<'_>, session_id: String) -> R<Vec<orbital_core::backupcheck::BackupCheck>> {
+    engine.backup_checks(&session_id).await
+}
+
+#[tauri::command]
+pub async fn set_backup_check_weekly(engine: Eng<'_>, session_id: String, id: String, weekly: bool) -> R<()> {
+    engine.set_backup_check_weekly(&session_id, &id, weekly).await
+}
+
+#[tauri::command]
+pub async fn status_page(engine: Eng<'_>, session_id: String) -> R<orbital_core::statuspage::StatusPage> {
+    engine.status_page(&session_id).await
+}
+
+#[tauri::command]
+pub async fn status_page_save(
+    engine: Eng<'_>,
+    session_id: String,
+    spec: orbital_core::statuspage::StatusSpec,
+) -> R<orbital_core::statuspage::StatusPage> {
+    engine.status_page_save(&session_id, spec).await
+}
+
+#[tauri::command]
+pub async fn status_page_remove(engine: Eng<'_>, session_id: String) -> R<()> {
+    engine.status_page_remove(&session_id).await
+}
+
+#[tauri::command]
+pub async fn diagnose_site(engine: Eng<'_>, session_id: String, address: String) -> R<orbital_core::diagnose::Diagnosis> {
+    engine.diagnose_site(&session_id, &address).await
+}
+
+#[tauri::command]
+pub async fn auto_deploy(engine: Eng<'_>, session_id: String, app_id: String) -> R<orbital_core::autodeploy::AutoDeploy> {
+    engine.auto_deploy(&session_id, &app_id).await
+}
+
+#[tauri::command]
+pub async fn auto_deploy_on(
+    engine: Eng<'_>,
+    session_id: String,
+    app_id: String,
+    input: orbital_core::autodeploy::AutoDeployInput,
+) -> R<orbital_core::autodeploy::AutoDeploy> {
+    engine.auto_deploy_on(&session_id, &app_id, input).await
+}
+
+#[tauri::command]
+pub async fn auto_deploy_off(engine: Eng<'_>, session_id: String, app_id: String) -> R<()> {
+    engine.auto_deploy_off(&session_id, &app_id).await
 }
 
 #[tauri::command]

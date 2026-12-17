@@ -484,7 +484,15 @@ pub fn write_command(path: &str, mode: &str) -> String {
 /// Removes a job's script and cron line; with `files`, its backups too.
 pub fn delete_command(id: &str, files: bool) -> Result<String> {
     let (s, c, d) = paths(id)?;
-    let mut cmd = format!("rm -f -- {} {} {}", quote(&c), quote(&s), quote(&offsite_path(id)?));
+    let (vs, vc) = crate::backupcheck::paths(id)?;
+    let mut cmd = format!(
+        "rm -f -- {} {} {} {} {}",
+        quote(&c),
+        quote(&s),
+        quote(&offsite_path(id)?),
+        quote(&vc),
+        quote(&vs)
+    );
     if files {
         cmd.push_str(&format!(" && rm -rf -- {}", quote(&d)));
     }
@@ -882,7 +890,7 @@ mod tests {
         assert!(paths("../x").is_err());
         assert_eq!(
             delete_command("site-files", false).unwrap(),
-            "rm -f -- /etc/cron.d/orbital-backup-site-files /usr/local/lib/orbital/backup-site-files.sh /etc/orbital/offsite/site-files.json"
+            "rm -f -- /etc/cron.d/orbital-backup-site-files /usr/local/lib/orbital/backup-site-files.sh /etc/orbital/offsite/site-files.json /etc/cron.d/orbital-verify-site-files /usr/local/lib/orbital/verify-site-files.sh"
         );
         assert!(delete_command("site-files", true)
             .unwrap()

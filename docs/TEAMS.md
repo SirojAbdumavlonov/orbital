@@ -57,10 +57,30 @@ the servers are, not *how to log in*.
 | owner | everything, including admins and other owners; the last owner cannot leave or be removed |
 
 Roles are enforced for what the **team server** does. They cannot stop someone's laptop from
-connecting to a server over SSH: that is decided by the server's `authorized_keys`. Teams
-therefore also manage access: members' public keys are known to the team, so an admin can add
-or remove a member's key on a server with Orbital's existing key tools (planned: one step across
-all servers when someone leaves).
+connecting to a server over SSH: that is decided by the server's `authorized_keys`, which is
+what **access** (below) changes.
+
+## Server access
+
+- A member picks one of their SSH keys. The app publishes its public line as a record of kind
+  `ssh_key`, id `key-<member id>`, **signed with the member's Ed25519 identity** over team,
+  member, time and key. The team key alone is not enough to publish a key in someone's name.
+- Each app keeps every verified key it has seen for a member, including replaced ones.
+- **Give access** (only to a member this computer has verified, only for the key that was on
+  screen) adds that key to `authorized_keys` of the account the admin connects as, over the
+  admin's own SSH connection. The team server takes no part in it.
+- **Take away** removes every line holding any key that was ever theirs. It is refused if one
+  of those keys is also a key on the admin's computer, so publishing someone else's key can't
+  get them locked out. It works after the person has left and without the team server.
+- Who has access is read from the servers each time; there is no list of grants to drift.
+- Not covered: passwords they know, keys they added themselves, other accounts on the server,
+  and SSH sessions that are already open.
+
+
+Access can also be given for a while (1 hour to 30 days in the app). The line is then written
+with OpenSSH's `expiry-time` option, in the server's own clock, so sshd refuses the key after
+that moment whether or not anyone opens Orbital. The line stays until it is taken away, and is
+shown as ended. A key that is also on the giving admin's computer can't be given an end date.
 
 ## Leaving and removal
 

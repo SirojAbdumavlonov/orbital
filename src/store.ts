@@ -18,7 +18,7 @@ export const isSsh = (s: { info: { protocol?: string } }) => (s.info.protocol ??
 export type Tab = "files" | "services" | "monitor" | "terminal" | "activity" | `tool:${string}`;
 
 /** Tabs offered on every server, whatever software it runs. */
-export const ALWAYS_TOOLS = ["setup", "checkup", "timeline", "alerts", "notes", "logins", "requests", "stacks", "agent", "updates", "cleanup", "backups", "deploy", "logs", "tunnels", "ports", "network", "caches", "users", "sudo", "sshkeys", "secaudit", "kernel", "processes", "disks", "packages", "system", "confighistory"];
+export const ALWAYS_TOOLS = ["setup", "checkup", "timeline", "alerts", "notes", "logins", "requests", "stacks", "agent", "updates", "cleanup", "backups", "deploy", "logs", "tunnels", "ports", "network", "caches", "users", "sudo", "sshkeys", "secaudit", "kernel", "processes", "disks", "packages", "system", "confighistory", "compare", "whydown", "statuspage"];
 
 export interface OpenFile {
   path: string;
@@ -73,7 +73,7 @@ export interface SessionState {
 export type Loc = { sid: string; tab: Tab; cwd?: string } | { global: NonNullable<State["globalView"]> } | null;
 
 /** Software with its own tab view (the rest get the generic one). */
-export const DEDICATED_TOOLS = ["setup", "checkup", "timeline", "agent", "updates", "cleanup", "docker", "nginx", "ufw", "fail2ban", "certbot", "sshd", "ports", "postgresql", "mysql", "mongodb", "redis", "memcached", "caches", "apache", "haproxy", "users", "cron", "deploy", "logs", "tunnels", "network", "sshkeys", "sudo", "backups", "notes", "stacks", "logins", "secaudit", "kernel", "processes", "disks", "packages", "system", "confighistory"];
+export const DEDICATED_TOOLS = ["setup", "checkup", "timeline", "agent", "updates", "cleanup", "docker", "nginx", "ufw", "fail2ban", "certbot", "sshd", "ports", "postgresql", "mysql", "mongodb", "redis", "memcached", "caches", "apache", "haproxy", "users", "cron", "deploy", "logs", "tunnels", "network", "sshkeys", "sudo", "backups", "notes", "stacks", "logins", "secaudit", "kernel", "processes", "disks", "packages", "system", "confighistory", "compare", "whydown", "statuspage"];
 
 /** Profile fields that only take effect on a new connection. */
 const CONNECTION_FIELDS = ["host", "port", "username", "authMethod", "keyPath", "sudoMode", "initialPath", "jumpProfileId"] as const;
@@ -121,6 +121,7 @@ interface State {
   newWebsite: string | null;
   /** New website opened for an app on this port (Apps → Publish): starts as a proxy to it. */
   newWebsitePort: number | null;
+  newWebsiteRoot: string | null;
   /** Session whose Files tab should open "Send to server" (from ⌘K). */
   sendRequest: string | null;
   /** Bumped when a website was created, so the nginx view reads its config again. */
@@ -164,7 +165,7 @@ interface State {
   setEditing(p: Profile | "new" | null): void;
   setImportingSsh(open: boolean): void;
   setGlobalView(v: State["globalView"]): void;
-  setNewWebsite(sessionId: string | null, port?: number): void;
+  setNewWebsite(sessionId: string | null, port?: number, root?: string): void;
 }
 
 const toolTabsKey = (profileId: string) => `orbital.toolTabs.${profileId}`;
@@ -200,6 +201,7 @@ export const useStore = create<State>((set, get) => ({
   globalView: null,
   newWebsite: null,
   newWebsitePort: null,
+  newWebsiteRoot: null,
   sendRequest: null,
   websiteRev: 0,
   navBack: [],
@@ -551,8 +553,8 @@ export const useStore = create<State>((set, get) => ({
     set({ editing });
   },
 
-  setNewWebsite(newWebsite, port) {
-    set({ newWebsite, newWebsitePort: newWebsite ? port ?? null : null });
+  setNewWebsite(newWebsite, port, root) {
+    set({ newWebsite, newWebsitePort: newWebsite ? port ?? null : null, newWebsiteRoot: newWebsite ? root ?? null : null });
   },
 
   setGlobalView(globalView) {

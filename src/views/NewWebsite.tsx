@@ -151,7 +151,7 @@ export function NewWebsiteDialog({ sid }: { sid: string }) {
   // ----- step 3: nginx site -----
   const appPort = useStore.getState().newWebsitePort;
   const [kind, setKind] = useState<SiteKind["kind"]>(appPort ? "proxy" : "static");
-  const [root, setRoot] = useState("");
+  const [root, setRoot] = useState(() => useStore.getState().newWebsiteRoot ?? "");
   const [port, setPort] = useState(String(appPort ?? 3000));
   const [plan, setPlan] = useState<WebsitePlan | null>(null);
   const [planRev, setPlanRev] = useState(0);

@@ -241,6 +241,19 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (team_id, id)
     );
     "#,
+    // v14: SSH public keys teammates have published for themselves. Old ones are kept:
+    // taking someone's access away has to find every key that was ever theirs.
+    r#"
+    CREATE TABLE team_keys (
+        team_id TEXT NOT NULL,
+        member_id TEXT NOT NULL,
+        fingerprint TEXT NOT NULL,
+        name TEXT NOT NULL,
+        line TEXT NOT NULL,
+        issued INTEGER NOT NULL,
+        PRIMARY KEY (team_id, member_id, fingerprint)
+    );
+    "#,
 ];
 
 impl Database {

@@ -324,6 +324,25 @@ pub fn receive(me: &Identity, handoff_b64: &str, context: &str) -> Result<(TeamK
     Ok((unwrap_key(me, &h.key, context)?, h.by.member_id(), h.roster))
 }
 
+// ---------- signed statements ----------
+
+fn statement_message(message: &str) -> Vec<u8> {
+    format!("orbital-team-statement-v1\n{message}").into_bytes()
+}
+
+/// A member's signature (base64) on something they say about themselves, such as which SSH
+/// key is theirs. It can't be mistaken for a request or a key hand-off.
+pub fn sign_statement(me: &Identity, message: &str) -> String {
+    B64.encode(me.sign.sign(&statement_message(message)).to_bytes())
+}
+
+pub fn verify_statement(by: &PublicKeys, message: &str, signature_b64: &str) -> bool {
+    let Some(sig) = B64.decode(signature_b64).ok().and_then(|v| Signature::from_slice(&v).ok()) else {
+        return false;
+    };
+    VerifyingKey::from_bytes(&by.sign).is_ok_and(|k| k.verify(&statement_message(message), &sig).is_ok())
+}
+
 // ---------- signed requests ----------
 
 fn request_message(method: &str, target: &str, time: i64, nonce: &str, body: &[u8]) -> Vec<u8> {
@@ -602,6 +621,16 @@ mod tests {
         json["roster"]["admins"] = serde_json::json!(["someone-else"]);
         let edited = B64.encode(serde_json::to_vec(&json).unwrap());
         assert!(receive(&member, &edited, "t|1|m").is_err(), "the roster is signed too");
+    }
+
+    #[test]
+    fn a_statement_is_only_good_from_its_signer_and_unchanged() {
+        let (me, other) = (Identity::generate(), Identity::generate());
+        let sig = sign_statement(&me, "my key is A");
+        assert!(verify_statement(&me.public(), "my key is A", &sig));
+        assert!(!verify_statement(&me.public(), "my key is B", &sig));
+        assert!(!verify_statement(&other.public(), "my key is A", &sig));
+        assert!(!verify_statement(&me.public(), "my key is A", "garbage"));
     }
 
     #[test]

@@ -382,11 +382,23 @@ export type ContainerAction = "start" | "stop" | "restart" | "pause" | "unpause"
 export type AuditCategory = "connection" | "file" | "config" | "service" | "docker" | "terminal" | "command" | "security" | "dns" | "team" | "uptime" | "notify";
 
 export type TeamRole = "viewer" | "member" | "admin" | "owner";
+export interface TeamSshKey { fingerprint: string; algorithm: string; onThisComputer: boolean }
+export interface CompareSection { id: string; title: string; same: number; rows: { name: string; left: string | null; right: string | null }[] }
+export interface Diagnosis {
+  host: string; up: boolean; answer: string;
+  steps: { title: string; state: "ok" | "warn" | "bad"; detail: string }[];
+  fix: { kind: "service" | "container"; name: string; action: "start" | "restart"; label: string } | null;
+}
+export interface BackupCheck { id: string; weekly: boolean; at: number | null; ok: boolean; detail: string }
+export interface StatusSpec { title: string; checks: { name: string; url: string }[] }
+export interface StatusPage { spec: StatusSpec | null; folder: string }
+export interface AutoDeploy { on: boolean; healthUrl: string | null; telegram: boolean; lastAt: number | null; lastOk: boolean; lastMessage: string | null }
+export interface TeamAccess { state: "none" | "current" | "old" | "expired"; user: string; until: string | null }
 export type TeamItemStatus = "new" | "changed" | "edited" | "same" | "removed";
 export interface TeamSummary { id: string; name: string; server: string }
-export interface TeamMember { id: string; name: string; role: TeamRole; pending: boolean; me: boolean; fingerprint: string; verified: boolean }
+export interface TeamMember { id: string; name: string; role: TeamRole; pending: boolean; me: boolean; fingerprint: string; verified: boolean; sshKey: TeamSshKey | null }
 export interface TeamItem { id: string; kind: "server" | "snippet"; rev: number; status: TeamItemStatus; localId: string | null; name: string; detail: string; sudo: boolean; localDetail: string | null; by: string | null }
-export interface TeamView { id: string; name: string; server: string; myRole: TeamRole; pending: boolean; myFingerprint: string; members: TeamMember[]; items: TeamItem[]; warnings: string[] }
+export interface TeamView { id: string; name: string; server: string; myRole: TeamRole; pending: boolean; myFingerprint: string; members: TeamMember[]; items: TeamItem[]; former: { id: string; name: string }[]; warnings: string[] }
 export interface TeamInviteRow { id: string; role: TeamRole; label: string; expiresAt: number; used: boolean }
 
 // ---------- monitoring history (metric_store.rs) ----------
@@ -1573,6 +1585,16 @@ export const api = {
   validatorFor: (path: string) => invoke<Validator | null>("validator_for", { path }),
   compareFolders: (aSessionId: string, aDir: string, bSessionId: string, bDir: string) =>
     invoke<FolderDiff>("compare_folders", { aSessionId, aDir, bSessionId, bDir }),
+  compareServers: (left: string, right: string) => invoke<CompareSection[]>("compare_servers", { left, right }),
+  diagnoseSite: (sessionId: string, address: string) => invoke<Diagnosis>("diagnose_site", { sessionId, address }),
+  backupChecks: (sessionId: string) => invoke<BackupCheck[]>("backup_checks", { sessionId }),
+  setBackupCheckWeekly: (sessionId: string, id: string, weekly: boolean) => invoke<void>("set_backup_check_weekly", { sessionId, id, weekly }),
+  statusPage: (sessionId: string) => invoke<StatusPage>("status_page", { sessionId }),
+  statusPageSave: (sessionId: string, spec: StatusSpec) => invoke<StatusPage>("status_page_save", { sessionId, spec }),
+  statusPageRemove: (sessionId: string) => invoke<void>("status_page_remove", { sessionId }),
+  autoDeploy: (sessionId: string, appId: string) => invoke<AutoDeploy>("auto_deploy", { sessionId, appId }),
+  autoDeployOn: (sessionId: string, appId: string, input: { healthUrl: string | null; channelId: string | null }) => invoke<AutoDeploy>("auto_deploy_on", { sessionId, appId, input }),
+  autoDeployOff: (sessionId: string, appId: string) => invoke<void>("auto_deploy_off", { sessionId, appId }),
   configHistory: (sessionId: string) => invoke<ConfigHistory>("config_history", { sessionId }),
   readBackup: (sessionId: string, path: string, backup: string, privileged: boolean) => invoke<string>("read_backup", { sessionId, path, backup, privileged }),
   /** Put a backup back through safe save (validated; the current version is kept as a backup). */
@@ -1726,6 +1748,7 @@ export const api = {
   saveBackupJob: (sessionId: string, job: BackupJob, onProgress?: OnProgress) => invoke<BackupJob>("save_backup_job", { sessionId, job, progress: progressChannel(onProgress) }),
   deleteBackupJob: (sessionId: string, id: string, files: boolean) => invoke<void>("delete_backup_job", { sessionId, id, files }),
   runBackup: (sessionId: string, id: string, onProgress?: OnProgress) => invoke<string>("run_backup", { sessionId, id, progress: progressChannel(onProgress) }),
+  testBackupRestore: (sessionId: string, id: string, onProgress?: OnProgress) => invoke<string>("test_backup_restore", { sessionId, id, progress: progressChannel(onProgress) }),
   restoreScheduledBackup: (sessionId: string, id: string, file: string, to: RestoreTo, onProgress?: OnProgress) =>
     invoke<string>("restore_scheduled_backup", { sessionId, id, file, to, progress: progressChannel(onProgress) }),
   /** A server block's routes (location blocks), from its real file. */
@@ -1871,6 +1894,11 @@ export const api = {
   teamVerify: (id: string, member: string, fingerprint: string) => invoke<void>("team_verify", { id, member, fingerprint }),
   teamSetRole: (id: string, member: string, role: TeamRole) => invoke<void>("team_set_role", { id, member, role }),
   teamRemoveMember: (id: string, member: string) => invoke<string | null>("team_remove_member", { id, member }),
+  teamPublishKey: (id: string, publicLine: string) => invoke<void>("team_publish_key", { id, publicLine }),
+  teamAccessCheck: (id: string, member: string, sessionId: string) => invoke<TeamAccess>("team_access_check", { id, member, sessionId }),
+  teamAccessGive: (id: string, member: string, fingerprint: string, hours: number | null, sessionId: string) => invoke<void>("team_access_give", { id, member, fingerprint, hours, sessionId }),
+  teamAccessTake: (id: string, member: string, sessionId: string) => invoke<number>("team_access_take", { id, member, sessionId }),
+  teamForgetMember: (id: string, member: string) => invoke<void>("team_forget_member", { id, member }),
   teamLeave: (id: string, localOnly: boolean) => invoke<void>("team_leave", { id, localOnly }),
   dnsAccounts: () => invoke<DnsAccount[]>("dns_accounts"),
   addDnsAccount: (name: string, kind: DnsProvider, token: string) => invoke<DnsAccount>("add_dns_account", { name, kind, token }),

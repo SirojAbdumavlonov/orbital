@@ -1,8 +1,8 @@
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { Archive, Database, Download, Folder, Pencil, Play, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { Archive, Database, Download, Folder, Pencil, Play, Plus, RotateCcw, ShieldCheck, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { confirm, Modal, Rows } from "../components/ui";
-import { api, asApiError, BackupJob, BackupStatus, DbKind, RestoreTo } from "../lib/api";
+import { api, asApiError, BackupCheck, BackupJob, BackupStatus, DbKind, RestoreTo } from "../lib/api";
 import { bytes, relativeTime } from "../lib/format";
 import { runJob, useRunningJob } from "../lib/jobs";
 import { SessionState, useStore } from "../store";
@@ -71,7 +71,11 @@ export function BackupsView({ s }: { s: SessionState }) {
   const [editing, setEditing] = useState<BackupJob | "new" | null>(null);
   const [restoring, setRestoring] = useState<{ job: BackupJob; file: string } | null>(null);
   const [open, setOpen] = useState<string | null>(null);
-  const load = () => api.backupJobs(sid).then((j) => { setJobs(j); setError(null); }, (e) => setError(asApiError(e).message));
+  const [checks, setChecks] = useState<BackupCheck[]>([]);
+  const load = () => {
+    void api.backupChecks(sid).then(setChecks, () => setChecks([]));
+    return api.backupJobs(sid).then((j) => { setJobs(j); setError(null); }, (e) => setError(asApiError(e).message));
+  };
   useEffect(() => { void load(); }, [sid]);
   const toast = useStore((x) => x.toast);
 
@@ -79,6 +83,23 @@ export function BackupsView({ s }: { s: SessionState }) {
     try {
       await runJob((p) => api.runBackup(sid, j.id, p), { key: `backup:${sid}:${j.id}`, title: `Backing up ${j.name}`, sid, done: (f) => `${j.name} backed up: ${f.split("/").pop()}` });
     } catch { /* the job reports it */ }
+    void load();
+  }
+
+  async function testRestore(j: BackupJob) {
+    try {
+      await runJob((p) => api.testBackupRestore(sid, j.id, p), { key: `backup-test:${sid}:${j.id}`, title: `Testing that ${j.name} restores`, sid, done: (found) => `${j.name}: ${found}` });
+    } catch { /* the job reports it */ }
+    void load();
+  }
+
+  async function weekly(j: BackupJob, on: boolean) {
+    setChecks((all) => all.map((c) => (c.id === j.id ? { ...c, weekly: on } : c)));
+    try {
+      await api.setBackupCheckWeekly(sid, j.id, on);
+    } catch (e) {
+      toast({ kind: "error", title: "Couldn't change the weekly test", body: asApiError(e).message });
+    }
     void load();
   }
 
@@ -151,6 +172,7 @@ export function BackupsView({ s }: { s: SessionState }) {
                   <button className="icon-btn" aria-label={`Change ${j.name}`} title="Change" onClick={() => setEditing(j)}><Pencil size={14} /></button>
                   <button className="icon-btn" aria-label={`Delete ${j.name}`} title="Delete the job" onClick={() => remove(j)}><Trash2 size={14} /></button>
                 </div>
+                {st.files.length > 0 && <RestoreCheck sid={sid} j={j} check={checks.find((c) => c.id === j.id)} onTest={() => testRestore(j)} onWeekly={(on) => weekly(j, on)} />}
                 {st.files.length > 0 && (
                   <button className="backup-files-toggle" onClick={() => setOpen(open === j.id ? null : j.id)}>
                     {open === j.id ? "Hide" : "Show"} {st.files.length} backup{st.files.length === 1 ? "" : "s"} · newest {relativeTime(st.files[0].at)}, {bytes(st.files[0].bytes)}
@@ -180,6 +202,21 @@ export function BackupsView({ s }: { s: SessionState }) {
       </div>
       {editing && <JobDialog s={s} job={editing === "new" ? null : editing} taken={(jobs ?? []).map((x) => x.job.id)} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); void load(); }} />}
       {restoring && <RestoreDialog sid={sid} job={restoring.job} file={restoring.file} onClose={() => setRestoring(null)} />}
+    </div>
+  );
+}
+
+function RestoreCheck({ sid, j, check, onTest, onWeekly }: { sid: string; j: BackupJob; check: BackupCheck | undefined; onTest: () => void; onWeekly: (on: boolean) => void }) {
+  const running = useRunningJob(`backup-test:${sid}:${j.id}`);
+  return (
+    <div className="backup-check">
+      <ShieldCheck size={14} className={check?.at ? (check.ok ? "ok" : "bad") : "faint"} />
+      {check?.at
+        ? <span className={check.ok ? "" : "backup-bad"}>Tested {relativeTime(check.at)}: <span data-no-i18n>{check.detail}</span></span>
+        : <span className="faint">Never tested that it restores</span>}
+      <span className="spacer" />
+      <label><input type="checkbox" checked={!!check?.weekly} onChange={(e) => onWeekly(e.target.checked)} /> <span>Every week</span></label>
+      <button className="btn ghost" disabled={!!running} onClick={onTest}>{running ? "Testing…" : "Test now"}</button>
     </div>
   );
 }

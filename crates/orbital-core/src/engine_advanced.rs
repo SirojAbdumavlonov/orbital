@@ -478,6 +478,278 @@ impl Engine {
         Ok(crate::confighistory::parse(&o.stdout))
     }
 
+    /// What differs between two connected servers. Reads only.
+    pub async fn compare_servers(&self, left: &str, right: &str) -> Result<Vec<crate::compare::Section>> {
+        let (a, b) = (self.session(left).await?, self.session(right).await?);
+        if a.profile.id == b.profile.id {
+            return Err(Error::InvalidInput("choose two different servers".into()));
+        }
+        let (a, b) = tokio::try_join!(a.exec_inspect(crate::compare::SCRIPT), b.exec_inspect(crate::compare::SCRIPT))?;
+        Ok(crate::compare::diff(
+            &crate::compare::parse(&a.0.stdout),
+            &crate::compare::parse(&b.0.stdout),
+        ))
+    }
+
+    /// Works out why a website on a connected server isn't answering. Reads only: the
+    /// server is asked with one script, and the site itself from this computer.
+    pub async fn diagnose_site(&self, sid: &str, address: &str) -> Result<crate::diagnose::Diagnosis> {
+        let trimmed = address.trim();
+        let trimmed = trimmed
+            .strip_prefix("https://")
+            .or_else(|| trimmed.strip_prefix("http://"))
+            .unwrap_or(trimmed);
+        let host = trimmed.split('/').next().unwrap_or_default().to_ascii_lowercase();
+        let host = crate::netcheck::validate_host(&host)?.to_string();
+        if host.contains(':') || !host.contains('.') {
+            return Err(Error::InvalidInput("enter a domain name, like example.com".into()));
+        }
+        let s = self.session(sid).await?;
+        let script = crate::diagnose::script(&host);
+        let lookup = |name: String| async move {
+            let found = tokio::time::timeout(std::time::Duration::from_secs(8), tokio::net::lookup_host((name, 443u16))).await;
+            let mut out: Vec<String> = match found {
+                Ok(Ok(addrs)) => addrs.map(|a| a.ip().to_string()).collect(),
+                _ => Vec::new(),
+            };
+            out.sort();
+            out.dedup();
+            out
+        };
+        let answer = async {
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(12))
+                .danger_accept_invalid_certs(true)
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .map_err(|e| e.to_string())?;
+            match client.get(format!("https://{host}/")).send().await {
+                Ok(r) => Ok(r.status().as_u16()),
+                Err(first) => match client.get(format!("http://{host}/")).send().await {
+                    Ok(r) => Ok(r.status().as_u16()),
+                    Err(_) if first.is_timeout() => Err("timed out".to_string()),
+                    Err(_) => Err("the connection failed".to_string()),
+                },
+            }
+        };
+        let (facts, addresses, server_addresses, answer, tls) = tokio::join!(
+            s.exec_inspect(&script),
+            lookup(host.clone()),
+            lookup(s.profile.host.clone()),
+            answer,
+            crate::tlsinspect::inspect(&host, 443)
+        );
+        let outside = crate::diagnose::Outside {
+            addresses,
+            server_addresses,
+            answer: Some(answer),
+            certificate: tls.ok().map(|t| {
+                if t.trusted {
+                    None
+                } else {
+                    Some(t.problem.unwrap_or_else(|| "it isn't trusted".into()))
+                }
+            }),
+        };
+        Ok(crate::diagnose::judge(&host, &outside, &crate::diagnose::parse(&facts?.0.stdout)))
+    }
+
+    // ---------- does the backup restore? ----------
+
+    /// The last restore test of each backup job on the server.
+    pub async fn backup_checks(&self, sid: &str) -> Result<Vec<crate::backupcheck::BackupCheck>> {
+        let s = self.session(sid).await?;
+        let (o, _) = s.exec_inspect(crate::backupcheck::LIST_SCRIPT).await?;
+        Ok(crate::backupcheck::parse_list(&o.stdout))
+    }
+
+    async fn install_backup_check(&self, s: &crate::ssh::SshSession, job: &crate::backups::BackupJob) -> Result<String> {
+        let (path, _) = crate::backupcheck::paths(&job.id)?;
+        let script = crate::backupcheck::script_in(job, crate::backups::BACKUP_DIR)?;
+        let cmd = crate::backups::write_command(&path, "700");
+        s.exec_privileged_with(&cmd, Some(script.as_bytes()), std::time::Duration::from_secs(30))
+            .await?
+            .check()?;
+        Ok(path)
+    }
+
+    async fn backup_job(&self, sid: &str, id: &str) -> Result<crate::backups::BackupJob> {
+        self.backup_jobs(sid)
+            .await?
+            .into_iter()
+            .find(|x| x.job.id == id)
+            .map(|x| x.job)
+            .ok_or_else(|| Error::NotFound(format!("no backup job {id} on this server")))
+    }
+
+    /// Restores a job's newest backup into a throwaway place on the server and says whether
+    /// that worked. Returns what was found, e.g. `restores, 42 tables`.
+    pub async fn test_backup_restore(&self, sid: &str, id: &str) -> Result<String> {
+        let job = self.backup_job(sid, id).await?;
+        let s = self.session(sid).await?;
+        let path = self.install_backup_check(&s, &job).await?;
+        crate::progress::step("Restoring the newest backup into a throwaway place …");
+        let o = self
+            .system_exec(
+                &s,
+                "backup.verify",
+                id,
+                &crate::shell::quote(&path),
+                std::time::Duration::from_secs(3 * 3600),
+            )
+            .await?
+            .check()?;
+        for line in o.stdout.lines() {
+            if let Some(ok) = line.strip_prefix("@@ok ") {
+                return Ok(ok.to_string());
+            }
+            if let Some(bad) = line.strip_prefix("@@fail ") {
+                return Err(Error::Other(bad.to_string()));
+            }
+        }
+        Err(Error::Other("the test ended without an answer".into()))
+    }
+
+    /// Turns the weekly restore test of a job on or off.
+    pub async fn set_backup_check_weekly(&self, sid: &str, id: &str, weekly: bool) -> Result<()> {
+        let job = self.backup_job(sid, id).await?;
+        let s = self.session(sid).await?;
+        let (_, cron) = crate::backupcheck::paths(id)?;
+        let cmd = if weekly {
+            self.install_backup_check(&s, &job).await?;
+            let text = crate::backupcheck::cron_file(id)?;
+            format!(
+                "printf '%s' {} | {{ {}; }}",
+                crate::shell::quote(&text),
+                crate::backups::write_command(&cron, "644")
+            )
+        } else {
+            format!("rm -f -- {}", crate::shell::quote(&cron))
+        };
+        self.system_exec(
+            &s,
+            if weekly { "backup.verify.on" } else { "backup.verify.off" },
+            id,
+            &cmd,
+            std::time::Duration::from_secs(30),
+        )
+        .await?
+        .check()?;
+        Ok(())
+    }
+
+    // ---------- status page ----------
+
+    pub async fn status_page(&self, sid: &str) -> Result<crate::statuspage::StatusPage> {
+        let s = self.session(sid).await?;
+        let o = s.exec(crate::statuspage::READ).await?;
+        Ok(crate::statuspage::parse(&o.stdout))
+    }
+
+    /// Sets the server's status page up, or changes what it shows.
+    pub async fn status_page_save(&self, sid: &str, spec: crate::statuspage::StatusSpec) -> Result<crate::statuspage::StatusPage> {
+        use crate::statuspage as sp;
+        let spec = sp::validate(&spec)?;
+        let s = self.session(sid).await?;
+        let check = s.exec(sp::PREFLIGHT).await?;
+        if check.exit_code != 0 {
+            return Err(Error::InvalidInput(check.stderr.trim().to_string()));
+        }
+        let limit = std::time::Duration::from_secs(180);
+        s.exec_privileged_with(sp::WRITE_SCRIPT, Some(sp::SCRIPT.as_bytes()), limit)
+            .await?
+            .check()?;
+        let json = serde_json::to_vec(&spec).map_err(|e| Error::Other(e.to_string()))?;
+        let r = s.exec_privileged_with(sp::START, Some(&json), limit).await;
+        match r {
+            Ok(o) => {
+                self.record_exec(&s, Category::Command, "statuspage.save", &spec.title, sp::START, &o);
+                o.check()?;
+            }
+            Err(e) => {
+                self.record_error(&s, Category::Command, "statuspage.save", &spec.title, None, &e);
+                return Err(e);
+            }
+        }
+        self.status_page(sid).await
+    }
+
+    /// Takes the status page off the server, with its history.
+    pub async fn status_page_remove(&self, sid: &str) -> Result<()> {
+        let s = self.session(sid).await?;
+        self.system_exec(
+            &s,
+            "statuspage.remove",
+            crate::statuspage::SITE_DIR,
+            crate::statuspage::REMOVE,
+            std::time::Duration::from_secs(60),
+        )
+        .await?
+        .check()?;
+        Ok(())
+    }
+
+    // ---------- deploy on push ----------
+
+    pub async fn auto_deploy(&self, sid: &str, app_id: &str) -> Result<crate::autodeploy::AutoDeploy> {
+        let s = self.session(sid).await?;
+        let o = s.exec(&crate::autodeploy::status_command(app_id)?).await?;
+        Ok(crate::autodeploy::parse_status(&o.stdout))
+    }
+
+    /// Makes the server deploy this app by itself whenever its branch gets a new commit.
+    pub async fn auto_deploy_on(
+        &self,
+        sid: &str,
+        app_id: &str,
+        input: crate::autodeploy::AutoDeployInput,
+    ) -> Result<crate::autodeploy::AutoDeploy> {
+        let s = self.session(sid).await?;
+        let app = crate::deploy::get_app(&self.db, app_id)?;
+        if app.profile_id != s.profile.id {
+            return Err(Error::InvalidInput("that app belongs to another server".into()));
+        }
+        let channel = match input.channel_id.as_deref().filter(|c| !c.is_empty()) {
+            Some(id) => {
+                let (chat, _, token) = self.watch_channel(id)?;
+                Some((token, chat))
+            }
+            None => None,
+        };
+        let script = crate::autodeploy::install_script(
+            &app,
+            &s.profile.username,
+            input.health_url.as_deref(),
+            channel.as_ref().map(|(t, c)| (t.as_str(), c.as_str())),
+        )?;
+        // The script goes over stdin: it can hold the bot token, so only the command is audited.
+        self.system_exec_with(
+            &s,
+            "deploy.auto.on",
+            &app.name,
+            "sh -s",
+            Some(script.as_bytes()),
+            std::time::Duration::from_secs(120),
+        )
+        .await?
+        .check()?;
+        self.auto_deploy(sid, app_id).await
+    }
+
+    pub async fn auto_deploy_off(&self, sid: &str, app_id: &str) -> Result<()> {
+        let s = self.session(sid).await?;
+        self.system_exec(
+            &s,
+            "deploy.auto.off",
+            app_id,
+            &crate::autodeploy::remove_command(app_id)?,
+            std::time::Duration::from_secs(60),
+        )
+        .await?
+        .check()?;
+        Ok(())
+    }
+
     // ---------- packages ----------
 
     pub async fn installed_packages(&self, sid: &str) -> Result<Vec<crate::packages::Package>> {

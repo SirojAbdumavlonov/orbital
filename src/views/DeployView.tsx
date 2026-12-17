@@ -4,6 +4,7 @@ import { confirm, Modal } from "../components/ui";
 import { api, App, AppInput, asApiError, Checkout, DeployRecord, RestartKind } from "../lib/api";
 import { SessionState, useStore } from "../store";
 import { useKept } from "../lib/kept";
+import { AutoDeployCard } from "../components/AutoDeploy";
 
 const blank = (): AppInput => ({ name: "", path: "/srv/", branch: "main", build: "", restartKind: "none", restartTarget: null });
 
@@ -128,7 +129,13 @@ export function DeployView({ s }: { s: SessionState }) {
   }
 
   async function remove(a: App) {
-    if (!(await confirm({ title: `Remove ${a.name} from Deploy?`, body: "Only Orbital's settings for it are removed. Nothing on the server changes.", confirmLabel: "Remove", danger: true }))) return;
+    if (!(await confirm({ title: `Remove ${a.name} from Deploy?`, body: "Orbital's settings for it are removed, and deploy on push is turned off if it was on. The app and its files stay as they are.", confirmLabel: "Remove", danger: true }))) return;
+    if ((await api.autoDeploy(sid, a.id).catch(() => null))?.on) {
+      try { await api.autoDeployOff(sid, a.id); } catch (e) {
+        toast({ kind: "error", title: "Couldn't turn off deploy on push, so the app was kept", body: asApiError(e).message });
+        return;
+      }
+    }
     await api.deleteApp(a.id).catch(() => {});
     setSel(null);
     loadApps();
@@ -169,6 +176,7 @@ export function DeployView({ s }: { s: SessionState }) {
               <button className="icon-btn" aria-label="Remove app" title="Remove from Deploy" onClick={() => remove(app)}><Trash2 size={14} /></button>
               <button className="btn primary big" disabled={running || !!checkoutError} onClick={() => run(null)}>{running ? <Loader2 size={14} className="spin" /> : <Rocket size={14} />} {running ? "Deploying…" : "Deploy"}</button>
             </div>
+            <div style={{ padding: "0 16px" }}><AutoDeployCard sid={sid} app={app} /></div>
             {checkoutError && <div className="alert" style={{ margin: "0 16px 12px" }}>{checkoutError}</div>}
             {checkout && checkout.dirty.length > 0 && (
               <div className="notice warn-notice"><AlertTriangle size={14} /> These files were changed on the server and aren't committed, so deploying is blocked until they are committed or reverted: <span className="mono">{checkout.dirty.join(", ")}</span></div>

@@ -219,6 +219,11 @@ impl TeamClient {
         self.me.public()
     }
 
+    /// Signs something this member says about themselves; see `crypto::sign_statement`.
+    pub fn sign_statement(&self, message: &str) -> String {
+        sign_statement(&self.me, message)
+    }
+
     async fn call<R: DeserializeOwned>(&self, method: Method, path: &str, body: Option<Vec<u8>>) -> Result<R> {
         let body = body.unwrap_or_default();
         let time = unix_now();

@@ -24,7 +24,7 @@ impl Engine {
     }
 
     /// The Telegram channel's chat, name and token (from the vault).
-    fn watch_channel(&self, id: &str) -> Result<(String, String, crate::secrets::Secret)> {
+    pub(crate) fn watch_channel(&self, id: &str) -> Result<(String, String, crate::secrets::Secret)> {
         let c = nt::get(&self.db, id)?;
         let ChannelConfig::Telegram { chat_id, .. } = &c.config else {
             return Err(Error::InvalidInput(

@@ -19,6 +19,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use zeroize::Zeroizing;
 
+#[path = "engine_team_access.rs"]
+mod access;
+pub use access::{AccessState, FormerMember, TeamAccess, TeamSshKey};
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TeamSummary {
@@ -38,6 +42,8 @@ pub struct TeamMember {
     pub fingerprint: String,
     /// This computer has checked this person's keys, or an admin it trusts has.
     pub verified: bool,
+    /// The SSH key they asked teammates to give access to, if they published one.
+    pub ssh_key: Option<TeamSshKey>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -82,6 +88,8 @@ pub struct TeamView {
     pub my_fingerprint: String,
     pub members: Vec<TeamMember>,
     pub items: Vec<TeamItem>,
+    /// People who are no longer in the team but whose SSH keys this computer knows.
+    pub former: Vec<FormerMember>,
     /// Things that did not check out. Shown to the user as they are.
     pub warnings: Vec<String>,
 }
@@ -336,6 +344,7 @@ impl Engine {
             my_fingerprint: client.keys().fingerprint(),
             members: Vec::new(),
             items: Vec::new(),
+            former: Vec::new(),
             warnings: Vec::new(),
         };
         if view.pending {
@@ -366,8 +375,13 @@ impl Engine {
                     pulled.undecryptable.len()
                 ));
             }
+            for item in pulled.items.iter().filter(|i| i.kind == access::KIND) {
+                if let Some(problem) = self.team_key_seen(id, &info, item)? {
+                    view.warnings.push(problem);
+                }
+            }
             let conn = self.db.conn();
-            for item in pulled.items {
+            for item in pulled.items.into_iter().filter(|i| i.kind != access::KIND) {
                 let known: Option<i64> = conn
                     .query_row("SELECT rev FROM team_items WHERE team_id = ?1 AND id = ?2", [id, &item.id], |r| {
                         r.get(0)
@@ -396,6 +410,7 @@ impl Engine {
                 )?;
             }
         }
+        self.team_keys_into(id, &info, &mut view)?;
         let names: BTreeMap<&str, &str> = info.members.iter().map(|m| (m.id.as_str(), m.name.as_str())).collect();
         for row in self.team_rows(id)? {
             if let Some(item) = self.team_item(id, row, &names)? {
@@ -577,13 +592,14 @@ impl Engine {
                             self.update_profile(&l, input)?.id
                         }
                         None => {
+                            let key_path = self.team_my_key_path(id);
                             self.create_profile(ProfileInput {
                                 name: s.name,
                                 host: s.host,
                                 port: Some(s.port),
                                 username: s.username,
-                                auth_method: AuthMethod::Agent,
-                                key_path: None,
+                                auth_method: if key_path.is_some() { AuthMethod::Key } else { AuthMethod::Agent },
+                                key_path,
                                 sudo_mode: None,
                                 group_name: Some(team.name.clone()),
                                 color: None,
@@ -796,6 +812,7 @@ impl Engine {
             self.secrets.delete(&vault_key(id))?;
             let conn = self.db.conn();
             conn.execute("DELETE FROM team_items WHERE team_id = ?1", [id])?;
+            conn.execute("DELETE FROM team_keys WHERE team_id = ?1", [id])?;
             conn.execute("DELETE FROM teams WHERE id = ?1", [id])?;
             Ok(())
         }
@@ -841,6 +858,7 @@ fn members(info: &TeamInfo, client: &TeamClient, trust: &Trust) -> Vec<TeamMembe
             me: m.id == client.member,
             fingerprint: m.keys.fingerprint(),
             verified: m.id == client.member || (m.keys.member_id() == m.id && trust.roster.members.contains(&m.id)),
+            ssh_key: None,
         })
         .collect()
 }

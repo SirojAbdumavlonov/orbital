@@ -64,12 +64,22 @@ const authReport = () => ({
 });
 
 // DNS: one Cloudflare account; records "propagate" a few seconds after they change.
+const demoTeamKey = (tail: string, mine = false) => ({ fingerprint: `SHA256:Demo0nlyKeyFingerprint${tail}`, algorithm: "ssh-ed25519", onThisComputer: mine });
+// Which servers each teammate's key is on: "<member> <profile>".
+const demoChecks = new Map<string, { id: string; weekly: boolean; at: number | null; ok: boolean; detail: string }>();
+let demoStatus: { title: string; checks: { name: string; url: string }[] } | null = null;
+const demoAuto = new Map<string, unknown>();
+const demoFixed = new Set<string>();
+const demoUntil = new Map<string, string>();
+const demoAccess = new Set(["m2 p1", "m2 p2", "m9 p1"]);
+const sessionProfile = (sid: string) => sid.replace(/^s-/, "").replace(/-\d+$/, "");
 const demoTeam = {
   in: true,
+  former: [{ id: "m9", name: "Jamie" }],
   members: [
-    { id: "m1", name: "Alex", role: "owner", pending: false, me: true, fingerprint: "7F3A-92C1-K8QD-5M2X", verified: true },
-    { id: "m2", name: "Robin", role: "admin", pending: false, me: false, fingerprint: "B41N-6WZP-03HT-9RVE", verified: true },
-    { id: "m3", name: "Sam", role: "member", pending: true, me: false, fingerprint: "QX72-1DMA-V5KJ-8C4N", verified: false },
+    { id: "m1", name: "Alex", role: "owner", pending: false, me: true, fingerprint: "7F3A-92C1-K8QD-5M2X", verified: true, sshKey: null as any },
+    { id: "m2", name: "Robin", role: "admin", pending: false, me: false, fingerprint: "B41N-6WZP-03HT-9RVE", verified: true, sshKey: demoTeamKey("Robin") as any },
+    { id: "m3", name: "Sam", role: "member", pending: true, me: false, fingerprint: "QX72-1DMA-V5KJ-8C4N", verified: false, sshKey: null as any },
   ],
   items: [
     { id: "t1", kind: "server", rev: 1, status: "new", localId: null, name: "staging-web", detail: "deploy@198.51.100.24:22", sudo: false, localDetail: null, by: "Robin" },
@@ -361,6 +371,7 @@ const tools = ([
   { id: "apache", name: "Apache", category: "Web server", running: true, binary: "/usr/sbin/apache2", unit: "apache2.service", unitState: "active", paths: [{ path: "/etc/apache2", isDir: true }] },
   { id: "haproxy", name: "HAProxy", category: "Load balancer", running: true, binary: "/usr/sbin/haproxy", unit: "haproxy.service", unitState: "active", paths: [{ path: "/etc/haproxy/haproxy.cfg", isDir: false }] },
   { id: "mysql", name: "MySQL / MariaDB", category: "Database", running: true, binary: "/usr/sbin/mysqld", unit: "mysql.service", unitState: "active", paths: [{ path: "/etc/mysql", isDir: true }] },
+  { id: "git", name: "Git", category: "Development", running: false, binary: "/usr/bin/git", unit: null, unitState: null, paths: [], onHost: true, containers: [] },
   { id: "cron", name: "Cron", category: "Scheduling", running: true, binary: "/usr/sbin/cron", unit: "cron.service", unitState: "active", paths: [{ path: "/etc/crontab", isDir: false }, { path: "/etc/cron.d", isDir: true }] },
   { id: "memcached", name: "Memcached", category: "Database", running: true, binary: "/usr/bin/memcached", unit: "memcached.service", unitState: "active", paths: [{ path: "/etc/memcached.conf", isDir: false }], containers: [] },
   { id: "redis", name: "Redis", category: "Database", running: true, binary: "/usr/bin/redis-server", unit: "redis-server.service", unitState: "inactive", paths: [{ path: "/etc/redis/redis.conf", isDir: false }], containers: ["shop-cache-1"] },
@@ -2085,7 +2096,7 @@ export function install() {
       case "teams": return demoTeam.in ? [{ id: "demo-team", name: "Platform", server: "https://team.example.com" }] : [];
       case "team_default_server": return "https://team.example.com";
       case "team_create": case "team_join": demoTeam.in = true; return { id: "demo-team", name: "Platform", server: "https://team.example.com" };
-      case "team_sync": return JSON.parse(JSON.stringify({ id: "demo-team", name: "Platform", server: "https://team.example.com", myRole: "owner", pending: false, myFingerprint: "7F3A-92C1-K8QD-5M2X", members: demoTeam.members, items: demoTeam.items, warnings: [] }));
+      case "team_sync": return JSON.parse(JSON.stringify({ id: "demo-team", name: "Platform", server: "https://team.example.com", myRole: "owner", pending: false, myFingerprint: "7F3A-92C1-K8QD-5M2X", members: demoTeam.members, items: demoTeam.items, former: demoTeam.former, warnings: [] }));
       case "team_accept": {
         const i = demoTeam.items.find((x) => x.id === (args as any).item);
         if (i) Object.assign(i, { status: "same", localId: i.localId ?? i.id, localDetail: null });
@@ -2104,6 +2115,61 @@ export function install() {
       case "team_set_role": { const m = demoTeam.members.find((x) => x.id === (args as any).member); if (m) m.role = (args as any).role; return null; }
       case "team_remove_member": demoTeam.members = demoTeam.members.filter((x) => x.id !== (args as any).member); return null;
       case "team_leave": demoTeam.in = false; return null;
+      case "team_publish_key": { const me = demoTeam.members.find((x) => x.me); if (me) me.sshKey = demoTeamKey("Alex", true); return null; }
+      case "diagnose_site": {
+        await new Promise((r) => setTimeout(r, 900));
+        const host = String((args as any).address).replace(/^https?:\/\//, "").split("/")[0];
+        const fixed = demoFixed.has(host);
+        return { host, up: fixed, answer: fixed ? `${host} is up.` : "The api container ran out of memory at 2026-12-17 03:12 and was stopped.",
+          fix: fixed ? null : (demoFixed.add(host), { kind: "container", name: "api", action: "start", label: "Start api" }),
+          steps: [
+            { title: "Domain name", state: "ok", detail: "203.0.113.10" },
+            { title: "Disk space", state: "ok", detail: "61% used" },
+            { title: "Firewall", state: "ok", detail: "ports 80 and 443 are open" },
+            { title: "Web server", state: "ok", detail: "nginx is running" },
+            { title: "Site settings", state: "ok", detail: `/etc/nginx/sites-enabled/${host}` },
+            fixed ? { title: "The app", state: "ok", detail: "listening on port 4000" } : { title: "The app", state: "bad", detail: "container api is exited" },
+            { title: "Asked on the server", state: fixed ? "ok" : "bad", detail: fixed ? "HTTP 200" : "HTTP 502" },
+            { title: "Certificate", state: "ok", detail: "browsers accept it" },
+            { title: "Asked from your computer", state: fixed ? "ok" : "bad", detail: fixed ? "HTTP 200" : "HTTP 502" },
+          ] };
+      }
+      case "backup_checks": return [...demoChecks.values()];
+      case "set_backup_check_weekly": { const id = (args as any).id; demoChecks.set(id, { at: null, ok: false, detail: "", ...demoChecks.get(id), id, weekly: (args as any).weekly }); return null; }
+      case "test_backup_restore": {
+        await new Promise((r) => setTimeout(r, 1500));
+        const id = (args as any).id;
+        demoChecks.set(id, { weekly: false, ...demoChecks.get(id), id, at: Math.floor(Date.now() / 1000), ok: true, detail: "restores, 42 tables" });
+        return "restores, 42 tables";
+      }
+      case "status_page": return { spec: demoStatus, folder: "/var/www/orbital-status" };
+      case "status_page_save": demoStatus = (args as any).spec; return { spec: demoStatus, folder: "/var/www/orbital-status" };
+      case "status_page_remove": demoStatus = null; return null;
+      case "auto_deploy": return demoAuto.get((args as any).appId) ?? { on: false, healthUrl: null, telegram: false, lastAt: null, lastOk: false, lastMessage: null };
+      case "auto_deploy_on": {
+        const i = (args as any).input, v = { on: true, healthUrl: i.healthUrl || null, telegram: !!i.channelId, lastAt: Math.floor(Date.now() / 1000) - 840, lastOk: true, lastMessage: "deployed Fix the checkout button" };
+        demoAuto.set((args as any).appId, v); return v;
+      }
+      case "auto_deploy_off": demoAuto.delete((args as any).appId); return null;
+      case "compare_servers": return [
+        { id: "system", title: "System", same: 5, rows: [{ name: "Memory", left: "7.8 GB", right: "3.8 GB" }] },
+        { id: "runtimes", title: "Languages and tools", same: 4, rows: [{ name: "Node.js", left: "v20.11.1", right: "v18.19.0" }, { name: "PHP", left: null, right: "PHP 8.3.6" }] },
+        { id: "ports", title: "Open ports", same: 3, rows: [{ name: "6379", left: "this server only", right: "open to the network" }] },
+        { id: "packages", title: "Packages", same: 612, rows: [{ name: "openssl", left: "3.0.13-0ubuntu3.4", right: "3.0.2-0ubuntu1.18" }, { name: "imagemagick", left: null, right: "8:6.9.12" }] },
+      ];
+      case "team_access_check": {
+        const p = profiles.find((x) => x.id === sessionProfile((args as any).sessionId));
+        await new Promise((r) => setTimeout(r, 350));
+        return { state: demoAccess.has(`${(args as any).member} ${p?.id}`) ? "current" : "none", user: p?.username ?? "deploy", until: demoUntil.get(`${(args as any).member} ${p?.id}`) ?? null };
+      }
+      case "team_access_give": {
+        const k = `${(args as any).member} ${sessionProfile((args as any).sessionId)}`, h = (args as any).hours as number | null;
+        demoAccess.add(k);
+        if (h) demoUntil.set(k, new Date(Date.now() + h * 3600e3).toISOString().slice(0, 16).replace("T", " ")); else demoUntil.delete(k);
+        return null;
+      }
+      case "team_access_take": return demoAccess.delete(`${(args as any).member} ${sessionProfile((args as any).sessionId)}`) ? 1 : 0;
+      case "team_forget_member": demoTeam.former = demoTeam.former.filter((x) => x.id !== (args as any).member); return null;
       case "dns_accounts": return dnsAccounts.map((a) => ({ ...a }));
       case "add_dns_account": {
         await new Promise((r) => setTimeout(r, 600));

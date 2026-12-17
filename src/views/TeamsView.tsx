@@ -1,5 +1,6 @@
 import { AlertTriangle, Check, Copy, KeyRound, Link2, LogOut, Plus, RefreshCw, Server, ShieldCheck, TerminalSquare, UserPlus, Users } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AccessDialog, MyKeyDialog, type AccessSubject } from "../components/TeamAccess";
 import { confirm, Modal } from "../components/ui";
 import { api, asApiError, Snippet, TeamInviteRow, TeamItem, TeamMember, TeamRole, TeamSummary, TeamView } from "../lib/api";
 import { useKept } from "../lib/kept";
@@ -38,7 +39,7 @@ export function TeamsView() {
         ) : teams ? (
           <div className="empty"><div>
             <h3>Work on the same servers</h3>
-            <p>Share server addresses and snippets with your team, encrypted before they leave this computer. Passwords and SSH keys are never shared: everyone signs in as themselves.</p>
+            <p>Give a teammate access to a server in one click, and take it away when they leave. Passwords and private keys are never shared: everyone signs in with their own key.</p>
             <p className="faint">{builtIn ? "If a teammate already made a team, ask them for an invite link." : "A team lives on a team server you run yourself. If a teammate already set one up, ask them for an invite link."}</p>
             <div className="row" style={{ justifyContent: "center", gap: 8, marginTop: 14 }}>
               <button className="btn primary" onClick={() => setDialog("join")}>Join with an invite link</button>
@@ -120,7 +121,7 @@ function TeamPage({ team, onGone, onRenamed }: { team: TeamSummary; onGone: () =
   const [view, setView] = useState<TeamView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [dialog, setDialog] = useState<"invite" | "share" | { check: TeamMember } | null>(null);
+  const [dialog, setDialog] = useState<"invite" | "share" | "key" | { check: TeamMember } | { access: AccessSubject } | null>(null);
   const alive = useRef(true);
   const sync = useCallback(async () => {
     setLoading(true);
@@ -159,7 +160,12 @@ function TeamPage({ team, onGone, onRenamed }: { team: TeamSummary; onGone: () =
     await act(() => api.teamUnshare(team.id, i.id), "Couldn't stop sharing it");
   }
   async function removeMember(m: TeamMember) {
-    if (!(await confirm({ title: m.pending ? `Turn ${m.name} away?` : `Remove ${m.name} from the team?`, body: m.pending ? "They will need a new invite to ask again." : "They lose access at once and the team gets a new key. Servers they already added stay on their computer, and their access to those servers is not changed: remove their SSH keys there too.", confirmLabel: m.pending ? "Turn away" : "Remove", danger: true }))) return;
+    // Someone who shared an SSH key may be able to sign in to servers: deal with that first.
+    if (!m.pending && m.sshKey) return setDialog({ access: { mode: "remove", member: m } });
+    if (!(await confirm({ title: m.pending ? `Turn ${m.name} away?` : `Remove ${m.name} from the team?`, body: m.pending ? "They will need a new invite to ask again." : "They lose the team at once and the team gets a new key. They never shared an SSH key here, so if you gave them a way into a server some other way, take that away on the server.", confirmLabel: m.pending ? "Turn away" : "Remove", danger: true }))) return;
+    await dropMember(m);
+  }
+  async function dropMember(m: { id: string; name: string }) {
     try {
       const keyProblem = await api.teamRemoveMember(team.id, m.id);
       if (keyProblem) toast({ kind: "error", title: `${m.name} was removed, but the team key was not changed`, body: keyProblem });
@@ -173,6 +179,12 @@ function TeamPage({ team, onGone, onRenamed }: { team: TeamSummary; onGone: () =
     try { await api.teamLeave(team.id, localOnly); onGone(); } catch (e) { toast({ kind: "error", title: "Couldn't leave the team", body: why(e) }); }
   }
 
+  async function forget(f: { id: string; name: string }) {
+    if (!(await confirm({ title: `Stop listing ${f.name}?`, body: "Orbital forgets their SSH keys, so it can no longer find them on your servers for you. Do this once their access is gone.", confirmLabel: "Stop listing" }))) return;
+    await act(() => api.teamForgetMember(team.id, f.id), "Couldn't do that");
+  }
+
+  const me = view?.members.find((m) => m.me);
   const manage = view ? view.myRole : "viewer";
   const { review, shared } = splitItems(view?.items ?? []);
   const canShare = !!view && !view.pending && view.myRole !== "viewer";
@@ -218,6 +230,25 @@ function TeamPage({ team, onGone, onRenamed }: { team: TeamSummary; onGone: () =
                 ))}</ul>
               </section>
             )}
+            {view.myRole !== "viewer" && me && (
+              <section>
+                <h3>Your access</h3>
+                <ul className="team-list"><li className="team-row">
+                  <KeyRound size={15} className="team-row-icon" />
+                  <div className="team-row-main">
+                    {me.sshKey ? <>
+                      <div className="team-row-title">Teammates can give you access to their servers</div>
+                      <div className="team-row-detail mono" data-no-i18n>{me.sshKey.fingerprint}</div>
+                      {!me.sshKey.onThisComputer && <div className="team-row-problem">This key isn't in ~/.ssh on this computer. If you no longer have it, choose another.</div>}
+                    </> : <>
+                      <div className="team-row-title">Choose your SSH key</div>
+                      <div className="team-row-detail">A teammate can then let you into a server in one click, without sending you a password.</div>
+                    </>}
+                  </div>
+                  <div className="team-row-actions"><button className={`btn ${me.sshKey ? "" : "primary"}`} onClick={() => setDialog("key")}>{me.sshKey ? "Change" : "Choose a key"}</button></div>
+                </li></ul>
+              </section>
+            )}
             <section>
               <div className="team-section-head">
                 <h3>Shared</h3>
@@ -244,10 +275,12 @@ function TeamPage({ team, onGone, onRenamed }: { team: TeamSummary; onGone: () =
                       {m.pending ? <span className="badge warn">waiting</span> : m.verified ? <span className="badge ok"><ShieldCheck size={11} /> verified</span> : <span className="badge">not verified here</span>}
                     </div>
                     <div className="team-row-detail mono">{m.fingerprint}</div>
+                    {!m.pending && !m.me && !m.sshKey && canManage(manage) && <div className="team-row-detail faint">Hasn't chosen an SSH key yet, so they can't be given access to servers.</div>}
                   </div>
                   <div className="team-row-actions">
                     {m.pending && canManage(manage, m.role) && <button className="btn primary" onClick={() => setDialog({ check: m })}>Review</button>}
                     {!m.pending && !m.verified && <button className="btn" onClick={() => setDialog({ check: m })}>Verify</button>}
+                    {!m.pending && !m.me && m.verified && m.sshKey && canManage(manage) && <button className="btn" onClick={() => setDialog({ access: { mode: "manage", member: m } })}><Server size={13} /> Server access</button>}
                     {!m.pending && !m.me && canManage(manage, m.role)
                       ? <select className="input team-role" aria-label={`Role of ${m.name}`} value={m.role} onChange={(e) => { const role = e.target.value as TeamRole; void act(() => api.teamSetRole(team.id, m.id, role), "Couldn't change the role"); }}>
                           {rolesFor(manage).map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
@@ -258,6 +291,21 @@ function TeamPage({ team, onGone, onRenamed }: { team: TeamSummary; onGone: () =
                 </li>
               ))}</ul>
             </section>
+            {view.former.length > 0 && canManage(manage) && (
+              <section>
+                <h3>No longer in the team</h3>
+                <p className="faint team-hint">They shared an SSH key while they were here. Check that it isn't still on any of your servers.</p>
+                <ul className="team-list">{view.former.map((f) => (
+                  <li key={f.id} className="team-row">
+                    <div className="team-row-main"><div className="team-row-title"><span data-no-i18n>{f.name}</span></div></div>
+                    <div className="team-row-actions">
+                      <button className="btn" onClick={() => setDialog({ access: { mode: "former", member: f } })}>Check my servers</button>
+                      <button className="btn" onClick={() => forget(f)}>Stop listing</button>
+                    </div>
+                  </li>
+                ))}</ul>
+              </section>
+            )}
             {canManage(manage) && <Invites teamId={team.id} refreshKey={dialog === null} />}
           </>
         )}
@@ -265,7 +313,9 @@ function TeamPage({ team, onGone, onRenamed }: { team: TeamSummary; onGone: () =
       </div>
       {dialog === "invite" && view && <InviteDialog teamId={team.id} role={view.myRole} onClose={() => setDialog(null)} />}
       {dialog === "share" && view && <ShareDialog teamId={team.id} items={view.items} onClose={() => setDialog(null)} onDone={() => { setDialog(null); void sync(); }} />}
-      {dialog && typeof dialog === "object" && <CheckDialog member={dialog.check} onClose={() => setDialog(null)} onConfirm={async () => {
+      {dialog === "key" && view && <MyKeyDialog teamId={team.id} current={me?.sshKey ?? null} onClose={() => setDialog(null)} onDone={() => { setDialog(null); void sync(); }} />}
+      {dialog && typeof dialog === "object" && "access" in dialog && view && <AccessDialog teamId={team.id} subject={dialog.access} items={view.items} onRemove={() => dropMember(dialog.access.member)} onClose={() => { setDialog(null); void sync(); }} />}
+      {dialog && typeof dialog === "object" && "check" in dialog && <CheckDialog member={dialog.check} onClose={() => setDialog(null)} onConfirm={async () => {
         const m = dialog.check;
         setDialog(null);
         await act(() => (m.pending ? api.teamApprove : api.teamVerify)(team.id, m.id, m.fingerprint), m.pending ? "Couldn't let them in" : "Couldn't save that", m.pending ? `${m.name} is in the team` : `${m.name} is verified on this computer`);

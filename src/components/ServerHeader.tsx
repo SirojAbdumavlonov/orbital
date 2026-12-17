@@ -1,5 +1,5 @@
 import { closing } from "../lib/closing";
-import { AppWindow, Archive, History, DatabaseZap, BellRing, X as CloseIcon, Unplug, Bot, Layers, LogIn, NotebookPen, HardDrive, PackageCheck, Stethoscope, ArrowLeftRight, Rocket, ScrollText, Users as UsersIcon, KeyRound, Radar, Download, ListTree, PackageSearch, Settings2, ShieldHalf, Waypoints } from "lucide-react";
+import { AppWindow, Archive, History, DatabaseZap, BellRing, X as CloseIcon, Unplug, Bot, Layers, LogIn, NotebookPen, HardDrive, PackageCheck, Stethoscope, ArrowLeftRight, Rocket, ScrollText, Users as UsersIcon, KeyRound, Radar, Download, ListTree, PackageSearch, Settings2, ShieldHalf, Waypoints, GitCompareArrows, CircleCheckBig } from "lucide-react";
 import { AREAS, Area, areaOfCategory, suggestTools, TOOL_AREA } from "../lib/toolAreas";
 import { moveInGrid } from "../lib/gridKeys";
 import { useFailed, useSessionHealth } from "../lib/health";
@@ -65,6 +65,9 @@ const BUILTIN: Record<string, { name: string; hint: string; icon: typeof Gauge }
   processes: { name: "Processes", hint: "Every process as a tree; stop, kill, pause, change priority", icon: ListTree },
   disks: { name: "Disks", hint: "Devices, partitions, space and inodes, fstab, disk health (SMART)", icon: HardDrive },
   packages: { name: "Packages", hint: "What's installed; search, install and remove software (apt/dnf)", icon: PackageSearch },
+  compare: { name: "Compare servers", hint: "What is different from another of your servers: versions, packages, ports, services, websites", icon: GitCompareArrows },
+  whydown: { name: "Why is it down?", hint: "Type a website: Orbital checks DNS, the certificate, the firewall, nginx and the app, and says what is wrong", icon: Stethoscope },
+  statuspage: { name: "Status page", hint: "A public page that shows whether your websites are working, with 90 days of history", icon: CircleCheckBig },
   confighistory: { name: "Config history", hint: "Every config file Orbital has kept earlier versions of: compare with now, put one back", icon: History },
   system: { name: "System", hint: "Server name, time zone and keeping the clock in sync", icon: Settings2 },
   kernel: { name: "Kernel tuning", hint: "sysctl settings with recommendations for servers; apply in one step", icon: Cpu },

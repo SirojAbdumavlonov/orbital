@@ -1,5 +1,5 @@
 import { ServerAvatar } from "./ServerAvatar";
-import { Bell, BellOff, FileInput, Loader2, NotebookPen, Plus, FileText } from "lucide-react";
+import { Bell, BellOff, FileInput, Loader2, NotebookPen, Plus, FileText, Wallet } from "lucide-react";
 import { useEffect, useState } from "react";
 import { isSsh, SessionState, useStore } from "../store";
 import { Profile } from "../lib/api";
@@ -9,6 +9,7 @@ import { label, useRange } from "../lib/range";
 import { RangePicker } from "./RangePicker";
 import { CompareServers } from "./CompareChart";
 import { FleetReportDialog } from "./FleetReport";
+import { CostsDialog } from "./Costs";
 import { certText, updatesText, useFleet } from "../lib/fleet";
 import { noteName, useNotes } from "../lib/notes";
 import { Animated, Sparkline } from "./ui";
@@ -58,6 +59,7 @@ const WEEK = { preset: "7d" } as const;
 function Overview() {
   const { profiles, sessions } = useStore();
   const [report, setReport] = useState(false);
+  const [costs, setCosts] = useState(false);
   const live: Record<string, SessionState> = {};
   for (const x of Object.values(sessions)) if (!x.lost) live[x.profile.id] = x;
   const list = [...profiles].sort((a, b) => Number(!!live[b.id]) - Number(!!live[a.id]) || when(b) - when(a) || a.name.localeCompare(b.name));
@@ -65,6 +67,7 @@ function Overview() {
     <div className="overview">
       <div className="overview-head">
         <span className="faint overview-title">Your servers · {Object.keys(live).length} of {profiles.length} connected</span>
+        <button className="btn ghost" title="What each server costs a month, and which ones you hardly use" onClick={() => setCosts(true)}><Wallet size={13} /> Costs…</button>
         <button className="btn ghost" title="All servers in one table, to save as CSV or Markdown" onClick={() => setReport(true)}><FileText size={13} /> Report…</button>
         <RangePicker />
       </div>
@@ -74,6 +77,7 @@ function Overview() {
       </Animated>
       <CompareServers profiles={list} />
       {report && <FleetReportDialog onClose={() => setReport(false)} />}
+      {costs && <CostsDialog onClose={() => setCosts(false)} />}
     </div>
   );
 }

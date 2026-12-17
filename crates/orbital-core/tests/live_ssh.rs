@@ -4539,3 +4539,476 @@ async fn incident_timeline_reads_the_servers_records() {
     engine.run_command(&s.id, &format!("rm -f {marker}"), true).await.unwrap();
     assert!(r.events.iter().any(|x| x.kind == "file" && x.detail == marker), "{r:?}");
 }
+
+/// Teams: a teammate publishes a key, an admin gives them access on a real server, they sign
+/// in with it, and taking the access away locks them out again. A team server runs in-process.
+#[tokio::test]
+async fn team_access_is_given_used_and_taken_away() {
+    use orbital_core::engine::AccessState;
+    use orbital_team::server::{serve, App};
+    use orbital_team::store::Store;
+    let Some(e) = env() else { return };
+    let Some(input) = key_profile(&e) else { return };
+    let admin_key = input.key_path.clone().unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("team.db")).unwrap();
+    store.set_bootstrap("setup").unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(serve(listener, App::new(store)));
+
+    let (admin, dana) = (engine(), engine());
+    let team = admin.team_create(&url, "setup", "Platform", "Olga").await.unwrap();
+    let id = team.id;
+    let link = admin.team_invite(&id, "member", "Dana").await.unwrap();
+    dana.team_join(&link, "Dana").await.unwrap();
+    let waiting = admin.team_sync(&id).await.unwrap();
+    let member = waiting.members.iter().find(|m| m.pending).unwrap().clone();
+    admin.team_approve(&id, &member.id, &member.fingerprint).await.unwrap();
+    dana.team_sync(&id).await.unwrap();
+
+    let p = admin.create_profile(input).unwrap();
+    let s = connect(&admin, &p.id, None).await;
+    let before = admin.authorized_keys(&s.id).await.unwrap().keys.len();
+
+    // No key published yet: nothing to give.
+    let r = admin.team_access_give(&id, &member.id, "SHA256:none", None, &s.id).await;
+    assert!(matches!(r, Err(Error::InvalidInput(ref m)) if m.contains("hasn't chosen")), "{r:?}");
+
+    let first = orbital_core::sshkeys::generate(dir.path(), "dana_first", "dana@laptop", None).unwrap();
+    dana.team_publish_key(&id, &first.public_line).await.unwrap();
+    let seen = admin.team_sync(&id).await.unwrap();
+    assert!(seen.warnings.is_empty(), "{:?}", seen.warnings);
+    let key = seen.members.iter().find(|m| m.id == member.id).unwrap().ssh_key.clone().unwrap();
+    assert_eq!(key.fingerprint, first.fingerprint);
+    assert_eq!(
+        admin.team_access_check(&id, &member.id, &s.id).await.unwrap().state,
+        AccessState::None
+    );
+
+    // Only the key that was on screen can be given.
+    let r = admin.team_access_give(&id, &member.id, "SHA256:something-else", None, &s.id).await;
+    assert!(matches!(r, Err(Error::InvalidInput(_))), "{r:?}");
+    admin
+        .team_access_give(&id, &member.id, &first.fingerprint, None, &s.id)
+        .await
+        .unwrap();
+    admin
+        .team_access_give(&id, &member.id, &first.fingerprint, None, &s.id)
+        .await
+        .unwrap();
+    let keys = admin.authorized_keys(&s.id).await.unwrap().keys;
+    assert_eq!(keys.len(), before + 1, "added once");
+    assert!(keys.iter().any(|k| k.comment == "orbital-team:Dana"));
+    assert_eq!(
+        admin.team_access_check(&id, &member.id, &s.id).await.unwrap().state,
+        AccessState::Current
+    );
+
+    // For a while: one line with an end date on it, which sshd enforces.
+    admin
+        .team_access_give(&id, &member.id, &first.fingerprint, Some(24), &s.id)
+        .await
+        .unwrap();
+    let keys = admin.authorized_keys(&s.id).await.unwrap().keys;
+    assert_eq!(keys.len(), before + 1, "the lasting line was replaced");
+    let line = keys.iter().find(|k| k.comment == "orbital-team:Dana").unwrap().line.clone();
+    assert!(line.starts_with("expiry-time=\""), "{line}");
+    let a = admin.team_access_check(&id, &member.id, &s.id).await.unwrap();
+    assert!(a.state == AccessState::Current && a.until.is_some(), "{a:?}");
+    {
+        let path = dir.path().join("dana_first").to_string_lossy().into_owned();
+        let tp = dana.create_profile(profile(&e, AuthMethod::Key, Some(path))).unwrap();
+        let ts = connect(&dana, &tp.id, None).await;
+        dana.disconnect(&ts.id).await.unwrap();
+        // The same line once its time is over.
+        let old = format!(
+            "expiry-time=\"200001010000\" {} orbital-team:Dana",
+            first.public_line.split(' ').take(2).collect::<Vec<_>>().join(" ")
+        );
+        admin.remove_authorized_key(&s.id, &line, false).await.unwrap();
+        admin.add_authorized_key(&s.id, &old).await.unwrap();
+        let a = admin.team_access_check(&id, &member.id, &s.id).await.unwrap();
+        assert_eq!(a.state, AccessState::Expired);
+        let r = dana.connect(&tp.id, ConnectOptions::default()).await;
+        assert!(
+            matches!(r, Err(Error::AuthFailed { .. })),
+            "sshd refuses it: {:?}",
+            r.map(|s| s.label)
+        );
+    }
+    admin
+        .team_access_give(&id, &member.id, &first.fingerprint, None, &s.id)
+        .await
+        .unwrap();
+    let a = admin.team_access_check(&id, &member.id, &s.id).await.unwrap();
+    assert!(a.state == AccessState::Current && a.until.is_none(), "{a:?}");
+    assert_eq!(admin.authorized_keys(&s.id).await.unwrap().keys.len(), before + 1);
+
+    // Dana signs in with their own key.
+    let first_path = dir.path().join("dana_first").to_string_lossy().into_owned();
+    let dp = dana.create_profile(profile(&e, AuthMethod::Key, Some(first_path))).unwrap();
+    let ds = dana.connect(&dp.id, ConnectOptions::default()).await.unwrap();
+    dana.disconnect(&ds.id).await.unwrap();
+
+    // They replace their key: the old one shows as such, and switching takes it out.
+    let second = orbital_core::sshkeys::generate(dir.path(), "dana_second", "dana@desktop", None).unwrap();
+    dana.team_publish_key(&id, &second.public_line).await.unwrap();
+    admin.team_sync(&id).await.unwrap();
+    assert_eq!(
+        admin.team_access_check(&id, &member.id, &s.id).await.unwrap().state,
+        AccessState::Old
+    );
+    admin
+        .team_access_give(&id, &member.id, &second.fingerprint, None, &s.id)
+        .await
+        .unwrap();
+    let keys = admin.authorized_keys(&s.id).await.unwrap().keys;
+    assert_eq!(keys.len(), before + 1, "the new key replaced the old one");
+    assert!(keys.iter().any(|k| k.fingerprint.as_deref() == Some(second.fingerprint.as_str())));
+    let r = dana.connect(&dp.id, ConnectOptions::default()).await;
+    assert!(
+        matches!(r, Err(Error::AuthFailed { .. })),
+        "the old key is out: {:?}",
+        r.map(|s| s.label)
+    );
+
+    // They are removed from the team, and then their key is taken off the server.
+    admin.team_remove_member(&id, &member.id).await.unwrap();
+    let after = admin.team_sync(&id).await.unwrap();
+    assert_eq!(after.former.len(), 1);
+    assert_eq!(after.former[0].name, "Dana");
+    assert_eq!(admin.team_access_take(&id, &member.id, &s.id).await.unwrap(), 1);
+    assert_eq!(admin.team_access_take(&id, &member.id, &s.id).await.unwrap(), 0);
+    assert_eq!(admin.authorized_keys(&s.id).await.unwrap().keys.len(), before);
+    let second_path = dir.path().join("dana_second").to_string_lossy().into_owned();
+    let dp2 = dana.create_profile(profile(&e, AuthMethod::Key, Some(second_path))).unwrap();
+    let r = dana.connect(&dp2.id, ConnectOptions::default()).await;
+    assert!(matches!(r, Err(Error::AuthFailed { .. })), "{:?}", r.map(|s| s.label));
+    let r = admin.team_access_give(&id, &member.id, &second.fingerprint, None, &s.id).await;
+    assert!(matches!(r, Err(Error::InvalidInput(_))), "not to someone who left: {r:?}");
+    admin.team_forget_member(&id, &member.id).await.unwrap();
+    assert!(admin.team_sync(&id).await.unwrap().former.is_empty());
+
+    // Someone who publishes the admin's own key as theirs can't get the admin locked out.
+    let (eve, link) = (engine(), admin.team_invite(&id, "member", "Eve").await.unwrap());
+    eve.team_join(&link, "Eve").await.unwrap();
+    let waiting = admin.team_sync(&id).await.unwrap();
+    let em = waiting.members.iter().find(|m| m.pending).unwrap().clone();
+    admin.team_approve(&id, &em.id, &em.fingerprint).await.unwrap();
+    eve.team_sync(&id).await.unwrap();
+    let mine = std::fs::read_to_string(format!("{admin_key}.pub")).unwrap();
+    eve.team_publish_key(&id, mine.trim()).await.unwrap();
+    admin.team_sync(&id).await.unwrap();
+    let r = admin.team_access_take(&id, &em.id, &s.id).await;
+    assert!(matches!(r, Err(Error::PreflightFailed { .. })), "{r:?}");
+    assert_eq!(admin.authorized_keys(&s.id).await.unwrap().keys.len(), before);
+
+    let audit = admin.audit_query(&AuditFilter::default()).unwrap();
+    for action in ["team.access.give", "team.access.take"] {
+        assert!(
+            audit.iter().any(|ev| ev.action == action && ev.outcome == Outcome::Success),
+            "{action}"
+        );
+    }
+    assert!(audit
+        .iter()
+        .any(|ev| ev.action == "team.access.take" && ev.outcome == Outcome::Denied));
+    admin.disconnect(&s.id).await.unwrap();
+}
+
+// ---------- compare, why is it down, backup restore tests, status page, deploy on push ----------
+
+async fn root_ok(engine: &Engine, sid: &str, cmd: &str) -> String {
+    let o = engine.run_command(sid, cmd, true).await.unwrap();
+    assert_eq!(o.exit_code, 0, "{cmd}\n{}\n{}", o.stdout, o.stderr);
+    o.stdout
+}
+
+#[tokio::test]
+async fn two_servers_are_compared() {
+    let Some(e) = env() else { return };
+    if std::env::var("ORBITAL_IT_USERS").is_err() {
+        return;
+    }
+    let engine = engine();
+    let a = sudo_session(&engine, &e).await;
+    // A second profile for the same machine stands in for the other server.
+    let p = engine.create_profile(profile(&e, AuthMethod::Password, None)).unwrap();
+    engine.set_secret(&p.id, SecretKind::SudoPassword, Some(&e.pass)).unwrap();
+    let opts = ConnectOptions {
+        secret: Some(e.pass.clone()),
+        ..Default::default()
+    };
+    let b = engine.connect(&p.id, opts).await.unwrap();
+    let sections = engine.compare_servers(&a.id, &b.id).await.unwrap();
+    let system = sections.iter().find(|s| s.id == "system").unwrap();
+    assert!(system.same >= 3, "{system:?}");
+    let packages = sections.iter().find(|s| s.id == "packages").unwrap();
+    assert!(packages.same > 50 && packages.rows.is_empty(), "{:?}", packages.rows);
+    assert!(engine.compare_servers(&a.id, &a.id).await.is_err());
+}
+
+#[tokio::test]
+async fn why_is_it_down_names_the_stopped_container() {
+    use orbital_core::diagnose::State;
+    let Some(e) = env() else { return };
+    // Needs root, nginx, Docker and the internet (the name has to resolve).
+    if std::env::var("ORBITAL_IT_NGINX").is_err() || std::env::var("ORBITAL_IT_USERS").is_err() {
+        return;
+    }
+    let engine = engine();
+    let s = sudo_session(&engine, &e).await;
+    root_ok(&engine, &s.id, "docker rm -f orbital-diag >/dev/null 2>&1; printf 'server { listen 80; server_name example.org; location / { proxy_pass http://127.0.0.1:18931; } }\\n' > /etc/nginx/conf.d/orbital-diag.conf && nginx -t 2>&1 && { systemctl reload nginx 2>/dev/null || systemctl restart nginx; }; docker run -d --name orbital-diag -p 18931:80 busybox httpd -f -p 80 >/dev/null && docker kill orbital-diag >/dev/null").await;
+    let d = engine.diagnose_site(&s.id, "https://example.org/some/page").await;
+    root_ok(
+        &engine,
+        &s.id,
+        "rm -f /etc/nginx/conf.d/orbital-diag.conf; docker rm -f orbital-diag >/dev/null; systemctl reload nginx || true",
+    )
+    .await;
+    let d = d.unwrap();
+    assert_eq!(d.host, "example.org");
+    let step = |t: &str| d.steps.iter().find(|x| x.title == t).unwrap_or_else(|| panic!("no {t}: {d:?}"));
+    assert_eq!(step("Web server").state, State::Ok, "{d:?}");
+    assert_eq!(step("Site settings").state, State::Ok, "{d:?}");
+    assert_eq!(step("The app").detail, "container orbital-diag is exited", "{d:?}");
+    assert_eq!(step("Asked on the server").detail, "HTTP 502", "{d:?}");
+}
+
+#[tokio::test]
+async fn a_backup_is_tested_by_restoring_it() {
+    use orbital_core::backups::{BackupJob, BackupSource, Every, Schedule};
+    use orbital_core::databases::DbKind;
+    let Some(e) = env() else { return };
+    if std::env::var("ORBITAL_IT_USERS").is_err() {
+        return;
+    }
+    let engine = engine();
+    let s = sudo_session(&engine, &e).await;
+    let job = |id: &str, source| BackupJob {
+        id: id.into(),
+        name: id.into(),
+        source,
+        schedule: Schedule {
+            every: Every::Day,
+            weekday: 0,
+            monthday: 1,
+            hour: 3,
+            minute: 0,
+        },
+        keep: 2,
+        dir: None,
+        offsite: None,
+    };
+    let clean = "docker rm -f -v orbital-it-pg >/dev/null 2>&1; rm -rf /var/backups/orbital/it-check-files /var/backups/orbital/it-check-pg /srv/orbital-it-check";
+    root_ok(
+        &engine,
+        &s.id,
+        &format!("{clean}; mkdir -p /srv/orbital-it-check && echo hi > /srv/orbital-it-check/a.txt"),
+    )
+    .await;
+
+    engine
+        .save_backup_job(
+            &s.id,
+            &job(
+                "it-check-files",
+                BackupSource::Folder {
+                    path: "/srv/orbital-it-check".into(),
+                },
+            ),
+        )
+        .await
+        .unwrap();
+    let r = engine.test_backup_restore(&s.id, "it-check-files").await;
+    assert!(r.unwrap_err().to_string().contains("no backup to test yet"));
+    let file = engine.run_backup(&s.id, "it-check-files").await.unwrap();
+    assert_eq!(
+        engine.test_backup_restore(&s.id, "it-check-files").await.unwrap(),
+        "2 files and folders, all readable"
+    );
+    root_ok(&engine, &s.id, &format!("echo garbage > '{file}'")).await;
+    let bad = engine.test_backup_restore(&s.id, "it-check-files").await.unwrap_err().to_string();
+    assert!(bad.contains("archive"), "{bad}");
+    let checks = engine.backup_checks(&s.id).await.unwrap();
+    let c = checks.iter().find(|c| c.id == "it-check-files");
+    // /var/backups/orbital is root's alone; the list reads it with sudo.
+    assert!(c.is_some_and(|c| c.at.is_some() && !c.ok && !c.weekly), "{checks:?}");
+    engine.set_backup_check_weekly(&s.id, "it-check-files", true).await.unwrap();
+    assert!(engine
+        .backup_checks(&s.id)
+        .await
+        .unwrap()
+        .iter()
+        .any(|c| c.id == "it-check-files" && c.weekly));
+    root_ok(
+        &engine,
+        &s.id,
+        "grep -q 'verify-it-check-files.sh' /etc/cron.d/orbital-verify-it-check-files",
+    )
+    .await;
+    engine.delete_backup_job(&s.id, "it-check-files", true).await.unwrap();
+    root_ok(
+        &engine,
+        &s.id,
+        "! ls /etc/cron.d/orbital-verify-it-check-files /usr/local/lib/orbital/verify-it-check-files.sh 2>/dev/null",
+    )
+    .await;
+
+    // A database dump, loaded into a second, throwaway database server.
+    root_ok(&engine, &s.id, "docker run -d --name orbital-it-pg -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16-alpine >/dev/null && for i in $(seq 60); do docker exec orbital-it-pg pg_isready -q -h 127.0.0.1 -U postgres && break; sleep 2; done; sleep 2; docker exec orbital-it-pg createdb -U postgres shop && docker exec orbital-it-pg psql -U postgres -d shop -c 'create table orders(id int); create table users(id int); insert into users values (1);'").await;
+    engine
+        .save_backup_job(
+            &s.id,
+            &job(
+                "it-check-pg",
+                BackupSource::Database {
+                    engine: DbKind::Postgres,
+                    name: "shop".into(),
+                    container: Some("orbital-it-pg".into()),
+                },
+            ),
+        )
+        .await
+        .unwrap();
+    engine.run_backup(&s.id, "it-check-pg").await.unwrap();
+    let ok = engine.test_backup_restore(&s.id, "it-check-pg").await.unwrap();
+    assert_eq!(ok, "restores, 2 tables");
+    root_ok(&engine, &s.id, "! docker inspect orbital-verify-it-check-pg >/dev/null 2>&1").await;
+    engine.delete_backup_job(&s.id, "it-check-pg", true).await.unwrap();
+    root_ok(&engine, &s.id, &format!("{clean}; true")).await;
+}
+
+#[tokio::test]
+async fn status_page_is_written_and_removed() {
+    use orbital_core::statuspage::{StatusCheck, StatusSpec};
+    let Some(e) = env() else { return };
+    if std::env::var("ORBITAL_IT_USERS").is_err() || std::env::var("ORBITAL_IT_NGINX").is_err() {
+        return;
+    }
+    let engine = engine();
+    let s = sudo_session(&engine, &e).await;
+    let spec = StatusSpec {
+        title: "Shop status".into(),
+        checks: vec![
+            StatusCheck {
+                name: "Website".into(),
+                url: "http://127.0.0.1/".into(),
+            },
+            StatusCheck {
+                name: "API".into(),
+                url: "http://127.0.0.1:9/".into(),
+            },
+        ],
+    };
+    let page = engine.status_page_save(&s.id, spec.clone()).await.unwrap();
+    assert_eq!(page.spec, Some(spec));
+    let html = root_ok(&engine, &s.id, "cat /var/www/orbital-status/index.html").await;
+    assert!(
+        html.contains("Shop status") && html.contains("Some things are not working"),
+        "{html}"
+    );
+    assert!(!html.contains("127.0.0.1"), "visitors see names, not addresses");
+    assert_eq!(
+        root_ok(&engine, &s.id, "stat -c %U /var/www/orbital-status/index.html")
+            .await
+            .trim(),
+        "nobody"
+    );
+    root_ok(&engine, &s.id, "systemctl is-active orbital-status.timer").await;
+    engine.status_page_remove(&s.id).await.unwrap();
+    assert_eq!(engine.status_page(&s.id).await.unwrap().spec, None);
+    root_ok(
+        &engine,
+        &s.id,
+        "! ls -d /var/www/orbital-status /etc/systemd/system/orbital-status.timer 2>/dev/null",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_git_push_is_deployed_by_the_server() {
+    use orbital_core::autodeploy::AutoDeployInput;
+    use orbital_core::deploy::{AppInput, RestartKind};
+    let Some(e) = env() else { return };
+    if std::env::var("ORBITAL_IT_USERS").is_err() {
+        return;
+    }
+    let engine = engine();
+    let s = sudo_session(&engine, &e).await;
+    let sh = |cmd: String| {
+        let (engine, sid) = (&engine, s.id.clone());
+        async move {
+            let o = engine.run_command(&sid, &cmd, false).await.unwrap();
+            assert_eq!(o.exit_code, 0, "{cmd}\n{}\n{}", o.stdout, o.stderr);
+            o.stdout
+        }
+    };
+    let push = |text: &str, message: &str| {
+        sh(format!("cd ~/it-push/work && echo {text} > version && git add . && git -c user.email=t@example.com -c user.name=t commit -qm {message} && git push -q origin HEAD:main"))
+    };
+    sh("rm -rf ~/it-push && mkdir ~/it-push && cd ~/it-push && git init -q --bare -b main origin.git && git clone -q origin.git work 2>/dev/null".into()).await;
+    push("one", "first").await;
+    sh("cd ~/it-push && git clone -q origin.git live".into()).await;
+    let home = sh("printf %s \"$HOME\"".into()).await;
+    let app = engine
+        .save_app(
+            &s.profile_id,
+            None,
+            AppInput {
+                name: "Shop".into(),
+                path: format!("{home}/it-push/live"),
+                branch: "main".into(),
+                build: "grep -qv broken version\ncp version ../running".into(),
+                restart_kind: RestartKind::None,
+                restart_target: None,
+            },
+        )
+        .unwrap();
+    assert!(!engine.auto_deploy(&s.id, &app.id).await.unwrap().on);
+    let st = engine.auto_deploy_on(&s.id, &app.id, AutoDeployInput::default()).await.unwrap();
+    assert!(st.on && st.last_at.is_none(), "{st:?}");
+    let unit = format!("orbital-autodeploy-{}", app.id);
+    root_ok(&engine, &s.id, &format!("systemctl is-active {unit}.timer")).await;
+    let tick = format!("systemctl start {unit}.service");
+
+    push("two", "second").await;
+    root_ok(&engine, &s.id, &tick).await;
+    let st = engine.auto_deploy(&s.id, &app.id).await.unwrap();
+    assert!(st.last_ok && st.last_message.as_deref() == Some("deployed second"), "{st:?}");
+    assert_eq!(sh("cat ~/it-push/running".into()).await, "two\n");
+    assert_eq!(
+        sh("stat -c %U ~/it-push/running".into()).await.trim(),
+        e.user,
+        "the build ran as the login user"
+    );
+
+    push("broken", "third").await;
+    root_ok(&engine, &s.id, &tick).await;
+    let st = engine.auto_deploy(&s.id, &app.id).await.unwrap();
+    assert!(
+        !st.last_ok
+            && st
+                .last_message
+                .as_deref()
+                .unwrap_or("")
+                .contains("third failed and was rolled back"),
+        "{st:?}"
+    );
+    assert_eq!(sh("cat ~/it-push/live/version".into()).await, "two\n");
+
+    engine.auto_deploy_off(&s.id, &app.id).await.unwrap();
+    assert!(!engine.auto_deploy(&s.id, &app.id).await.unwrap().on);
+    root_ok(
+        &engine,
+        &s.id,
+        &format!(
+            "! ls -d /opt/orbital-autodeploy/{} /etc/systemd/system/{unit}.timer 2>/dev/null",
+            app.id
+        ),
+    )
+    .await;
+    sh("rm -rf ~/it-push".into()).await;
+}

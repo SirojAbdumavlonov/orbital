@@ -4,6 +4,15 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **Why is it down?**: type a website and Orbital checks everything between a visitor and your app (DNS, disk space, the firewall, nginx, the app or its container, the certificate), says what is wrong in one sentence and, when it can, offers the button that fixes it. In a server's Add a tab menu.
+- **Deploy on git push**: turn it on for an app in Deploy and the server pulls, builds and restarts it within a minute of your push, with Orbital closed too. If the build fails or the app doesn't answer, it puts the previous version back, and can tell you on Telegram.
+- **Know that your backups restore**: Test now in Backups restores the newest backup into a throwaway place (a database goes into a temporary container) and tells you what came back. It can also do that every week by itself; a failure shows on the job and in Server alerts.
+- **A public status page**: a page your clients can open to see whether your websites are working, with 90 days of history. The server checks and writes it itself; put it on a domain with one more click. In Add a tab.
+- **Access that ends by itself**: when you give a teammate access to a server, choose 1 hour, 24 hours, 7 days or 30 days, and the server stops accepting their key after that.
+- **Compare two servers**: see what is different between them when something works on one and not the other: versions, packages, open ports, services, containers and websites. In Add a tab.
+- **What your servers cost**: type what each server costs a month and see the total, next to how much of each you used in the last 30 days and which ones you hardly use. Costs… on the main page.
+- **Give a teammate access to a server in one click**: each person in a team chooses their SSH key, and an admin lets them into any of their own servers from Teams, without sending a password. Removing someone from the team shows every server their key is still on and takes it off them.
+
 ## 3.2.1 (2026-12-17)
 
 - **Creating a team needs only a name**: Orbital uses its own team server, so you no longer type a server address or a setup token.
