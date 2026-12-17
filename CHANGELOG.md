@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 3.2.1 (2026-12-17)
+
 - **Creating a team needs only a name**: Orbital uses its own team server, so you no longer type a server address or a setup token.
 
 ## 3.2.0 (2026-12-16)
