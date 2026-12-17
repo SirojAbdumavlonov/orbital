@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **Creating a team needs only a name**: Orbital uses its own team server, so you no longer type a server address or a setup token.
+
 ## 3.2.0 (2026-12-16)
 
 - **Backups of linked config files go to the right place**: editing a site through its link in `sites-enabled` used to leave the backup in that folder, where nginx loaded it as a second site. The backup is now kept next to the real file.

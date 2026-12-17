@@ -54,21 +54,21 @@ export function TeamsView() {
 }
 
 function CreateDialog({ builtIn, onClose, onDone }: { builtIn: string | null; onClose: () => void; onDone: (t: TeamSummary) => void }) {
-  const [f, setF] = useState({ server: "", token: "", name: "", me: "" });
-  const [ownServer, setOwnServer] = useState(false);
-  const own = !builtIn || ownServer;
+  const [f, setF] = useState({ server: "", name: "", me: "" });
+  // A build with a team server built in always uses it; only one without asks for an address.
+  const own = !builtIn;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const ready = !!f.name.trim() && !!f.me.trim() && (!own || (!!f.server.trim() && !!f.token.trim()));
+  const ready = !!f.name.trim() && !!f.me.trim() && (!own || !!f.server.trim());
   async function go() {
     if (!ready || busy) return;
     setBusy(true);
     setError(null);
-    try { onDone(await api.teamCreate(own ? f.server : builtIn!, own ? f.token : "", f.name, f.me)); } catch (e) { setError(why(e)); setBusy(false); }
+    try { onDone(await api.teamCreate(own ? f.server : builtIn!, "", f.name, f.me)); } catch (e) { setError(why(e)); setBusy(false); }
   }
-  const field = (k: keyof typeof f, label: string, placeholder: string, hint?: string, type = "text") => (
+  const field = (k: keyof typeof f, label: string, placeholder: string, hint?: string) => (
     <label className="field"><span>{label}</span>
-      <input className="input" type={type} placeholder={placeholder} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} onKeyDown={(e) => e.key === "Enter" && go()} />
+      <input className="input" placeholder={placeholder} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} onKeyDown={(e) => e.key === "Enter" && go()} />
       {hint && <small className="hint">{hint}</small>}
     </label>
   );
@@ -79,8 +79,6 @@ function CreateDialog({ builtIn, onClose, onDone }: { builtIn: string | null; on
         {field("name", "Team name", "Platform")}
         {field("me", "Your name, as teammates will see it", "")}
         {own && field("server", "Team server address", "https://team.example.com", "Where orbital-team-server is running. It needs https, except on this computer (http://127.0.0.1:8787).")}
-        {own && field("token", "Setup token", "", "The server printed it the first time it started.", "password")}
-        {builtIn && <div><button type="button" className="link-btn" onClick={() => { setOwnServer(!ownServer); setError(null); }}>{ownServer ? "Use Orbital's team server" : "Use my own server"}</button></div>}
         {error && <div className="notice bad-text" style={{ margin: 0 }}>{error}</div>}
       </div>
     </Modal>
