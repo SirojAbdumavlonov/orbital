@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 3.3.0 (2026-12-17)
+
 - **Why is it down?**: type a website and Orbital checks everything between a visitor and your app (DNS, disk space, the firewall, nginx, the app or its container, the certificate), says what is wrong in one sentence and, when it can, offers the button that fixes it. In a server's Add a tab menu.
 - **Deploy on git push**: turn it on for an app in Deploy and the server pulls, builds and restarts it within a minute of your push, with Orbital closed too. If the build fails or the app doesn't answer, it puts the previous version back, and can tell you on Telegram.
 - **Know that your backups restore**: Test now in Backups restores the newest backup into a throwaway place (a database goes into a temporary container) and tells you what came back. It can also do that every week by itself; a failure shows on the job and in Server alerts.

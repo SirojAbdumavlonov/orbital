@@ -1,7 +1,7 @@
 {
   "name": "orbital",
   "private": true,
-  "version": "3.2.1",
+  "version": "3.3.0",
   "type": "module",
   "description": "Orbital — the modern server workbench for macOS",
   "scripts": {
