@@ -1558,6 +1558,11 @@ export const api = {
   forgetHost: (host: string, port: number) => invoke<void>("forget_host", { host, port }),
 
   presenceStatus: () => invoke<PresenceStatus>("presence_status"),
+  lockConfig: (idleMinutes: number, onSleep: boolean, canVerify: boolean) => invoke<void>("lock_config", { idleMinutes, onSleep, canVerify }),
+  lockActivity: () => invoke<void>("lock_activity"),
+  lockStatus: () => invoke<boolean>("lock_status"),
+  lockNow: () => invoke<void>("lock_now"),
+  unlockApp: () => invoke<void>("unlock_app"),
   setPresenceGate: (enabled: boolean) => invoke<PresenceStatus>("set_presence_gate", { enabled }),
 
   connect: (profileId: string, opts?: ConnectOpts) => invoke<SessionInfo>("connect", { profileId, opts }),
@@ -1673,6 +1678,7 @@ export const api = {
     invoke<TunnelInfo>("open_tunnel", { sessionId, remoteHost, remotePort, localPort, label }),
   closeTunnel: (id: string) => invoke<void>("close_tunnel", { id }),
   listTunnels: () => invoke<TunnelInfo[]>("list_tunnels"),
+  tunnelCheck: (id: string) => invoke<string>("tunnel_check", { id }),
   logFiles: (sessionId: string) => invoke<{ path: string; size: number }[]>("log_files", { sessionId }),
   followLogs: (sessionId: string, source: LogSource, lines: number, onEvent: (m: LogMessage) => void) => {
     const ch = new Channel<LogMessage>();

@@ -2,8 +2,9 @@ import { LANGUAGES, savedLanguage } from "../i18n";
 import { DataTransfer } from "../components/DataTransfer";
 import { ClosedAlerts } from "../components/ClosedAlerts";
 import { TERM_TEXT, TERM_THEME_NAMES, themeLabel } from "../lib/termThemes";
-import { Download, Monitor, Moon, RefreshCw, RotateCcw, Search, Sun, X } from "lucide-react";
+import { Download, Lock, Monitor, Moon, RefreshCw, RotateCcw, Search, Sun, X } from "lucide-react";
 import { isMac, isWindows, KEYS } from "../lib/platform";
+import { LOCK_CHOICES, lockChoiceText } from "../lib/appLock";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AI_NAMES, AiSetup } from "../components/AiSetup";
 import { AiSettings, api, asApiError } from "../lib/api";
@@ -101,6 +102,8 @@ export function SettingsView() {
   const resolved = useResolvedTheme();
   const { toast, setGlobalView } = useStore();
   const [version, setVersion] = useState("1.0.0");
+  const [lockAvailable, setLockAvailable] = useState(false);
+  useEffect(() => { api.presenceStatus().then((p) => setLockAvailable(p.available)).catch(() => {}); }, []);
   const { q, set: setQ } = useSettingsSearch();
   const list = useRef<HTMLDivElement>(null);
   const [none, setNone] = useState(false);
@@ -435,6 +438,21 @@ export function SettingsView() {
           <Row title={isMac ? "Touch ID and trusted hosts" : "Trusted hosts"} hint={isMac ? "Touch ID before saved passwords are used, and the host keys you have trusted." : "The host keys you have trusted."}>
             <button className="btn" onClick={() => setGlobalView("knownHosts")}>Open Security</button>
           </Row>
+          {lockAvailable && (
+            <>
+              <Row title="Lock when idle" hint="Covers the window until Touch ID or your Mac password. Connections and terminals keep running behind it.">
+                <div className="segmented">
+                  {LOCK_CHOICES.map((m) => <button key={m} className={st.autoLockMinutes === m ? "on" : ""} onClick={() => st.set({ autoLockMinutes: m })}>{lockChoiceText(m)}</button>)}
+                </div>
+              </Row>
+              <Row title="Lock when the computer sleeps" hint="Also when the screen locks or the screen saver starts.">
+                <input type="checkbox" className="switch" checked={st.lockOnSleep} onChange={(e) => st.set({ lockOnSleep: e.target.checked })} />
+              </Row>
+              <Row title="Lock now" hint="Same as the lock, right away.">
+                <button className="btn" onClick={() => void api.lockNow()}><Lock size={13} /> Lock</button>
+              </Row>
+            </>
+          )}
           <Row title="SSH config to import from" hint={st.sshConfigPath ? `Import from SSH config reads ${st.sshConfigPath}. Its Include lines still look in ~/.ssh.` : "Import from SSH config reads ~/.ssh/config and the files it includes. Choose another file in the import dialog."}>
             {st.sshConfigPath ? <button className="btn" onClick={() => st.set({ sshConfigPath: "" })}>Use ~/.ssh/config</button> : <button className="btn" onClick={() => useStore.getState().setImportingSsh(true)}>Import…</button>}
           </Row>

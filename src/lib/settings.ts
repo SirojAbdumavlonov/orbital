@@ -85,6 +85,10 @@ export interface Settings {
   confirmClose: boolean;
   /** Closing the main window hides it and Orbital keeps running in the menu bar or tray. */
   keepRunning: boolean;
+  /** Minutes without input before the window locks; 0 = never. Needs Touch ID or the login password. */
+  autoLockMinutes: number;
+  /** Also lock when the computer sleeps or the screen locks. */
+  lockOnSleep: boolean;
   /** How long finished jobs stay in the Jobs list. */
   jobDays: number;
   /** Hours between usage statistics reports while Orbital is open. */
@@ -139,6 +143,8 @@ const DEFAULTS: Settings = {
   terminalCopyOnSelect: false,
   confirmClose: true,
   keepRunning: true,
+  autoLockMinutes: 0,
+  lockOnSleep: false,
   jobDays: 7,
   statsHours: 3,
   language: "en",
@@ -164,6 +170,7 @@ const CHOICES: Partial<Record<keyof Settings, readonly unknown[]>> = {
   uiFont: ["plex", "system"],
   codeFont: ["jetbrains", "system"],
   refreshSecs: [1, 2, 5, 10, 30],
+  autoLockMinutes: [0, 5, 10, 15, 30, 60],
   terminalScrollback: [1000, 5000, 10000, 50000],
   editorTabSize: [2, 4, 8],
   jobDays: [1, 3, 7],

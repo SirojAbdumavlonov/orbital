@@ -4,6 +4,10 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **Auto-lock**: in Settings → Security, lock Orbital after 5 to 60 minutes without use, when the Mac sleeps or the screen locks, or with Lock now. A cover hides every window and takes no input until Touch ID or the Mac password; connections and terminals keep running behind it. It is a screen lock, not encryption, and is offered only where the computer can check who you are (macOS for now).
+
+- **Saved tunnels**: keep a port forward or the SOCKS proxy in Tunnels → Saved tunnels, then Start and Stop it without typing it again. Each shows Stopped, Connecting, Listening or Failed with the reason, and Check opens a test connection through it, so "listening on this computer" is told apart from "reaches the server".
+
 ## 3.3.0 (2026-12-17)
 
 - **Why is it down?**: type a website and Orbital checks everything between a visitor and your app (DNS, disk space, the firewall, nginx, the app or its container, the certificate), says what is wrong in one sentence and, when it can, offers the button that fixes it. In a server's Add a tab menu.

@@ -3,6 +3,7 @@
 
 mod clipboard;
 mod commands;
+mod lock;
 mod tray;
 
 use orbital_core::db::Database;
@@ -205,6 +206,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(commands::UptimeWatch::default())
         .manage(tray::TrayState::default())
+        .manage(lock::LockState::default())
         .on_menu_event(|app, event| tray::menu_event(app, event.id().as_ref()))
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Destroyed = event {
@@ -237,9 +239,17 @@ pub fn run() {
             let engine = Arc::new(engine);
             start_uptime(app.handle().clone(), &engine);
             app.manage(engine);
+            lock::start_watch(app.handle().clone());
+            #[cfg(target_os = "macos")]
+            lock::watch_screen_lock(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            lock::lock_config,
+            lock::lock_activity,
+            lock::lock_status,
+            lock::lock_now,
+            lock::unlock_app,
             tray::tray_sync,
             tray::hide_to_tray,
             tray::report_terminals,
@@ -521,6 +531,7 @@ pub fn run() {
             commands::open_tunnel,
             commands::close_tunnel,
             commands::list_tunnels,
+            commands::tunnel_check,
             commands::log_files,
             commands::follow_logs,
             commands::stop_logs,

@@ -47,6 +47,8 @@ import { useGlide } from "./lib/glide";
 import { useRowKeys } from "./lib/rowKeys";
 import { useExitFade } from "./lib/exitFade";
 import { useCloseGuard } from "./lib/closeGuard";
+import { useAppLock } from "./lib/appLock";
+import { AppLock } from "./components/AppLock";
 import { useExplain } from "./lib/explain";
 import { lazyView } from "./lib/lazyView";
 import { ToolHint } from "./components/ToolHint";
@@ -337,6 +339,7 @@ export default function App() {
   useRowKeys();
   useExitFade();
   useCloseGuard();
+  const locked = useAppLock();
   useFailedPolling();
   useRememberFolders((f) => useStore.subscribe(f));
   useFleetUpdates();
@@ -382,6 +385,7 @@ export default function App() {
     <div className={`app ${sidebarHidden ? "no-sidebar" : ""}`} data-tauri-drag-region>
       <CrashGuard name="Sidebar" wrap={(m) => <aside className="sidebar crashed-side">{m}</aside>}><Sidebar /></CrashGuard>
       <CrashGuard name="Back and forward buttons" layer><NavButtons /></CrashGuard>
+      <CrashGuard name="Lock screen" layer><AppLock locked={locked} /></CrashGuard>
       <CrashGuard name="Guided tour" layer onDismiss={() => useTour.getState().stop()}><TourOverlay /></CrashGuard>
       {globalView && (
         <PaneKey.Provider value={`page:${globalView}`}>

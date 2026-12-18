@@ -778,6 +778,41 @@ impl Engine {
             .map_err(|e| Error::PresenceRequired(format!("verification did not complete: {e}")))?
     }
 
+    // ---------- app lock ----------
+
+    /// Record that the window was locked (idle, sleep or by hand).
+    pub fn note_app_locked(&self, reason: &str) {
+        self.record(
+            None,
+            NewEvent {
+                category: Some(Category::Security),
+                action: "app.lock".into(),
+                details: Some(serde_json::json!({ "reason": reason })),
+                ..Default::default()
+            },
+        );
+    }
+
+    /// Unlock after the owner proves who they are (Touch ID or the login
+    /// password). Nothing but success unlocks; every try is audited.
+    pub async fn unlock_app(&self) -> Result<()> {
+        let r = self.verify_presence("unlock Orbital".into()).await;
+        self.record(
+            None,
+            NewEvent {
+                category: Some(Category::Security),
+                action: "app.unlock".into(),
+                outcome: Some(match &r {
+                    Ok(()) => Outcome::Success,
+                    Err(Error::PresenceRequired(_)) => Outcome::Denied,
+                    Err(_) => Outcome::Failure,
+                }),
+                ..Default::default()
+            },
+        );
+        r
+    }
+
     /// Turn the gate on or off. Both directions require the user to
     /// authenticate first: on, to prove it works before it can lock them out;
     /// off, because that is exactly what the gate is there to prevent.
@@ -2132,6 +2167,20 @@ impl Engine {
             }
         }
         Ok(())
+    }
+
+    /// Test a running tunnel end to end (listener, then the route through the
+    /// server). Reads nothing from the server and changes nothing.
+    pub async fn tunnel_check(&self, id: &str) -> Result<String> {
+        let info = self
+            .tunnels
+            .lock()
+            .await
+            .get(id)
+            .map(|t| t.info())
+            .ok_or_else(|| Error::InvalidInput("that tunnel isn't running".into()))?;
+        let s = self.session(&info.session_id).await?;
+        tunnels::check(&info, &s).await
     }
 
     pub async fn list_tunnels(&self) -> Vec<TunnelInfo> {

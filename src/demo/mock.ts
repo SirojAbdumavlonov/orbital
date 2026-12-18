@@ -1042,6 +1042,7 @@ const DEMO_CAST = [
 let demoRecordings = [{ name: "20261126T081500-1a2b3c4d.cast", title: "deploy@203.0.113.10: ~", started: Math.floor(Date.now() / 1000) - 7200, seconds: 8, bytes: DEMO_CAST.length, width: 100, height: 26 }];
 const SQL_TABLES = { columns: ["id", "email", "plan", "created_at", "last_login"], rows: [["1", "anna@example.com", "pro", "2026-01-14 09:12:00", "2026-11-25 18:02:11"], ["2", "ben@example.com", "free", "2026-02-02 11:40:00", null], ["3", "carla@example.com", "team", "2026-03-19 16:05:00", "2026-11-26 07:44:50"], ["4", "dev+test@example.com", "free", "2026-06-30 08:00:00", "2026-07-01 08:01:02"]] };
 
+let demoLocked = false;
 export function install() {
   mockIPC(async (cmd, args: any) => {
     // Demo: `window.__dropConnection("s-p1")` makes that server's connection "lost" until reconnected.
@@ -1074,6 +1075,10 @@ export function install() {
       // The servers the demo starts with have saved passwords; added ones only if one was typed.
       case "has_secret": { const id = args.profileId ?? args.id; return !/^p1\d\d$/.test(id) || demoSecrets.has(id); }
       case "presence_status": return presence;
+      case "lock_config": case "lock_activity": return null;
+      case "lock_status": return demoLocked;
+      case "lock_now": demoLocked = true; window.dispatchEvent(new CustomEvent("orbital-demo-lock", { detail: true })); return null;
+      case "unlock_app": await new Promise((r) => setTimeout(r, 400)); demoLocked = false; return null;
       case "set_presence_gate": presence.enabled = args.enabled; return { ...presence };
       case "test_connection": {
         const i = args.input;
@@ -1208,6 +1213,7 @@ export function install() {
         tunnels = [...tunnels, t];
         return t;
       }
+      case "tunnel_check": { await new Promise((r) => setTimeout(r, 500)); const t = tunnels.find((x) => x.id === args.id); if (!t) throw { kind: "InvalidInput", message: "that tunnel isn't running" }; return t.socks ? "The proxy is listening and reaches the server's own network." : `Listening here, and the server reaches ${t.remoteHost}:${t.remotePort}.`; }
       case "close_tunnel": tunnels = tunnels.filter((t) => t.id !== args.id); return null;
       case "log_files": return [{ path: "/var/log/syslog", size: 0.12 * GB }, { path: "/var/log/auth.log", size: 2.1 * MB }, { path: "/var/log/nginx/access.log", size: 48 * MB }, { path: "/var/log/nginx/error.log", size: 1.2 * MB }, { path: "/var/log/postgresql/postgresql-16-main.log", size: 6.4 * MB }];
       case "follow_logs": {

@@ -1048,6 +1048,11 @@ pub async fn close_tunnel(engine: Eng<'_>, id: String) -> R<()> {
 }
 
 #[tauri::command]
+pub async fn tunnel_check(engine: Eng<'_>, id: String) -> R<String> {
+    engine.tunnel_check(&id).await
+}
+
+#[tauri::command]
 pub async fn list_tunnels(engine: Eng<'_>) -> R<Vec<TunnelInfo>> {
     Ok(engine.list_tunnels().await)
 }

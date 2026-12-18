@@ -1,8 +1,9 @@
-import { ArrowRight, Cable, Copy, Globe, Plug, X } from "lucide-react";
+import { ArrowRight, Bookmark, Cable, Copy, Globe, Play, Plug, ShieldCheck, Square, Trash2, X } from "lucide-react";
 import { Rows } from "../components/ui";
 import { useEffect, useMemo, useState } from "react";
 import { api, asApiError, ListeningPort, TunnelInfo } from "../lib/api";
 import { bytes } from "../lib/format";
+import { loadSaved, routeText, runningFor, SavedTunnel, stateOf, storeSaved, tunnelProblem } from "../lib/savedTunnels";
 import { SessionState, useStore } from "../store";
 
 /** Well-known ports, so suggestions can say what they are and how to use them. */
@@ -53,6 +54,13 @@ export function TunnelsView({ s }: { s: SessionState }) {
   const [remoteHost, setRemoteHost] = useState("localhost");
   const [localPort, setLocalPort] = useState("");
   const [busy, setBusy] = useState(false);
+  const profileId = s.info.profileId;
+  const [saved, setSaved] = useState<SavedTunnel[]>(() => loadSaved(profileId));
+  const [starting, setStarting] = useState<string[]>([]);
+  const [failures, setFailures] = useState<Record<string, string>>({});
+  const [checks, setChecks] = useState<Record<string, { ok: boolean; text: string } | "running">>({});
+
+  function keep(list: SavedTunnel[]) { setSaved(list); storeSaved(profileId, list); }
 
   useEffect(() => {
     let stop = false;
@@ -95,6 +103,47 @@ export function TunnelsView({ s }: { s: SessionState }) {
   }
   const socks = tunnels.find((t) => t.socks);
 
+  function saveForm() {
+    const draft = { kind: "forward" as const, remoteHost: remoteHost.trim() || "localhost", remotePort: remotePort ? Number(remotePort) : null, localPort: localPort ? Number(localPort) : null };
+    const why = tunnelProblem(draft);
+    if (why) return toast({ kind: "error", title: "Can't save this tunnel", body: why });
+    const name = `${KNOWN_PORTS[draft.remotePort!]?.name ?? `Port ${draft.remotePort}`}${draft.remoteHost === "localhost" ? "" : ` on ${draft.remoteHost}`}`;
+    keep([...saved, { id: crypto.randomUUID(), name, kind: "forward", remoteHost: draft.remoteHost, remotePort: draft.remotePort!, localPort: draft.localPort }]);
+    toast({ kind: "success", title: "Saved", body: "Start and stop it from Saved tunnels, without typing it again." });
+  }
+  function saveProxy() {
+    keep([...saved, { id: crypto.randomUUID(), name: "SOCKS proxy", kind: "socks", remoteHost: "", remotePort: 0, localPort: null }]);
+  }
+
+  async function start(t: SavedTunnel) {
+    setStarting((x) => [...x, t.id]);
+    setFailures(({ [t.id]: _, ...rest }) => rest);
+    try {
+      const r = t.kind === "socks" ? await api.openSocksProxy(sid, t.localPort, t.name) : await api.openTunnel(sid, t.remoteHost, t.remotePort, t.localPort, t.name);
+      setTunnels((x) => [...x, r]);
+    } catch (e) {
+      setFailures((f) => ({ ...f, [t.id]: asApiError(e).message }));
+    } finally {
+      setStarting((x) => x.filter((i) => i !== t.id));
+    }
+  }
+  async function stop(t: SavedTunnel) {
+    const r = runningFor(t, tunnels);
+    if (r) await close(r);
+    setChecks(({ [t.id]: _, ...rest }) => rest);
+  }
+  async function check(t: SavedTunnel) {
+    const r = runningFor(t, tunnels);
+    if (!r) return;
+    setChecks((c) => ({ ...c, [t.id]: "running" }));
+    try {
+      const text = await api.tunnelCheck(r.id);
+      setChecks((c) => ({ ...c, [t.id]: { ok: true, text } }));
+    } catch (e) {
+      setChecks((c) => ({ ...c, [t.id]: { ok: false, text: asApiError(e).message } }));
+    }
+  }
+
   async function close(t: TunnelInfo) {
     await api.closeTunnel(t.id).catch((e) => toast({ kind: "error", title: "Couldn't close the tunnel", body: asApiError(e).message }));
     setTunnels((x) => x.filter((y) => y.id !== t.id));
@@ -103,6 +152,42 @@ export function TunnelsView({ s }: { s: SessionState }) {
   return (
     <div className="view">
       <div className="scroll">
+        <div className="section-title">Saved tunnels</div>
+        {saved.length === 0 ? (
+          <p className="footnote" style={{ marginTop: 0 }}>Nothing saved. Fill in the form below and press Save, or save the proxy: each one then has its own Start and Stop, and keeps its setup when stopped.</p>
+        ) : (
+          <table className="table">
+            <thead><tr><th>Name</th><th>Route</th><th>State</th><th /></tr></thead>
+            <Rows>
+              {saved.map((t) => {
+                const run = runningFor(t, tunnels);
+                const st = stateOf(run, starting.includes(t.id), failures[t.id]);
+                const why = failures[t.id] ?? run?.lastError;
+                const c = checks[t.id];
+                return (
+                  <tr key={t.id}>
+                    <td><b>{t.name}</b></td>
+                    <td className="mono muted">{run && !t.localPort ? routeText({ ...t, localPort: run.localPort }) : routeText(t)}</td>
+                    <td style={{ whiteSpace: "normal" }}>
+                      <span className={`badge ${st === "listening" ? "ok" : st === "failed" ? "bad" : ""}`}>{{ stopped: "Stopped", connecting: "Connecting…", listening: "Listening", failed: "Failed" }[st]}</span>
+                      {st === "failed" && why && <div className="bad-text" style={{ fontSize: 12 }}>{why}</div>}
+                      {c && c !== "running" && <div className={c.ok ? "ok-text" : "bad-text"} style={{ fontSize: 12 }}>{c.text}</div>}
+                    </td>
+                    <td className="nowrap" style={{ textAlign: "right" }}>
+                      {run
+                        ? <>
+                          <button className="btn" disabled={c === "running"} onClick={() => void check(t)} title="Open a test connection through it"><ShieldCheck size={13} /> {c === "running" ? "Checking…" : "Check"}</button>{" "}
+                          <button className="btn" onClick={() => void stop(t)}><Square size={12} /> Stop</button>
+                        </>
+                        : <button className="btn primary" disabled={st === "connecting"} onClick={() => void start(t)}><Play size={12} /> Start</button>}
+                      <button className="icon-btn" aria-label="Delete saved tunnel" title="Delete the saved setup" onClick={() => { if (run) void close(run); keep(saved.filter((x) => x.id !== t.id)); }}><Trash2 size={13} /></button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </Rows>
+          </table>
+        )}
         <div className="section-title">Forward a port</div>
         <form className="tunnel-form" onSubmit={(e) => { e.preventDefault(); if (remotePort) void open(Number(remotePort), remoteHost.trim() || "localhost", localPort ? Number(localPort) : null); }}>
           <label className="field"><span>From: port on the server</span><input className="input mono" inputMode="numeric" autoFocus placeholder="8080" value={remotePort} onChange={(e) => setRemotePort(e.target.value.replace(/\D/g, ""))} /></label>
@@ -110,6 +195,7 @@ export function TunnelsView({ s }: { s: SessionState }) {
           <label className="field"><span>To: port on this computer</span><input className="input mono" inputMode="numeric" placeholder={remotePort || "same, if free"} value={localPort} onChange={(e) => setLocalPort(e.target.value.replace(/\D/g, ""))} /></label>
           <label className="field"><span>Server-side host</span><input className="input mono" value={remoteHost} onChange={(e) => setRemoteHost(e.target.value)} title="localhost for ports on the server itself (also containers published on 127.0.0.1); another address for machines only the server can reach" /></label>
           <button className="btn primary" disabled={busy || !remotePort}><Cable size={13} /> Forward</button>
+          <button type="button" className="btn" disabled={!remotePort} onClick={saveForm} title="Keep this setup to start and stop later"><Bookmark size={13} /> Save</button>
         </form>
         <p className="footnote" style={{ marginTop: 4 }}>
           Example: a container started with <span className="mono">-p 127.0.0.1:8080:8080</span> is only reachable on the server. Forward 8080 → 8080 and open <span className="mono">http://localhost:8080</span> here.
@@ -124,6 +210,7 @@ export function TunnelsView({ s }: { s: SessionState }) {
           {socks
             ? <span className="mono ok-text nowrap">On at 127.0.0.1:{socks.localPort}</span>
             : <button className="btn" disabled={busy} onClick={() => void openSocks()}><Globe size={13} /> Start proxy</button>}
+          <button className="btn" onClick={saveProxy} title="Keep the proxy in Saved tunnels"><Bookmark size={13} /> Save</button>
         </div>
         {socks && (
           <p className="footnote" style={{ marginTop: 0 }}>

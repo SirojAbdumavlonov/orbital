@@ -190,6 +190,85 @@ pub fn start(
     })
 }
 
+/// The client half of a SOCKS5 CONNECT with no sign-in: asks the proxy on
+/// `s` for `host:port` (an IPv4 address) and returns the proxy's reply code
+/// (0 = connected). Used by the tunnel check, which is its own client.
+pub async fn socks_connect<S: AsyncRead + AsyncWrite + Unpin>(s: &mut S, ip: [u8; 4], port: u16) -> Result<u8> {
+    s.write_all(&[5, 1, 0]).await?;
+    let mut answer = [0u8; 2];
+    s.read_exact(&mut answer).await?;
+    if answer != [5, 0] {
+        return Err(Error::InvalidInput("the proxy didn't accept a connection without sign-in".into()));
+    }
+    let mut req = vec![5, 1, 0, 1];
+    req.extend_from_slice(&ip);
+    req.extend_from_slice(&port.to_be_bytes());
+    s.write_all(&req).await?;
+    let mut reply = [0u8; 10];
+    s.read_exact(&mut reply).await?;
+    Ok(reply[1])
+}
+
+/// What the SOCKS reply code means, in plain words.
+pub fn socks_code_text(code: u8) -> &'static str {
+    match code {
+        0 => "connected",
+        2 => "the server's SSH settings don't allow port forwarding",
+        4 => "the server couldn't reach that address",
+        5 => "nothing answers there on the server",
+        7 | 8 => "the proxy refused the request",
+        _ => "the proxy gave an unexpected answer",
+    }
+}
+
+/// Test a running tunnel end to end, step by step: the listener on this
+/// computer, then (for a forward) a connection to its target as the server
+/// sees it, or (for a proxy) a CONNECT through it to the server's own SSH
+/// port. Returns a sentence saying what worked; the error says which step failed.
+pub async fn check(info: &TunnelInfo, session: &SshSession) -> Result<String> {
+    use std::time::Duration;
+    let local = tokio::time::timeout(
+        Duration::from_secs(3),
+        tokio::net::TcpStream::connect(("127.0.0.1", info.local_port)),
+    )
+    .await
+    .map_err(|_| Error::InvalidInput(format!("nothing answers on 127.0.0.1:{} on this computer", info.local_port)))?
+    .map_err(|e| {
+        Error::InvalidInput(format!(
+            "nothing is listening on 127.0.0.1:{} on this computer ({e})",
+            info.local_port
+        ))
+    })?;
+    if info.socks {
+        let mut local = local;
+        let port = session.profile.port;
+        let code = tokio::time::timeout(Duration::from_secs(8), socks_connect(&mut local, [127, 0, 0, 1], port))
+            .await
+            .map_err(|_| Error::InvalidInput("the proxy didn't answer in time".into()))??;
+        if code != 0 {
+            return Err(Error::InvalidInput(format!(
+                "the proxy is listening, but {}",
+                socks_code_text(code)
+            )));
+        }
+        Ok("The proxy is listening and reaches the server's own network.".into())
+    } else {
+        drop(local);
+        tokio::time::timeout(Duration::from_secs(8), probe(session, &info.remote_host, info.remote_port))
+            .await
+            .map_err(|_| {
+                Error::InvalidInput(format!(
+                    "the server didn't answer for {}:{} in time",
+                    info.remote_host, info.remote_port
+                ))
+            })??;
+        Ok(format!(
+            "Listening here, and the server reaches {}:{}.",
+            info.remote_host, info.remote_port
+        ))
+    }
+}
+
 /// The first SOCKS port tried for a proxy (the usual one), then any free one.
 pub const SOCKS_PORT: u16 = 1080;
 
@@ -342,6 +421,22 @@ pub fn start_socks(session: Arc<SshSession>, listener: TcpListener, label: Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn the_socks_check_talks_to_our_own_proxy_half() {
+        for (reply, want) in [(0u8, 0u8), (5, 5)] {
+            let (mut client, mut server) = tokio::io::duplex(256);
+            let srv = tokio::spawn(async move {
+                let (host, port) = socks_request(&mut server).await.unwrap();
+                assert_eq!((host.as_str(), port), ("127.0.0.1", 22));
+                socks_reply(&mut server, reply).await.unwrap();
+            });
+            assert_eq!(socks_connect(&mut client, [127, 0, 0, 1], 22).await.unwrap(), want);
+            srv.await.unwrap();
+        }
+        assert!(socks_code_text(5).contains("nothing answers"));
+        assert!(socks_code_text(2).contains("forwarding"));
+    }
 
     #[test]
     fn refusals_in_plain_words() {
