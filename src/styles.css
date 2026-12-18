@@ -2237,3 +2237,7 @@ body.file-dragging { user-select: none; cursor: grabbing; }
 .shared-cred { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--line-soft); border-radius: 8px; }
 .shared-cred-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .shared-cred-main .faint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+
+.hl-rules { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
+.hl-rule { display: grid; grid-template-columns: 150px 1fr auto; gap: 6px; }
+.hl-actions { display: flex; gap: 6px; flex-wrap: wrap; }

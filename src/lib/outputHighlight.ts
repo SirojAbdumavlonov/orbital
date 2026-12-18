@@ -1,3 +1,4 @@
+import { compiledRules } from "./highlightRules";
 import type { IDecoration, IMarker, Terminal } from "@xterm/xterm";
 
 // Colours for what a command prints: errors, warnings, addresses, links and
@@ -25,10 +26,11 @@ export interface OutMatch { start: number; length: number; kind: OutKind }
 const validIp = (s: string) => s.split(":")[0].split(".").every((n) => Number(n) <= 255);
 
 /** Where the highlighted words are in one line of output. Non-overlapping, in order. Pure; tested. */
-export function findMatches(text: string, max = 40): OutMatch[] {
+export function findMatches(text: string, max = 40, extra: [OutKind, RegExp][] = []): OutMatch[] {
   const taken: OutMatch[] = [];
   const free = (s: number, e: number) => taken.every((m) => e <= m.start || s >= m.start + m.length);
-  for (const [kind, re] of RULES) {
+  // The user's own words come first, so they win over the built-in colours.
+  for (const [kind, re] of [...extra, ...RULES]) {
     re.lastIndex = 0;
     for (let m = re.exec(text); m && taken.length < max; m = re.exec(text)) {
       if (m[0].length === 0) { re.lastIndex++; continue; }
@@ -66,6 +68,7 @@ export class OutputHighlighter {
     if (!colors) { this.scanned = now; return; }
     // Lines before the cursor's are finished; the cursor's own may still be typed or redrawn.
     const from = Math.max(this.scanned, now - MAX_LINES_PER_PASS);
+    const extra = compiledRules();
     let made = 0;
     for (let y = from; y < now && made < MAX_DECORATIONS_PER_PASS; y++) {
       const line = b.getLine(y);
@@ -79,7 +82,7 @@ export class OutputHighlighter {
         const chars = c.getChars() || " ";
         for (let i = 0; i < chars.length; i++) { text += chars[i]; cellOf.push(x); }
       }
-      for (const m of findMatches(text)) {
+      for (const m of findMatches(text, 40, extra)) {
         const x0 = cellOf[m.start];
         const x1 = cellOf[m.start + m.length - 1];
         if (x0 === undefined || x1 === undefined) continue;

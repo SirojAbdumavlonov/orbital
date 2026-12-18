@@ -12,6 +12,7 @@ import { settingMatches, useSettingsSearch } from "../lib/settingsSearch";
 import { confirm, Modal } from "../components/ui";
 import { NotifyChannels } from "../components/NotifyChannels";
 import { SharedCredentials } from "../components/SharedCredentials";
+import { HighlightRules } from "../components/HighlightRules";
 import { ACCENTS, codeFont, DEFAULT_THRESHOLDS, ThemePref, useResolvedTheme, useSettings } from "../lib/settings";
 import { bytes } from "../lib/format";
 import { useUpdates } from "../lib/updates";
@@ -307,6 +308,13 @@ export function SettingsView() {
           <Row title="Colour what commands print" hint="Errors and failures, warnings, IP addresses, links and times in a command's output get colours from the terminal theme. Only on screen: the text, copying and recordings are unchanged. Programs that colour their own output keep their colours, and full-screen programs like vim are left alone.">
             <input type="checkbox" className="switch" checked={st.terminalOutputColours} onChange={(e) => st.set({ terminalOutputColours: e.target.checked })} />
           </Row>
+          <div className="setting setting-block">
+            <div className="setting-text">
+              <b>Your own highlight words</b>
+              <small>Words to colour in command output, like "OOM killed" as an error or "deployed" as done. Plain words, separated by commas, any case. They win over the built-in colours, need "Colour what commands print" on, and can be exported to share with a team.</small>
+            </div>
+            <HighlightRules />
+          </div>
           <Row title="Record every new terminal" hint="Off unless you turn it on; each terminal also has its own record button. Saves what a terminal shows (never what you type) to a recording on this computer, to replay later under Terminal recordings. Passwords you type aren't shown by the server, so they aren't recorded; anything a command prints is.">
             <input type="checkbox" className="switch" checked={st.recordTerminals} onChange={(e) => st.set({ recordTerminals: e.target.checked })} />
           </Row>
