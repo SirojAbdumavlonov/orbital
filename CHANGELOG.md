@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 3.4.1 (2026-12-18)
+
 - **AI agents through MCP**: Settings → AI agents lets Claude Code, Codex or Cursor look at servers you open to them (status, services, logs, containers, disks, configs, why a website is down) and propose changes. Every change waits for your Approve with the exact text or command, a config edit is tested and rolled back if it fails, and everything the agent does is in Activity under its name. A usage guide next to the connect command shows what to ask and what each tool does.
 - **Uploads that continue**: a file of 64 MB or more is uploaded to a part file beside its target and renamed when whole, so a failed upload never leaves half a file under the real name, and trying again continues where it stopped. An overwritten file keeps its permissions.
 - **Your own highlight words**: Settings → Terminal lets you colour words in command output as errors, warnings or done ("OOM killed", "deployed"), and export or import the rules as a small file to share with a team. Plain words only, so a shared file can only colour text.
