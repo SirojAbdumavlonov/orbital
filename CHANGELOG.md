@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 3.5.0 (2026-12-18)
+
 - **Order your servers**: drag a server onto another one in its group, in the sidebar or on Home → Groups, to put it there. A line shows where it will land. The order is kept on this computer and both places follow it; a short click still opens the server, and dragging a sidebar row far to the side still opens it in its own window.
 - **Small server tiles in Groups**: Home → Groups shows each server as a compact tile (name, address and its health colour) in a grid, so many servers no longer fill the page. All still shows the full cards with their numbers.
 - **Teams, shared snippets and key-based server access are gone**: sharing servers and snippets with a team, and giving a teammate access to a server through a key, are removed. Orbital keeps nothing of them: team keys saved on this computer are deleted when it starts. Security comes first, and your credentials now stay only on your own computer.
