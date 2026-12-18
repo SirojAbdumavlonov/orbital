@@ -1,8 +1,7 @@
-import { Check, CheckCircle2, Cloud, Copy, FileText, Globe, Lock, Server } from "lucide-react";
+import { Check, CheckCircle2, Copy, FileText, Globe, Lock, Server } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Modal } from "../components/ui";
-import { api, asApiError, CertbotStatus, DnsAccount, DnsRecord, DnsZone, ExecOutput, SiteKind, WebsiteInput, WebsitePlan, WebsiteReport } from "../lib/api";
-import { PROVIDER_NAME } from "../lib/domains";
+import { api, asApiError, CertbotStatus, ExecOutput, SiteKind, WebsiteInput, WebsitePlan, WebsiteReport } from "../lib/api";
 import { runJob, useRunningJob } from "../lib/jobs";
 import { BrokenSitesFix } from "../components/BrokenSites";
 import { JobProgress } from "../components/JobProgress";
@@ -19,18 +18,6 @@ const DOMAIN_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,
 const normDomain = (d: string) => d.trim().toLowerCase().replace(/\.$/, "").replace(/^https?:\/\//, "").replace(/\/.*$/, "");
 const isIpv4 = (a: string) => /^\d{1,3}(\.\d{1,3}){3}$/.test(a);
 
-type Covering = { account: DnsAccount; zone: DnsZone };
-/** One A record the site needs, and what the zone has for that name today. */
-type Want = { name: string; existing: DnsRecord | null };
-
-/** The provider zone a domain belongs to (the longest one that matches), if any account has it. */
-async function findZone(domain: string): Promise<Covering | null> {
-  const accounts = await api.dnsAccounts();
-  const all = await Promise.all(accounts.map((account) => api.dnsZones(account.id).then((zones) => zones.map((zone) => ({ account, zone })), () => [] as Covering[])));
-  const hits = all.flat().filter(({ zone }) => domain === zone.name || domain.endsWith(`.${zone.name}`));
-  return hits.sort((a, b) => b.zone.name.length - a.zone.name.length)[0] ?? null;
-}
-
 function CopyButton({ text }: { text: string }) {
   const [done, setDone] = useState(false);
   return (
@@ -42,8 +29,8 @@ function CopyButton({ text }: { text: string }) {
 
 /**
  * New website: point a domain at this server, give nginx a server block for
- * it, and get it a certificate. Each step uses the same engine calls as the
- * Domains page, safe save and the certificates tab.
+ * it, and get it a certificate. Each step uses the same engine calls as safe
+ * save and the certificates tab.
  */
 export function NewWebsiteDialog({ sid }: { sid: string }) {
   const { toast, openFile, setNewWebsite } = useStore();
@@ -77,10 +64,6 @@ export function NewWebsiteDialog({ sid }: { sid: string }) {
   const names = useMemo(() => (domainOk ? (www && !domain.startsWith("www.") ? [domain, `www.${domain}`] : [domain]) : []), [domain, domainOk, www]);
   const [addresses, setAddresses] = useState<string[] | null>(null);
   const [address, setAddress] = useState("");
-  const [cover, setCover] = useState<Covering | null | undefined>(undefined);
-  const [wants, setWants] = useState<Want[] | null>(null);
-  const [looking, setLooking] = useState(false);
-  const [writing, setWriting] = useState(false);
 
   useEffect(() => {
     api.serverPublicAddresses(sid).then((a) => {
@@ -88,60 +71,6 @@ export function NewWebsiteDialog({ sid }: { sid: string }) {
       setAddress(a.find(isIpv4) ?? "");
     }, () => setAddresses([]));
   }, [sid]);
-
-  // Look the domain up in the connected DNS accounts, a moment after typing stops.
-  useEffect(() => {
-    setCover(undefined);
-    setWants(null);
-    if (!domainOk) return;
-    let live = true;
-    const t = setTimeout(async () => {
-      setLooking(true);
-      try {
-        const c = await findZone(domain);
-        if (!live) return;
-        setCover(c);
-        if (c) {
-          const recs = await api.dnsRecords(c.account.id, c.zone.id);
-          if (!live) return;
-          setWants(names.map((name) => ({ name, existing: recs.find((r) => r.name === name && ["A", "AAAA", "CNAME"].includes(r.type)) ?? null })));
-        }
-      } catch {
-        if (live) setCover(null);
-      } finally {
-        if (live) setLooking(false);
-      }
-    }, 600);
-    return () => { live = false; clearTimeout(t); };
-  }, [domain, domainOk, names.join()]);
-
-  const pointsHere = (w: Want) => w.existing?.type === "A" && w.existing.content === address && !w.existing.proxied;
-  const todo = (wants ?? []).filter((w) => !pointsHere(w));
-  const blockedBy = todo.filter((w) => w.existing && w.existing.type !== "A");
-
-  async function writeRecords() {
-    if (!cover || !wants) return;
-    setWriting(true);
-    try {
-      const out: Want[] = [];
-      for (const w of wants) {
-        if (pointsHere(w)) { out.push(w); continue; }
-        const input = { type: "A" as const, name: w.name, content: address, ttl: 1, proxied: false, priority: null };
-        const rec = w.existing?.type === "A"
-          ? await api.updateDnsRecord(cover.account.id, cover.zone.id, cover.zone.name, w.existing.id, input)
-          : await api.createDnsRecord(cover.account.id, cover.zone.id, cover.zone.name, input);
-        out.push({ name: w.name, existing: rec });
-      }
-      setWants(out);
-      toast({ kind: "success", title: out.length > 1 ? "DNS records saved" : "DNS record saved", body: `${names.join(", ")} → ${address}` });
-      finish(0);
-      setStep(1);
-    } catch (e) {
-      toast({ kind: "error", title: "Couldn't save the DNS record", body: asApiError(e).message });
-    } finally {
-      setWriting(false);
-    }
-  }
 
   // ----- step 2: wait for DNS -----
   const [live, setLive] = useState<Record<string, boolean>>({});
@@ -232,12 +161,7 @@ export function NewWebsiteDialog({ sid }: { sid: string }) {
       return <>
         <span className="spacer" />
         <button className="btn" onClick={close}>Cancel</button>
-        {cover && wants && todo.length > 0
-          ? <>
-              <button className="btn" disabled={!domainOk} onClick={() => setStep(1)} title="Leave DNS as it is">Skip</button>
-              <button className="btn primary" disabled={!ipOk || writing || blockedBy.length > 0} onClick={writeRecords}><Cloud size={13} /> {writing ? "Saving…" : `Save ${todo.length > 1 ? `${todo.length} records` : "record"} in Cloudflare`}</button>
-            </>
-          : <button className="btn primary" disabled={!domainOk || looking} onClick={() => { finish(0); setStep(1); }}>Next</button>}
+        <button className="btn primary" disabled={!domainOk} onClick={() => { finish(0); setStep(1); }}>Next</button>
       </>;
     }
     if (step === 1) {
@@ -296,33 +220,9 @@ export function NewWebsiteDialog({ sid }: { sid: string }) {
             </small>
           </label>
 
-          {domainOk && looking && <div className="notice" style={{ margin: 0 }}>Looking for {domain} in your DNS accounts…</div>}
-          {domainOk && !looking && cover && wants && (
+          {domainOk && (
             <div className="notice" style={{ margin: 0 }}>
-              <div className="dns-ready-head"><Cloud size={14} /> <b>{cover.zone.name} is in your {PROVIDER_NAME[cover.account.kind]} account “{cover.account.name}”</b></div>
-              {cover.zone.status !== "active" && <div className="warn-text">The zone is {cover.zone.status}: the domain's registrar must use {cover.zone.nameServers.join(" and ")} before these records count.</div>}
-              <table className="table dns-answers" style={{ marginTop: 6 }}>
-                <tbody>
-                  {wants.map((w) => (
-                    <tr key={w.name}>
-                      <td className="mono nowrap">A {w.name}</td>
-                      <td className="mono">
-                        {pointsHere(w) ? <span className="ok-text"><CheckCircle2 size={12} /> already points at {address}</span>
-                          : !w.existing ? <span>will be created → {address || "?"}</span>
-                          : w.existing.type === "A" && w.existing.content === address ? <span className="warn-text">is proxied through Cloudflare; will be set to DNS only</span>
-                          : w.existing.type === "A" ? <span className="warn-text">points at {w.existing.content}{w.existing.proxied ? " (proxied)" : ""}; will be changed to {address || "?"}</span>
-                          : <span className="bad-text">is a {w.existing.type} record ({w.existing.content}); change or delete it on the Domains page first</span>}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {cover.account.kind === "cloudflare" && <small className="faint">Not proxied through Cloudflare, so Let's Encrypt can reach the server directly.</small>}
-            </div>
-          )}
-          {domainOk && !looking && cover === null && (
-            <div className="notice" style={{ margin: 0 }}>
-              <div className="dns-ready-head"><Globe size={14} /> <b>Add {names.length > 1 ? "these records" : "this record"} where {domain}'s DNS is managed</b></div>
+              <div className="dns-ready-head"><Globe size={14} /> <b>Add {names.length > 1 ? "these records" : "this record"} where {domain}'s DNS is managed (your registrar or DNS provider)</b></div>
               <table className="table dns-answers" style={{ marginTop: 6 }}>
                 <thead><tr><th>Type</th><th>Name</th><th>Value</th><th /></tr></thead>
                 <tbody>
@@ -336,7 +236,7 @@ export function NewWebsiteDialog({ sid }: { sid: string }) {
                   ))}
                 </tbody>
               </table>
-              <small className="faint">None of your connected DNS accounts has this domain. Connect its provider on the Domains page to have Orbital add records for you.</small>
+              <small className="faint">Then press Next: Orbital checks every 10 seconds until public DNS shows the record.</small>
             </div>
           )}
         </div>

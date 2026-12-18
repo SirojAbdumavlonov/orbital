@@ -296,8 +296,6 @@ fn parsers_never_panic_on_odd_output() {
             "json parsers",
             Box::new(|s| {
                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(s) {
-                    drop(dns::parse_zone(&v));
-                    drop(dns::parse_record(&v));
                     drop(notify::parse_chats(&v));
                 }
             }),

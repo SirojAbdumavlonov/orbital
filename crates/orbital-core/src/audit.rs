@@ -23,10 +23,11 @@ pub enum Category {
     Terminal,
     Command,
     Security,
+    /// DNS provider accounts, which Orbital no longer has: kept so old log entries still read.
     Dns,
     /// Uptime checks: added, changed, and every up/down change.
     Uptime,
-    /// Teams: joining, sharing, members and their keys.
+    /// Teams, which Orbital no longer has: kept so old log entries still read.
     Team,
     /// Alerts sent elsewhere (Telegram, email, the AI agent) and their channels.
     Notify,

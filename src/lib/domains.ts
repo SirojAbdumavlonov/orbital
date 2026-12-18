@@ -1,49 +1,24 @@
-import type { DnsAccount, DnsZone, Domain } from "./api";
-
-export const PROVIDER_NAME = { cloudflare: "Cloudflare" } as const;
+import type { Domain } from "./api";
 
 /** One domain as the list shows it: what was saved and what a connected account knows. */
 export interface DomainRow {
   name: string;
   saved: Domain | null;
-  /** The connected account that manages its records, if any. */
-  zone: { account: DnsAccount; zone: DnsZone } | null;
   registrar: string | null;
   expires: string | null;
   /** Who serves its DNS. */
   dnsAt: string | null;
 }
 
-/**
- * Saved domains and the domains of connected accounts, one row per name,
- * soonest expiry first. Typed details win over looked-up ones.
- */
-export function domainRows(saved: Domain[], accounts: DnsAccount[], zones: Record<string, DnsZone[] | { error: string }>): DomainRow[] {
-  const found = new Map<string, DomainRow["zone"]>();
-  const expiry = new Map<string, { expires: string; provider: string }>();
-  for (const account of accounts) {
-    const list = zones[account.id];
-    if (!Array.isArray(list)) continue;
-    for (const zone of list) {
-      const name = zone.name.toLowerCase();
-      if (!found.has(name)) found.set(name, { account, zone });
-      if (zone.expires) expiry.set(name, { expires: zone.expires, provider: PROVIDER_NAME[account.kind] });
-    }
-  }
-  const names = new Set([...saved.map((d) => d.name), ...found.keys()]);
-  const rows = [...names].map((name): DomainRow => {
-    const d = saved.find((x) => x.name === name) ?? null;
-    const zone = found.get(name) ?? null;
-    const own = expiry.get(name);
-    return {
-      name,
-      saved: d,
-      zone,
-      registrar: d?.registrar ?? own?.provider ?? d?.found.registrar ?? null,
-      expires: d?.expires ?? own?.expires ?? d?.found.expires ?? null,
-      dnsAt: d?.dnsHost ?? (zone && zone.zone.status === "active" ? PROVIDER_NAME[zone.account.kind] : null),
-    };
-  });
+/** Saved domains, one row per name, soonest expiry first. Typed details win over looked-up ones. */
+export function domainRows(saved: Domain[]): DomainRow[] {
+  const rows = saved.map((d): DomainRow => ({
+    name: d.name,
+    saved: d,
+    registrar: d.registrar ?? d.found.registrar ?? null,
+    expires: d.expires ?? d.found.expires ?? null,
+    dnsAt: d.dnsHost,
+  }));
   return rows.sort((a, b) => (a.expires ?? "9999").localeCompare(b.expires ?? "9999") || a.name.localeCompare(b.name));
 }
 

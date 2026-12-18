@@ -5,7 +5,7 @@ import { OPEN_COMMANDS } from "../lib/commands";
 import { useOfferSshImport } from "../lib/sshImportable";
 import { Animated } from "./ui";
 import { JobsMenu } from "./JobsMenu";
-import { Users, Activity, AppWindow, BookOpen, HeartPulse, SquareCode, ChevronDown, ChevronLeft, ChevronRight, FileInput, Globe, Home, KeyRound, LifeBuoy, Loader2, MessageSquare, Moon, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Search, Settings, Sparkles, SquareTerminal, Sun, Unplug } from "lucide-react";
+import { Activity, AppWindow, BookOpen, SquareCode, ChevronDown, ChevronLeft, ChevronRight, FileInput, Globe, Home, KeyRound, LifeBuoy, Loader2, MessageSquare, Moon, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Search, Settings, Sparkles, SquareTerminal, Sun, Unplug } from "lucide-react";
 import { isMac, KEYS } from "../lib/platform";
 import { useResolvedTheme, useSettings } from "../lib/settings";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -168,9 +168,6 @@ export function Sidebar() {
         <button title={rail ? "Changes" : undefined} className={`nav-item ${globalView === "changes" ? "on" : ""}`} onClick={() => setGlobalView("changes")}>
           <Sparkles size={15} /> Changes
         </button>
-        <button title={rail ? "Teams" : undefined} className={`nav-item ${globalView === "teams" ? "on" : ""}`} onClick={() => setGlobalView("teams")}>
-          <Users size={15} /> Teams
-        </button>
         <button title={rail ? "Domains" : undefined} className={`nav-item ${globalView === "domains" ? "on" : ""}`} onClick={() => setGlobalView("domains")}>
           <Globe size={15} /> Domains
         </button>
@@ -179,9 +176,6 @@ export function Sidebar() {
         </button>
         <button title={rail ? "Snippets" : undefined} className={`nav-item ${globalView === "snippets" ? "on" : ""}`} onClick={() => setGlobalView("snippets")}>
           <SquareCode size={15} /> Snippets
-        </button>
-        <button title={rail ? "Uptime" : undefined} className={`nav-item ${globalView === "uptime" ? "on" : ""}`} onClick={() => setGlobalView("uptime")}>
-          <HeartPulse size={15} /> Uptime
         </button>
         <button title={rail ? "Security" : undefined} className={`nav-item ${globalView === "knownHosts" ? "on" : ""}`} onClick={() => setGlobalView("knownHosts")}>
           <KeyRound size={15} /> Security

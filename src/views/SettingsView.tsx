@@ -101,8 +101,8 @@ function UpdateRow({ version }: { version: string }) {
 
 /** Preferences for the app itself (this computer), not for any server. */
 export function SettingsView() {
-  const st = useSettings();
   const ag = useAgentAccess();
+  const st = useSettings();
   const stats = useStats((x) => x.state);
   const resolved = useResolvedTheme();
   const { toast, setGlobalView } = useStore();

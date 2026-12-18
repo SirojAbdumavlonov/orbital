@@ -4,14 +4,20 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **Teams, shared snippets and key-based server access are gone**: sharing servers and snippets with a team, and giving a teammate access to a server through a key, are removed. Orbital keeps nothing of them: team keys saved on this computer are deleted when it starts. Security comes first, and your credentials now stay only on your own computer.
+- **No more connected DNS providers**: Orbital no longer signs in to Cloudflare or changes DNS records. The saved API tokens are deleted when it starts. My domains (with expiry reminders) and Check a domain stay, and New website now shows the record to add at your DNS provider and checks until it is live.
+- **Uptime is no longer in the sidebar**: the page and its alerts are unchanged. Open it from the main page or ⌘K.
+
 ## 3.4.2 (2026-12-18)
 
 - **Windows build checks**: two tests that run Linux server scripts now run on macOS and Linux only, so the Windows checks pass again. Nothing changes in the app.
+
 ## 3.4.1 (2026-12-18)
 
 - **AI agents through MCP**: Settings → AI agents lets Claude Code, Codex or Cursor look at servers you open to them (status, services, logs, containers, disks, configs, why a website is down) and propose changes. Every change waits for your Approve with the exact text or command, a config edit is tested and rolled back if it fails, and everything the agent does is in Activity under its name. A usage guide next to the connect command shows what to ask and what each tool does.
 - **Uploads that continue**: a file of 64 MB or more is uploaded to a part file beside its target and renamed when whole, so a failed upload never leaves half a file under the real name, and trying again continues where it stopped. An overwritten file keeps its permissions.
 - **Your own highlight words**: Settings → Terminal lets you colour words in command output as errors, warnings or done ("OOM killed", "deployed"), and export or import the rules as a small file to share with a team. Plain words only, so a shared file can only colour text.
+
 ## 3.4.0 (2026-12-18)
 
 - **Proxy for a server**: Edit server → Proxy reaches a server through a SOCKS5 or HTTP CONNECT proxy, for networks that only let SSH out that way. The proxy takes no sign-in yet; a failure names the proxy, not the server.

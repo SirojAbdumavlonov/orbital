@@ -379,10 +379,8 @@ export interface ContainerStats {
 
 export type ContainerAction = "start" | "stop" | "restart" | "pause" | "unpause" | "remove" | "forceRemove";
 
-export type AuditCategory = "connection" | "file" | "config" | "service" | "docker" | "terminal" | "command" | "security" | "dns" | "team" | "uptime" | "notify" | "agent";
+export type AuditCategory = "connection" | "file" | "config" | "service" | "docker" | "terminal" | "command" | "security" | "dns" | "uptime" | "notify" | "agent";
 
-export type TeamRole = "viewer" | "member" | "admin" | "owner";
-export interface TeamSshKey { fingerprint: string; algorithm: string; onThisComputer: boolean }
 export type AgentLevel = "off" | "look" | "propose";
 export interface AgentAccessState { enabled: boolean; running: boolean; error: string | null; port: number; token: string | null; levels: Record<string, AgentLevel> }
 /** A change an AI agent wants to make and is waiting for an answer on. */
@@ -402,13 +400,6 @@ export interface BackupCheck { id: string; weekly: boolean; at: number | null; o
 export interface StatusSpec { title: string; checks: { name: string; url: string }[] }
 export interface StatusPage { spec: StatusSpec | null; folder: string }
 export interface AutoDeploy { on: boolean; healthUrl: string | null; telegram: boolean; lastAt: number | null; lastOk: boolean; lastMessage: string | null }
-export interface TeamAccess { state: "none" | "current" | "old" | "expired"; user: string; until: string | null }
-export type TeamItemStatus = "new" | "changed" | "edited" | "same" | "removed";
-export interface TeamSummary { id: string; name: string; server: string }
-export interface TeamMember { id: string; name: string; role: TeamRole; pending: boolean; me: boolean; fingerprint: string; verified: boolean; sshKey: TeamSshKey | null }
-export interface TeamItem { id: string; kind: "server" | "snippet"; rev: number; status: TeamItemStatus; localId: string | null; name: string; detail: string; sudo: boolean; localDetail: string | null; by: string | null }
-export interface TeamView { id: string; name: string; server: string; myRole: TeamRole; pending: boolean; myFingerprint: string; members: TeamMember[]; items: TeamItem[]; former: { id: string; name: string }[]; warnings: string[] }
-export interface TeamInviteRow { id: string; role: TeamRole; label: string; expiresAt: number; used: boolean }
 
 // ---------- monitoring history (metric_store.rs) ----------
 /** One bucket of a server's history (Unix seconds; % for cpu, mem, disk; bytes/s for rx, tx). */
@@ -1269,28 +1260,11 @@ export interface AuthorizedKeys { user: string; path: string; keys: AuthorizedKe
 
 // ---------- DNS ----------
 
-export type DnsProvider = "cloudflare";
 export interface DomainFound { registrar: string | null; expires: string | null; nameservers: string[]; checkedAt: string; error: string | null }
 export interface Domain { id: string; name: string; registrar: string | null; loginUrl: string | null; expires: string | null; notes: string | null; found: DomainFound; dnsHost: string | null }
 export interface DomainInput { name: string; registrar: string | null; loginUrl: string | null; expires: string | null; notes: string | null }
 export type DnsType = "A" | "AAAA" | "CNAME" | "TXT" | "MX";
 
-export interface DnsAccount { id: string; name: string; kind: DnsProvider; createdAt: string }
-export interface DnsZone { id: string; name: string; status: string; nameServers: string[]; expires: string | null }
-export interface DnsRecord {
-  id: string;
-  name: string;
-  /** May be a type Orbital doesn't create (NS, SRV, CAA, …). */
-  type: string;
-  content: string;
-  /** Seconds; 1 = automatic. */
-  ttl: number;
-  proxied: boolean;
-  proxiable: boolean;
-  priority: number | null;
-  comment: string | null;
-}
-export interface DnsRecordInput { type: DnsType; name: string; content: string; ttl: number; proxied: boolean; priority: number | null }
 export interface ResolverAnswer { resolver: string; status: string; values: string[]; ok: boolean; error: string | null; /** Seconds the resolver keeps serving this answer. */ ttl?: number | null }
 export interface DnsCheck { name: string; type: DnsType; expected: string[]; answers: ResolverAnswer[]; verified: boolean; checkedAt: string }
 
@@ -1940,45 +1914,13 @@ export const api = {
   /** Pass an alert on to Telegram, email or the agent (whichever channels take it). */
   /** `skipChannels`: channels a server's own watcher already sends to (Server alerts). */
   sendAlert: (alert: AlertOut, skipChannels?: string[]) => invoke<SendResult[]>("send_alert", { alert, skipChannels: skipChannels ?? null }),
-  teams: () => invoke<TeamSummary[]>("teams"),
-  teamDefaultServer: () => invoke<string | null>("team_default_server"),
-  teamCreate: (server: string, setupToken: string, name: string, myName: string) => invoke<TeamSummary>("team_create", { server, setupToken, name, myName }),
-  teamJoin: (link: string, myName: string) => invoke<TeamSummary>("team_join", { link, myName }),
-  teamSync: (id: string) => invoke<TeamView>("team_sync", { id }),
-  teamShare: (id: string, kind: string, localId: string) => invoke<void>("team_share", { id, kind, localId }),
-  teamAccept: (id: string, item: string, rev: number) => invoke<void>("team_accept", { id, item, rev }),
-  teamUnshare: (id: string, item: string) => invoke<void>("team_unshare", { id, item }),
-  teamInvite: (id: string, role: TeamRole, label: string) => invoke<string>("team_invite", { id, role, label }),
-  teamInvites: (id: string) => invoke<TeamInviteRow[]>("team_invites", { id }),
-  teamRevokeInvite: (id: string, invite: string) => invoke<void>("team_revoke_invite", { id, invite }),
-  teamApprove: (id: string, member: string, fingerprint: string) => invoke<void>("team_approve", { id, member, fingerprint }),
-  teamVerify: (id: string, member: string, fingerprint: string) => invoke<void>("team_verify", { id, member, fingerprint }),
-  teamSetRole: (id: string, member: string, role: TeamRole) => invoke<void>("team_set_role", { id, member, role }),
-  teamRemoveMember: (id: string, member: string) => invoke<string | null>("team_remove_member", { id, member }),
-  teamPublishKey: (id: string, publicLine: string) => invoke<void>("team_publish_key", { id, publicLine }),
-  teamAccessCheck: (id: string, member: string, sessionId: string) => invoke<TeamAccess>("team_access_check", { id, member, sessionId }),
-  teamAccessGive: (id: string, member: string, fingerprint: string, hours: number | null, sessionId: string) => invoke<void>("team_access_give", { id, member, fingerprint, hours, sessionId }),
-  teamAccessTake: (id: string, member: string, sessionId: string) => invoke<number>("team_access_take", { id, member, sessionId }),
-  teamForgetMember: (id: string, member: string) => invoke<void>("team_forget_member", { id, member }),
-  teamLeave: (id: string, localOnly: boolean) => invoke<void>("team_leave", { id, localOnly }),
-  dnsAccounts: () => invoke<DnsAccount[]>("dns_accounts"),
-  addDnsAccount: (name: string, kind: DnsProvider, token: string) => invoke<DnsAccount>("add_dns_account", { name, kind, token }),
   domains: () => invoke<Domain[]>("domains"),
   addDomain: (input: DomainInput) => invoke<Domain>("add_domain", { input }),
   updateDomain: (id: string, input: DomainInput) => invoke<Domain>("update_domain", { id, input }),
   removeDomain: (id: string) => invoke<void>("remove_domain", { id }),
   refreshDomain: (id: string) => invoke<Domain>("refresh_domain", { id }),
   openDomainLogin: (id: string) => invoke<void>("open_domain_login", { id }),
-  removeDnsAccount: (id: string) => invoke<void>("remove_dns_account", { id }),
-  dnsZones: (accountId: string) => invoke<DnsZone[]>("dns_zones", { accountId }),
-  dnsRecords: (accountId: string, zoneId: string) => invoke<DnsRecord[]>("dns_records", { accountId, zoneId }),
-  createDnsRecord: (accountId: string, zoneId: string, zone: string, input: DnsRecordInput) =>
-    invoke<DnsRecord>("create_dns_record", { accountId, zoneId, zone, input }),
-  updateDnsRecord: (accountId: string, zoneId: string, zone: string, recordId: string, input: DnsRecordInput) =>
-    invoke<DnsRecord>("update_dns_record", { accountId, zoneId, zone, recordId, input }),
   /** `label` ("A www.example.com") is only for the activity log. */
-  deleteDnsRecord: (accountId: string, zoneId: string, recordId: string, label: string) =>
-    invoke<void>("delete_dns_record", { accountId, zoneId, recordId, label }),
   /** What public resolvers answer for a name; `expected` empty means any answer. */
   dnsCheck: (name: string, rtype: DnsType, expected: string[]) => invoke<DnsCheck>("dns_check", { name, rtype, expected }),
   serverPublicAddresses: (sessionId: string) => invoke<string[]>("server_public_addresses", { sessionId }),
