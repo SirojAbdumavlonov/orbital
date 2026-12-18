@@ -4540,184 +4540,6 @@ async fn incident_timeline_reads_the_servers_records() {
     assert!(r.events.iter().any(|x| x.kind == "file" && x.detail == marker), "{r:?}");
 }
 
-/// Teams: a teammate publishes a key, an admin gives them access on a real server, they sign
-/// in with it, and taking the access away locks them out again. A team server runs in-process.
-#[tokio::test]
-async fn team_access_is_given_used_and_taken_away() {
-    use orbital_core::engine::AccessState;
-    use orbital_team::server::{serve, App};
-    use orbital_team::store::Store;
-    let Some(e) = env() else { return };
-    let Some(input) = key_profile(&e) else { return };
-    let admin_key = input.key_path.clone().unwrap();
-
-    let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("team.db")).unwrap();
-    store.set_bootstrap("setup").unwrap();
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    tokio::spawn(serve(listener, App::new(store)));
-
-    let (admin, dana) = (engine(), engine());
-    let team = admin.team_create(&url, "setup", "Platform", "Olga").await.unwrap();
-    let id = team.id;
-    let link = admin.team_invite(&id, "member", "Dana").await.unwrap();
-    dana.team_join(&link, "Dana").await.unwrap();
-    let waiting = admin.team_sync(&id).await.unwrap();
-    let member = waiting.members.iter().find(|m| m.pending).unwrap().clone();
-    admin.team_approve(&id, &member.id, &member.fingerprint).await.unwrap();
-    dana.team_sync(&id).await.unwrap();
-
-    let p = admin.create_profile(input).unwrap();
-    let s = connect(&admin, &p.id, None).await;
-    let before = admin.authorized_keys(&s.id).await.unwrap().keys.len();
-
-    // No key published yet: nothing to give.
-    let r = admin.team_access_give(&id, &member.id, "SHA256:none", None, &s.id).await;
-    assert!(matches!(r, Err(Error::InvalidInput(ref m)) if m.contains("hasn't chosen")), "{r:?}");
-
-    let first = orbital_core::sshkeys::generate(dir.path(), "dana_first", "dana@laptop", None).unwrap();
-    dana.team_publish_key(&id, &first.public_line).await.unwrap();
-    let seen = admin.team_sync(&id).await.unwrap();
-    assert!(seen.warnings.is_empty(), "{:?}", seen.warnings);
-    let key = seen.members.iter().find(|m| m.id == member.id).unwrap().ssh_key.clone().unwrap();
-    assert_eq!(key.fingerprint, first.fingerprint);
-    assert_eq!(
-        admin.team_access_check(&id, &member.id, &s.id).await.unwrap().state,
-        AccessState::None
-    );
-
-    // Only the key that was on screen can be given.
-    let r = admin.team_access_give(&id, &member.id, "SHA256:something-else", None, &s.id).await;
-    assert!(matches!(r, Err(Error::InvalidInput(_))), "{r:?}");
-    admin
-        .team_access_give(&id, &member.id, &first.fingerprint, None, &s.id)
-        .await
-        .unwrap();
-    admin
-        .team_access_give(&id, &member.id, &first.fingerprint, None, &s.id)
-        .await
-        .unwrap();
-    let keys = admin.authorized_keys(&s.id).await.unwrap().keys;
-    assert_eq!(keys.len(), before + 1, "added once");
-    assert!(keys.iter().any(|k| k.comment == "orbital-team:Dana"));
-    assert_eq!(
-        admin.team_access_check(&id, &member.id, &s.id).await.unwrap().state,
-        AccessState::Current
-    );
-
-    // For a while: one line with an end date on it, which sshd enforces.
-    admin
-        .team_access_give(&id, &member.id, &first.fingerprint, Some(24), &s.id)
-        .await
-        .unwrap();
-    let keys = admin.authorized_keys(&s.id).await.unwrap().keys;
-    assert_eq!(keys.len(), before + 1, "the lasting line was replaced");
-    let line = keys.iter().find(|k| k.comment == "orbital-team:Dana").unwrap().line.clone();
-    assert!(line.starts_with("expiry-time=\""), "{line}");
-    let a = admin.team_access_check(&id, &member.id, &s.id).await.unwrap();
-    assert!(a.state == AccessState::Current && a.until.is_some(), "{a:?}");
-    {
-        let path = dir.path().join("dana_first").to_string_lossy().into_owned();
-        let tp = dana.create_profile(profile(&e, AuthMethod::Key, Some(path))).unwrap();
-        let ts = connect(&dana, &tp.id, None).await;
-        dana.disconnect(&ts.id).await.unwrap();
-        // The same line once its time is over.
-        let old = format!(
-            "expiry-time=\"200001010000\" {} orbital-team:Dana",
-            first.public_line.split(' ').take(2).collect::<Vec<_>>().join(" ")
-        );
-        admin.remove_authorized_key(&s.id, &line, false).await.unwrap();
-        admin.add_authorized_key(&s.id, &old).await.unwrap();
-        let a = admin.team_access_check(&id, &member.id, &s.id).await.unwrap();
-        assert_eq!(a.state, AccessState::Expired);
-        let r = dana.connect(&tp.id, ConnectOptions::default()).await;
-        assert!(
-            matches!(r, Err(Error::AuthFailed { .. })),
-            "sshd refuses it: {:?}",
-            r.map(|s| s.label)
-        );
-    }
-    admin
-        .team_access_give(&id, &member.id, &first.fingerprint, None, &s.id)
-        .await
-        .unwrap();
-    let a = admin.team_access_check(&id, &member.id, &s.id).await.unwrap();
-    assert!(a.state == AccessState::Current && a.until.is_none(), "{a:?}");
-    assert_eq!(admin.authorized_keys(&s.id).await.unwrap().keys.len(), before + 1);
-
-    // Dana signs in with their own key.
-    let first_path = dir.path().join("dana_first").to_string_lossy().into_owned();
-    let dp = dana.create_profile(profile(&e, AuthMethod::Key, Some(first_path))).unwrap();
-    let ds = dana.connect(&dp.id, ConnectOptions::default()).await.unwrap();
-    dana.disconnect(&ds.id).await.unwrap();
-
-    // They replace their key: the old one shows as such, and switching takes it out.
-    let second = orbital_core::sshkeys::generate(dir.path(), "dana_second", "dana@desktop", None).unwrap();
-    dana.team_publish_key(&id, &second.public_line).await.unwrap();
-    admin.team_sync(&id).await.unwrap();
-    assert_eq!(
-        admin.team_access_check(&id, &member.id, &s.id).await.unwrap().state,
-        AccessState::Old
-    );
-    admin
-        .team_access_give(&id, &member.id, &second.fingerprint, None, &s.id)
-        .await
-        .unwrap();
-    let keys = admin.authorized_keys(&s.id).await.unwrap().keys;
-    assert_eq!(keys.len(), before + 1, "the new key replaced the old one");
-    assert!(keys.iter().any(|k| k.fingerprint.as_deref() == Some(second.fingerprint.as_str())));
-    let r = dana.connect(&dp.id, ConnectOptions::default()).await;
-    assert!(
-        matches!(r, Err(Error::AuthFailed { .. })),
-        "the old key is out: {:?}",
-        r.map(|s| s.label)
-    );
-
-    // They are removed from the team, and then their key is taken off the server.
-    admin.team_remove_member(&id, &member.id).await.unwrap();
-    let after = admin.team_sync(&id).await.unwrap();
-    assert_eq!(after.former.len(), 1);
-    assert_eq!(after.former[0].name, "Dana");
-    assert_eq!(admin.team_access_take(&id, &member.id, &s.id).await.unwrap(), 1);
-    assert_eq!(admin.team_access_take(&id, &member.id, &s.id).await.unwrap(), 0);
-    assert_eq!(admin.authorized_keys(&s.id).await.unwrap().keys.len(), before);
-    let second_path = dir.path().join("dana_second").to_string_lossy().into_owned();
-    let dp2 = dana.create_profile(profile(&e, AuthMethod::Key, Some(second_path))).unwrap();
-    let r = dana.connect(&dp2.id, ConnectOptions::default()).await;
-    assert!(matches!(r, Err(Error::AuthFailed { .. })), "{:?}", r.map(|s| s.label));
-    let r = admin.team_access_give(&id, &member.id, &second.fingerprint, None, &s.id).await;
-    assert!(matches!(r, Err(Error::InvalidInput(_))), "not to someone who left: {r:?}");
-    admin.team_forget_member(&id, &member.id).await.unwrap();
-    assert!(admin.team_sync(&id).await.unwrap().former.is_empty());
-
-    // Someone who publishes the admin's own key as theirs can't get the admin locked out.
-    let (eve, link) = (engine(), admin.team_invite(&id, "member", "Eve").await.unwrap());
-    eve.team_join(&link, "Eve").await.unwrap();
-    let waiting = admin.team_sync(&id).await.unwrap();
-    let em = waiting.members.iter().find(|m| m.pending).unwrap().clone();
-    admin.team_approve(&id, &em.id, &em.fingerprint).await.unwrap();
-    eve.team_sync(&id).await.unwrap();
-    let mine = std::fs::read_to_string(format!("{admin_key}.pub")).unwrap();
-    eve.team_publish_key(&id, mine.trim()).await.unwrap();
-    admin.team_sync(&id).await.unwrap();
-    let r = admin.team_access_take(&id, &em.id, &s.id).await;
-    assert!(matches!(r, Err(Error::PreflightFailed { .. })), "{r:?}");
-    assert_eq!(admin.authorized_keys(&s.id).await.unwrap().keys.len(), before);
-
-    let audit = admin.audit_query(&AuditFilter::default()).unwrap();
-    for action in ["team.access.give", "team.access.take"] {
-        assert!(
-            audit.iter().any(|ev| ev.action == action && ev.outcome == Outcome::Success),
-            "{action}"
-        );
-    }
-    assert!(audit
-        .iter()
-        .any(|ev| ev.action == "team.access.take" && ev.outcome == Outcome::Denied));
-    admin.disconnect(&s.id).await.unwrap();
-}
-
 // ---------- compare, why is it down, backup restore tests, status page, deploy on push ----------
 
 async fn root_ok(engine: &Engine, sid: &str, cmd: &str) -> String {
@@ -5011,4 +4833,183 @@ async fn a_git_push_is_deployed_by_the_server() {
     )
     .await;
     sh("rm -rf ~/it-push".into()).await;
+}
+
+/// An AI agent's way in: closed until the user opens a server up, read-only at
+/// "look", changes only after the user's Approve, files resolved on the server,
+/// and everything in the audit log under the agent's name. Opt in with
+/// ORBITAL_IT_NGINX=1 (writes a file under /etc/nginx/conf.d).
+#[tokio::test]
+async fn agent_access_looks_asks_and_is_audited() {
+    use orbital_core::agent_access::Level;
+    use serde_json::{json, Value};
+    let Some(e) = env() else { return };
+    if std::env::var("ORBITAL_IT_NGINX").is_err() || std::env::var("ORBITAL_IT_NO_PASSWORD").is_ok() {
+        eprintln!("skipped: set ORBITAL_IT_NGINX=1 on a disposable machine with nginx");
+        return;
+    }
+    let engine = Arc::new(engine());
+    let s = sudo_session(&engine, &e).await;
+    let file = "/etc/nginx/conf.d/orbital-agent-test.conf";
+    // Outside every include, so the link can't upset nginx -t.
+    let link = "/etc/nginx/orbital-agent-link.conf";
+    let mark = "/tmp/orbital-agent-ran";
+    let prepare = format!(
+        "rm -f /etc/nginx/conf.d/orbital-agent-link.conf; printf '# marker one\\n' > {file}; ln -sf /etc/shadow {link}; rm -f {mark}"
+    );
+    engine.run_command(&s.id, &prepare, true).await.unwrap();
+
+    engine.set_agent_access_port(0);
+    let st = engine.set_agent_access(true).await.unwrap();
+    let (url, token) = (format!("http://127.0.0.1:{}/mcp/claude-code", st.port), st.token.clone().unwrap());
+    let call = |name: &'static str, args: Value| {
+        let (url, token) = (url.clone(), token.clone());
+        async move {
+            let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": args } });
+            let sent = reqwest::Client::new()
+                .post(url)
+                .bearer_auth(token)
+                .body(body.to_string())
+                .send()
+                .await
+                .unwrap();
+            let r: Value = serde_json::from_str(&sent.text().await.unwrap()).unwrap();
+            (
+                r["result"]["content"][0]["text"].as_str().unwrap_or_default().to_string(),
+                r["result"]["isError"].as_bool().unwrap_or(true),
+            )
+        }
+    };
+    let waiting = || async {
+        for _ in 0..200 {
+            if let Some(r) = engine.agent_requests().into_iter().next() {
+                return r;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the agent's request never showed up")
+    };
+    let server = "it";
+
+    // Closed until the user opens the server up.
+    let (text, err) = call("server_status", json!({ "server": server })).await;
+    assert!(err && text.contains("no server called it"), "{text}");
+    engine.set_agent_level(&s.profile_id, Level::Look).unwrap();
+    let (text, err) = call("list_servers", json!({})).await;
+    assert!(!err && text.contains("look only"), "{text}");
+
+    // Looking works; changing doesn't, and nothing is asked.
+    let (text, err) = call("server_status", json!({ "server": server })).await;
+    assert!(!err && text.contains("memory") || text.contains("mem"), "{text}");
+    let (text, err) = call("list_services", json!({ "server": server, "filter": "ssh" })).await;
+    assert!(!err && text.contains("ssh"), "{text}");
+    let (text, err) = call(
+        "restart_service",
+        json!({ "server": server, "unit": "nginx.service", "reason": "x" }),
+    )
+    .await;
+    assert!(err && text.contains("only lets agents look"), "{text}");
+    assert!(engine.agent_requests().is_empty());
+
+    // Files: only web server configs, checked again where a link leads.
+    let (text, err) = call("read_config", json!({ "server": server, "path": file })).await;
+    assert!(!err && text.contains("marker one"), "{text}");
+    for bad in ["/etc/shadow", "/etc/nginx/../shadow", link] {
+        let (text, err) = call("read_config", json!({ "server": server, "path": bad })).await;
+        assert!(err, "{bad} must be refused: {text}");
+    }
+
+    // A change waits for Approve, and shows exactly what will happen.
+    engine.set_agent_level(&s.profile_id, Level::Propose).unwrap();
+    let edit = json!({ "server": server, "path": file, "old_text": "marker one", "new_text": "marker two", "reason": "test" });
+    let asking = tokio::spawn(call("edit_config", edit.clone()));
+    let req = waiting().await;
+    assert_eq!((req.kind.as_str(), req.agent.as_str()), ("editConfig", "Claude Code"));
+    assert_eq!(req.old_text.as_deref(), Some("marker one"));
+    let before = engine.read_file(&s.id, file).await.unwrap().content;
+    assert!(before.contains("marker one"), "nothing is written before Approve");
+    assert!(engine.answer_agent_request(&req.id, false));
+    let (text, err) = asking.await.unwrap();
+    assert!(err && text.contains("refused"), "{text}");
+    assert!(engine.read_file(&s.id, file).await.unwrap().content.contains("marker one"));
+
+    let asking = tokio::spawn(call("edit_config", edit));
+    let req = waiting().await;
+    assert!(engine.answer_agent_request(&req.id, true));
+    let (text, err) = asking.await.unwrap();
+    assert!(!err && text.contains("Approved and saved"), "{text}");
+    assert!(engine.read_file(&s.id, file).await.unwrap().content.contains("marker two"));
+
+    // A text that doesn't occur once is refused before the user is bothered.
+    let (text, err) = call(
+        "edit_config",
+        json!({ "server": server, "path": file, "old_text": "nope", "new_text": "x", "reason": "t" }),
+    )
+    .await;
+    assert!(err && text.contains("isn't in the file"), "{text}");
+    assert!(engine.agent_requests().is_empty());
+
+    // A command runs only after Approve, as shown.
+    let cmd = json!({ "server": server, "command": format!("touch {mark}"), "reason": "test" });
+    let asking = tokio::spawn(call("run_command", cmd.clone()));
+    let req = waiting().await;
+    assert_eq!(req.command.as_deref(), Some(format!("touch {mark}").as_str()));
+    engine.answer_agent_request(&req.id, false);
+    assert!(asking.await.unwrap().0.contains("refused"));
+    let (gone, _) = engine
+        .session(&s.id)
+        .await
+        .unwrap()
+        .exec_inspect(&format!("test -e {mark}"))
+        .await
+        .unwrap();
+    assert!(!gone.ok(), "a refused command must not run");
+    let asking = tokio::spawn(call("run_command", cmd));
+    let req = waiting().await;
+    engine.answer_agent_request(&req.id, true);
+    let (text, err) = asking.await.unwrap();
+    assert!(!err && text.contains("Exit code 0"), "{text}");
+    let (ran, _) = engine
+        .session(&s.id)
+        .await
+        .unwrap()
+        .exec_inspect(&format!("test -e {mark}"))
+        .await
+        .unwrap();
+    assert!(ran.ok());
+
+    // Everything is in the log, by the agent's name; the change names who approved.
+    let rows = engine
+        .audit_query(&AuditFilter {
+            limit: Some(500),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(rows.iter().any(|r| r.category == Category::Agent && r.action == "agent.approved"));
+    assert!(rows
+        .iter()
+        .any(|r| r.category == Category::Agent && r.action == "agent.refused" && r.outcome == Outcome::Denied));
+    let write = rows
+        .iter()
+        .find(|r| r.action == "config.write" && r.target.as_deref() == Some(file))
+        .expect("the save is logged");
+    assert!(write.actor.starts_with("Claude Code (AI agent), approved by "), "{}", write.actor);
+    let looked = rows.iter().find(|r| r.action == "agent.list_services").expect("reading is logged");
+    assert_eq!(looked.actor, "Claude Code (AI agent)");
+    assert!(engine.audit_verify().unwrap().ok);
+
+    // Off closes the door and makes the old key worthless.
+    engine.set_agent_access(false).await.unwrap();
+    assert!(reqwest::Client::new()
+        .post(&url)
+        .bearer_auth(&token)
+        .body("{}")
+        .send()
+        .await
+        .is_err());
+    engine
+        .run_command(&s.id, &format!("rm -f {file} {file}.orbital-bak-* {link} {mark}"), true)
+        .await
+        .unwrap();
+    engine.disconnect(&s.id).await.unwrap();
 }

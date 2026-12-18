@@ -135,6 +135,37 @@ fn start_uptime(app: tauri::AppHandle, engine: &Arc<Engine>) {
     tauri::async_runtime::spawn(engine.clone().run_uptime());
 }
 
+/// The door for AI agents, if the user left it on. A change an agent proposes brings
+/// the window forward and sends a notification, since the agent waits for the answer.
+fn start_agent_access(app: tauri::AppHandle, engine: &Arc<Engine>) {
+    use tauri_plugin_notification::NotificationExt;
+    let known = std::sync::Mutex::new(std::collections::HashSet::<String>::new());
+    engine.set_agent_request_listener(move |list| {
+        let fresh: Vec<_> = {
+            let mut known = known.lock().unwrap_or_else(|p| p.into_inner());
+            let fresh = list.iter().filter(|r| !known.contains(&r.id)).cloned().collect();
+            *known = list.iter().map(|r| r.id.clone()).collect();
+            fresh
+        };
+        if let Some(r) = fresh.first() {
+            tray::show_main(&app);
+            let _ = app
+                .notification()
+                .builder()
+                .title(format!("{} wants to change {}", r.agent, r.server))
+                .body(r.reason.clone())
+                .show();
+        }
+        let watch = app.state::<commands::AgentWatch>();
+        let ch = watch.0.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        if let Some(ch) = ch {
+            let _ = ch.send(list);
+        }
+    });
+    let engine = engine.clone();
+    tauri::async_runtime::spawn(async move { engine.start_agent_access().await });
+}
+
 /// Outside an .app bundle (`npm run tauri dev`), macOS has no icon for the
 /// process and shows a blank document in the Dock, ⌘Tab and Mission Control.
 /// Give it Orbital's icon. A bundled app already has it from icon.icns.
@@ -204,6 +235,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .manage(commands::UptimeWatch::default())
+        .manage(commands::AgentWatch::default())
         .manage(tray::TrayState::default())
         .on_menu_event(|app, event| tray::menu_event(app, event.id().as_ref()))
         .on_window_event(|window, event| {
@@ -235,7 +267,14 @@ pub fn run() {
             #[cfg(not(target_os = "macos"))]
             let engine = Engine::new(Arc::new(db), secrets);
             let engine = Arc::new(engine);
+            if let Err(e) = engine.forget_teams() {
+                tracing::warn!("couldn't clear the old team data: {e}");
+            }
+            if let Err(e) = engine.forget_dns_accounts() {
+                tracing::warn!("couldn't clear the old DNS accounts: {e}");
+            }
             start_uptime(app.handle().clone(), &engine);
+            start_agent_access(app.handle().clone(), &engine);
             app.manage(engine);
             Ok(())
         })
@@ -317,34 +356,12 @@ pub fn run() {
             commands::authorized_keys,
             commands::add_authorized_key,
             commands::remove_authorized_key,
-            commands::dns_accounts,
             commands::domains,
             commands::add_domain,
             commands::update_domain,
             commands::remove_domain,
             commands::refresh_domain,
             commands::open_domain_login,
-            commands::teams,
-            commands::team_default_server,
-            commands::team_create,
-            commands::team_join,
-            commands::team_sync,
-            commands::team_share,
-            commands::team_accept,
-            commands::team_unshare,
-            commands::team_invite,
-            commands::team_invites,
-            commands::team_revoke_invite,
-            commands::team_approve,
-            commands::team_verify,
-            commands::team_set_role,
-            commands::team_remove_member,
-            commands::team_publish_key,
-            commands::team_access_check,
-            commands::team_access_give,
-            commands::team_access_take,
-            commands::team_forget_member,
-            commands::team_leave,
             commands::metric_history,
             commands::import_metric_history,
             commands::metric_moment,
@@ -357,13 +374,6 @@ pub fn run() {
             commands::test_notify_channel,
             commands::telegram_lookup,
             commands::send_alert,
-            commands::add_dns_account,
-            commands::remove_dns_account,
-            commands::dns_zones,
-            commands::dns_records,
-            commands::create_dns_record,
-            commands::update_dns_record,
-            commands::delete_dns_record,
             commands::dns_check,
             commands::server_public_addresses,
             commands::dns_points_here,
@@ -543,6 +553,11 @@ pub fn run() {
             commands::audit_verify,
             commands::audit_export,
             commands::uptime_watch,
+            commands::agent_access_watch,
+            commands::agent_access_state,
+            commands::set_agent_access,
+            commands::set_agent_level,
+            commands::answer_agent_request,
             commands::notify,
             commands::session_info,
             commands::open_window,

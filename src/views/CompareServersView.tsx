@@ -2,7 +2,7 @@ import { GitCompareArrows } from "lucide-react";
 import { useState } from "react";
 import { api, type CompareSection } from "../lib/api";
 import { useKept } from "../lib/kept";
-import { accessServers, onServer, whyNot } from "../lib/teamAccess";
+import { accessServers, onServer, whyNot } from "../lib/serverAccess";
 import { SessionState, useStore } from "../store";
 
 const SHOWN = 40;

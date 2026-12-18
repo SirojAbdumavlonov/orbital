@@ -2205,3 +2205,13 @@ body.file-dragging { user-select: none; cursor: grabbing; }
 .autodeploy.on > svg { color: var(--ok); }
 .autodeploy > div { flex: 1; display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; min-width: 0; }
 .autodeploy .bad-text { overflow-wrap: anywhere; }
+
+/* AI agent access */
+.agent-connect { display: flex; flex-direction: column; gap: 8px; margin: 0 0 14px; padding: 0 2px; }
+.agent-connect pre { white-space: pre-wrap; word-break: break-all; max-height: none; }
+.agent-connect-foot { display: flex; gap: 8px; justify-content: flex-end; }
+.settings-sub { margin: 16px 0 8px; font-size: 13px; color: var(--ink-2); font-weight: 600; }
+.agent-ask { display: flex; flex-direction: column; gap: 12px; }
+.agent-ask-what { margin: 0; font-size: 15px; }
+.agent-ask-why { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; background: var(--slate-2); border: 1px solid var(--slate-4); border-radius: var(--radius-s); }
+.agent-ask-why small { color: var(--ink-3); }

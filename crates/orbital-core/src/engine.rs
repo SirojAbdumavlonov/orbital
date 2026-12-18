@@ -9,7 +9,7 @@ use crate::cron::{self, CronChange, CronReport};
 use crate::databases::{self, BackupFormat, DbKind, DbServer, RedisAction, RedisInfo};
 use crate::db::Database;
 use crate::deploy::{self, App, AppInput, Checkout, DeployRecord, RestartKind};
-use crate::dns::{self, DnsAccount, DnsCheck, RecordType};
+use crate::dns::{self, DnsCheck, RecordType};
 use crate::docker::{ComposeAction, ComposeTarget, Container, ContainerAction, ContainerStats};
 use crate::error::{Error, Result};
 use crate::fail2ban::{self, Fail2banStatus};
@@ -52,6 +52,8 @@ use tokio::sync::{Mutex, RwLock};
 
 #[path = "engine_advanced.rs"]
 mod advanced;
+#[path = "engine_agent_access.rs"]
+mod agent_access_calls;
 #[path = "engine_ai.rs"]
 mod ai_calls;
 #[path = "engine_admin.rs"]
@@ -64,14 +66,9 @@ mod engine_domains;
 mod more;
 #[path = "engine_notify.rs"]
 mod notify_calls;
-#[path = "engine_team.rs"]
-mod team_calls;
-pub use team_calls::{
-    default_server as team_default_server, AccessState, FormerMember, ItemStatus, TeamAccess, TeamInviteRow, TeamItem, TeamMember,
-    TeamSshKey, TeamSummary, TeamView,
-};
 #[path = "engine_watch.rs"]
 mod watch_calls;
+pub use agent_access_calls::{AgentAccessState, AgentRequest};
 pub use more::{ConnectionTest, ImageResult};
 pub use watch_calls::WatchInstalled;
 
@@ -119,13 +116,9 @@ pub struct Engine {
     tunnels: Mutex<HashMap<String, Tunnel>>,
     log_streams: Mutex<HashMap<String, (String, Stream)>>,
     deploying: Mutex<HashSet<String>>,
-    /// One team operation at a time: each reads, changes and saves the team's keys.
-    team_lock: Mutex<()>,
-    /// DNS provider clients, kept once their token was read (like a connection).
-    dns_clients: Mutex<HashMap<String, Arc<engine_domains::Provider>>>,
     domain_endpoints: std::sync::RwLock<engine_domains::Endpoints>,
-    /// Cloudflare's API and the resolvers asked when checking; tests point them at local servers.
-    dns_endpoints: std::sync::RwLock<(String, Vec<(String, String)>)>,
+    /// The resolvers asked when checking a name; tests point them at local servers.
+    dns_resolvers: std::sync::RwLock<Vec<(String, String)>>,
     uptime: std::sync::Mutex<uptime::Runtime>,
     uptime_listener: std::sync::RwLock<Option<uptime::Listener>>,
     http: std::sync::OnceLock<reqwest::Client>,
@@ -136,6 +129,8 @@ pub struct Engine {
     notify_refused: std::sync::Mutex<HashMap<String, String>>,
     /// Where the AI providers are; tests point them at a local stand-in.
     ai_bases: std::sync::RwLock<crate::explain::Bases>,
+    /// The local door for AI agents: its listener and what waits for the user's answer.
+    agent_access: agent_access_calls::Runtime,
 }
 
 /// What a deploy reports while it runs.
@@ -196,18 +191,14 @@ impl Engine {
             launch_verified: std::sync::atomic::AtomicBool::new(false),
             tunnels: Mutex::new(HashMap::new()),
             log_streams: Mutex::new(HashMap::new()),
-            team_lock: Mutex::new(()),
             deploying: Mutex::new(HashSet::new()),
-            dns_clients: Mutex::new(HashMap::new()),
             domain_endpoints: Default::default(),
-            dns_endpoints: std::sync::RwLock::new((
-                dns::CLOUDFLARE_API.into(),
-                dns::RESOLVERS.iter().map(|(l, u)| (l.to_string(), u.to_string())).collect(),
-            )),
+            dns_resolvers: std::sync::RwLock::new(dns::RESOLVERS.iter().map(|(l, u)| (l.to_string(), u.to_string())).collect()),
             uptime: Default::default(),
             uptime_listener: Default::default(),
             http: Default::default(),
             ai_bases: Default::default(),
+            agent_access: Default::default(),
             telegram_base: std::sync::RwLock::new("https://api.telegram.org".into()),
             notify_brake: Default::default(),
             notify_refused: Default::default(),
@@ -4556,6 +4547,35 @@ impl Engine {
         }
     }
 
+    /// Teams were removed from Orbital. A computer that was in a team still has its
+    /// tables and the team keys in the vault: delete both. Safe to call every start.
+    pub fn forget_teams(&self) -> Result<()> {
+        let ids: Vec<String> = {
+            let conn = self.db.conn();
+            let has: bool = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'teams'",
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )
+                .map(|n| n > 0)
+                .unwrap_or(false);
+            if !has {
+                return Ok(());
+            }
+            let mut q = conn.prepare("SELECT id FROM teams")?;
+            let rows = q.query_map([], |r| r.get(0))?.collect::<std::result::Result<Vec<String>, _>>()?;
+            rows
+        };
+        for id in &ids {
+            self.secrets.delete(&format!("team:{id}"))?;
+        }
+        self.db
+            .conn()
+            .execute_batch("DROP TABLE IF EXISTS team_keys; DROP TABLE IF EXISTS team_items; DROP TABLE IF EXISTS teams;")?;
+        Ok(())
+    }
+
     pub fn audit_query(&self, f: &AuditFilter) -> Result<Vec<AuditEvent>> {
         audit::query(&self.db, f)
     }
@@ -4829,44 +4849,16 @@ impl Engine {
 // ---------- DNS ----------
 
 impl Engine {
-    /// Point DNS calls somewhere else (tests use local mock servers).
+    /// Point DNS checks somewhere else (tests use local mock servers).
     #[doc(hidden)]
-    pub fn set_dns_endpoints(&self, cloudflare_api: &str, resolvers: Vec<(String, String)>) {
-        *self.dns_endpoints.write().unwrap_or_else(|p| p.into_inner()) = (cloudflare_api.into(), resolvers);
-    }
-
-    fn cloudflare_base(&self) -> String {
-        self.dns_endpoints.read().unwrap_or_else(|p| p.into_inner()).0.clone()
-    }
-
-    fn record_dns(&self, account: &DnsAccount, action: &str, target: &str, command: Option<String>, r: &Result<impl Sized>) {
-        let (outcome, details) = match r {
-            Ok(_) => (Outcome::Success, None),
-            Err(Error::PermissionDenied(m)) => (Outcome::Denied, Some(serde_json::json!({ "error": m }))),
-            Err(e) => (
-                Outcome::Failure,
-                Some(serde_json::json!({ "error": e.to_string(), "kind": e.kind() })),
-            ),
-        };
-        self.record(
-            None,
-            NewEvent {
-                category: Some(Category::Dns),
-                action: action.into(),
-                server: Some(format!("{}: {}", account.kind.label(), account.name)),
-                target: Some(target.into()),
-                command,
-                outcome: Some(outcome),
-                details,
-                ..Default::default()
-            },
-        );
+    pub fn set_dns_resolvers(&self, resolvers: Vec<(String, String)>) {
+        *self.dns_resolvers.write().unwrap_or_else(|p| p.into_inner()) = resolvers;
     }
 
     /// What the public resolvers answer for `name`, compared with `expected`
     /// (all of it must be there; empty means any answer).
     pub async fn dns_check(&self, name: &str, rtype: RecordType, expected: &[String]) -> Result<DnsCheck> {
-        let resolvers = self.dns_endpoints.read().unwrap_or_else(|p| p.into_inner()).1.clone();
+        let resolvers = self.dns_resolvers.read().unwrap_or_else(|p| p.into_inner()).clone();
         dns::check(&dns::http_client()?, &resolvers, name, rtype, expected, true).await
     }
 
@@ -4904,7 +4896,7 @@ impl Engine {
         } else {
             (RecordType::A, v4)
         };
-        let resolvers = self.dns_endpoints.read().unwrap_or_else(|p| p.into_inner()).1.clone();
+        let resolvers = self.dns_resolvers.read().unwrap_or_else(|p| p.into_inner()).clone();
         let http = dns::http_client()?;
         let mut checks = Vec::new();
         if want.is_empty() {
@@ -4925,6 +4917,27 @@ mod tests {
     use crate::secrets::MemoryStore;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Duration;
+
+    #[test]
+    fn a_former_teams_leftovers_are_deleted() {
+        let store = Arc::new(MemoryStore::default());
+        let e = Engine::new(Arc::new(Database::in_memory().unwrap()), store.clone());
+        e.forget_teams().unwrap();
+        e.db.conn()
+            .execute_batch("CREATE TABLE teams (id TEXT, name TEXT, server TEXT, created_at TEXT); INSERT INTO teams VALUES ('t1', 'Ops', 'x', 'y'); CREATE TABLE team_items (a TEXT); CREATE TABLE team_keys (a TEXT);")
+            .unwrap();
+        store.set("team:t1", "keys").unwrap();
+        store.set("profile:p1:password", "keep").unwrap();
+        e.forget_teams().unwrap();
+        assert!(!store.exists("team:t1").unwrap());
+        assert!(store.exists("profile:p1:password").unwrap());
+        let left: i64 =
+            e.db.conn()
+                .query_row("SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'team%'", [], |r| r.get(0))
+                .unwrap();
+        assert_eq!(left, 0);
+        e.forget_teams().unwrap();
+    }
 
     #[derive(Default)]
     struct FakePresence {

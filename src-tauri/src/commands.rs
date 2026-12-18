@@ -5,7 +5,7 @@ use orbital_core::config_edit::{SafeWriteReport, Validator};
 use orbital_core::cron::{CronChange, CronPreview, CronReport};
 use orbital_core::databases::{BackupFormat, DbKind, DbServer, RedisAction, RedisInfo};
 use orbital_core::deploy::{App, AppInput, Checkout, DeployRecord};
-use orbital_core::dns::{DnsAccount, DnsCheck, DnsRecord, DnsZone, ProviderKind, RecordInput, RecordType};
+use orbital_core::dns::{DnsCheck, RecordType};
 use orbital_core::docker::{ComposeAction, ComposeTarget, Container, ContainerAction, ContainerStats};
 use orbital_core::domains::{Domain, DomainInput};
 use orbital_core::engine::{DeployEvent, Engine, ImportReport, PresenceStatus, SessionInfo};
@@ -1353,167 +1353,6 @@ pub async fn send_alert(
     Ok(engine.send_alert_skipping(&alert, &skip_channels.unwrap_or_default()).await)
 }
 
-use orbital_core::engine::{TeamAccess, TeamInviteRow, TeamSummary, TeamView};
-
-#[tauri::command]
-pub fn team_default_server() -> Option<String> {
-    orbital_core::engine::team_default_server()
-}
-
-#[tauri::command]
-pub fn teams(engine: Eng) -> R<Vec<TeamSummary>> {
-    engine.team_list()
-}
-
-#[tauri::command]
-pub async fn team_create(engine: Eng<'_>, server: String, setup_token: String, name: String, my_name: String) -> R<TeamSummary> {
-    engine.team_create(&server, &setup_token, &name, &my_name).await
-}
-
-#[tauri::command]
-pub async fn team_join(engine: Eng<'_>, link: String, my_name: String) -> R<TeamSummary> {
-    engine.team_join(&link, &my_name).await
-}
-
-#[tauri::command]
-pub async fn team_sync(engine: Eng<'_>, id: String) -> R<TeamView> {
-    engine.team_sync(&id).await
-}
-
-#[tauri::command]
-pub async fn team_share(engine: Eng<'_>, id: String, kind: String, local_id: String) -> R<()> {
-    engine.team_share(&id, &kind, &local_id).await
-}
-
-#[tauri::command]
-pub fn team_accept(engine: Eng, id: String, item: String, rev: i64) -> R<()> {
-    engine.team_accept(&id, &item, rev)
-}
-
-#[tauri::command]
-pub async fn team_unshare(engine: Eng<'_>, id: String, item: String) -> R<()> {
-    engine.team_unshare(&id, &item).await
-}
-
-#[tauri::command]
-pub async fn team_invite(engine: Eng<'_>, id: String, role: String, label: String) -> R<String> {
-    engine.team_invite(&id, &role, &label).await
-}
-
-#[tauri::command]
-pub async fn team_invites(engine: Eng<'_>, id: String) -> R<Vec<TeamInviteRow>> {
-    engine.team_invites(&id).await
-}
-
-#[tauri::command]
-pub async fn team_revoke_invite(engine: Eng<'_>, id: String, invite: String) -> R<()> {
-    engine.team_revoke_invite(&id, &invite).await
-}
-
-#[tauri::command]
-pub async fn team_approve(engine: Eng<'_>, id: String, member: String, fingerprint: String) -> R<()> {
-    engine.team_approve(&id, &member, &fingerprint).await
-}
-
-#[tauri::command]
-pub async fn team_verify(engine: Eng<'_>, id: String, member: String, fingerprint: String) -> R<()> {
-    engine.team_verify(&id, &member, &fingerprint).await
-}
-
-#[tauri::command]
-pub async fn team_set_role(engine: Eng<'_>, id: String, member: String, role: String) -> R<()> {
-    engine.team_set_role(&id, &member, &role).await
-}
-
-#[tauri::command]
-pub async fn team_remove_member(engine: Eng<'_>, id: String, member: String) -> R<Option<String>> {
-    engine.team_remove_member(&id, &member).await
-}
-
-#[tauri::command]
-pub async fn team_publish_key(engine: Eng<'_>, id: String, public_line: String) -> R<()> {
-    engine.team_publish_key(&id, &public_line).await
-}
-
-#[tauri::command]
-pub async fn team_access_check(engine: Eng<'_>, id: String, member: String, session_id: String) -> R<TeamAccess> {
-    engine.team_access_check(&id, &member, &session_id).await
-}
-
-#[tauri::command]
-pub async fn team_access_give(
-    engine: Eng<'_>,
-    id: String,
-    member: String,
-    fingerprint: String,
-    hours: Option<u32>,
-    session_id: String,
-) -> R<()> {
-    engine.team_access_give(&id, &member, &fingerprint, hours, &session_id).await
-}
-
-#[tauri::command]
-pub async fn team_access_take(engine: Eng<'_>, id: String, member: String, session_id: String) -> R<usize> {
-    engine.team_access_take(&id, &member, &session_id).await
-}
-
-#[tauri::command]
-pub async fn team_forget_member(engine: Eng<'_>, id: String, member: String) -> R<()> {
-    engine.team_forget_member(&id, &member).await
-}
-
-#[tauri::command]
-pub async fn team_leave(engine: Eng<'_>, id: String, local_only: bool) -> R<()> {
-    engine.team_leave(&id, local_only).await
-}
-
-#[tauri::command]
-pub fn dns_accounts(engine: Eng) -> R<Vec<DnsAccount>> {
-    engine.dns_accounts()
-}
-
-#[tauri::command]
-pub async fn add_dns_account(engine: Eng<'_>, name: String, kind: ProviderKind, token: String) -> R<DnsAccount> {
-    engine.add_dns_account(&name, kind, &token).await
-}
-
-#[tauri::command]
-pub async fn remove_dns_account(engine: Eng<'_>, id: String) -> R<()> {
-    engine.remove_dns_account(&id).await
-}
-
-#[tauri::command]
-pub async fn dns_zones(engine: Eng<'_>, account_id: String) -> R<Vec<DnsZone>> {
-    engine.dns_zones(&account_id).await
-}
-
-#[tauri::command]
-pub async fn dns_records(engine: Eng<'_>, account_id: String, zone_id: String) -> R<Vec<DnsRecord>> {
-    engine.dns_records(&account_id, &zone_id).await
-}
-
-#[tauri::command]
-pub async fn create_dns_record(engine: Eng<'_>, account_id: String, zone_id: String, zone: String, input: RecordInput) -> R<DnsRecord> {
-    engine.create_dns_record(&account_id, &zone_id, &zone, &input).await
-}
-
-#[tauri::command]
-pub async fn update_dns_record(
-    engine: Eng<'_>,
-    account_id: String,
-    zone_id: String,
-    zone: String,
-    record_id: String,
-    input: RecordInput,
-) -> R<DnsRecord> {
-    engine.update_dns_record(&account_id, &zone_id, &zone, &record_id, &input).await
-}
-
-#[tauri::command]
-pub async fn delete_dns_record(engine: Eng<'_>, account_id: String, zone_id: String, record_id: String, label: String) -> R<()> {
-    engine.delete_dns_record(&account_id, &zone_id, &record_id, &label).await
-}
-
 #[tauri::command]
 pub fn domains(engine: Eng) -> R<Vec<Domain>> {
     engine.domains()
@@ -1606,6 +1445,42 @@ pub fn delete_uptime_check(engine: Eng<'_>, id: String) -> R<()> {
 #[tauri::command]
 pub async fn run_uptime_check(engine: Eng<'_>, id: String) -> R<CheckStatus> {
     engine.run_uptime_check(&id).await
+}
+
+// ---------- AI agent access ----------
+
+/// The page's channel for changes agents wait to make; replaced when the page reloads.
+#[derive(Default)]
+pub struct AgentWatch(pub std::sync::Mutex<Option<Channel<Vec<orbital_core::engine::AgentRequest>>>>);
+
+#[tauri::command]
+pub fn agent_access_watch(watch: State<'_, AgentWatch>, engine: Eng<'_>, on_event: Channel<Vec<orbital_core::engine::AgentRequest>>) {
+    let _ = on_event.send(engine.agent_requests());
+    *watch.0.lock().unwrap_or_else(|p| p.into_inner()) = Some(on_event);
+}
+
+#[tauri::command]
+pub fn agent_access_state(engine: Eng<'_>) -> orbital_core::engine::AgentAccessState {
+    engine.agent_access_state()
+}
+
+#[tauri::command]
+pub async fn set_agent_access(engine: Eng<'_>, enabled: bool) -> R<orbital_core::engine::AgentAccessState> {
+    engine.set_agent_access(enabled).await
+}
+
+#[tauri::command]
+pub fn set_agent_level(
+    engine: Eng<'_>,
+    profile_id: String,
+    level: orbital_core::agent_access::Level,
+) -> R<orbital_core::engine::AgentAccessState> {
+    engine.set_agent_level(&profile_id, level)
+}
+
+#[tauri::command]
+pub fn answer_agent_request(engine: Eng<'_>, id: String, approve: bool) -> bool {
+    engine.answer_agent_request(&id, approve)
 }
 
 // ---------- SSH keys ----------

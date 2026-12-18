@@ -1,7 +1,7 @@
 import { OPEN_COMMANDS } from "../lib/commands";
 import { Command } from "cmdk";
 import { useOfferSshImport } from "../lib/sshImportable";
-import { Users, BookOpen, Boxes, FileText, Activity, ArrowRightLeft, Cable, HeartPulse, SquareCode, ArrowLeft, ArrowRight, Download, FileInput, FolderTree, Globe, Gauge, Home, KeyRound, LifeBuoy, ListChecks, MessageSquare, Moon, Plug, Plus, RefreshCw, Server, Settings, Sparkles, SquareTerminal, Sun, Unplug, Video, Lock } from "lucide-react";
+import { BookOpen, Boxes, FileText, Activity, ArrowRightLeft, Cable, HeartPulse, SquareCode, ArrowLeft, ArrowRight, Download, FileInput, FolderTree, Globe, Gauge, Home, KeyRound, LifeBuoy, ListChecks, MessageSquare, Moon, Plug, Plus, RefreshCw, Server, Settings, Sparkles, SquareTerminal, Sun, Unplug, Video, Lock } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, asApiError } from "../lib/api";
 import { confirm } from "./ui";
@@ -155,7 +155,6 @@ export function CommandMenu() {
           <Command.Item value="certificate check tls ssl https expiry" onSelect={run(() => st.setGlobalView("tls"))}><Lock size={14} /> Certificate check (TLS)</Command.Item>
           <Command.Item value="terminal recordings replay cast" onSelect={run(() => st.setGlobalView("recordings"))}><Video size={14} /> Terminal recordings</Command.Item>
           <Command.Item value="snippets saved commands run many servers" onSelect={run(() => st.setGlobalView("snippets"))}><SquareCode size={14} /> Snippets</Command.Item>
-          <Command.Item value="teams team share servers snippets invite members" onSelect={run(() => st.setGlobalView("teams"))}><Users size={14} /> Teams</Command.Item>
           <Command.Item value="domains dns records cloudflare check" onSelect={run(() => st.setGlobalView("domains"))}><Globe size={14} /> Domains and DNS</Command.Item>
           <Command.Item value="activity log" onSelect={run(() => st.setGlobalView("activity"))}><Activity size={14} /> Activity log</Command.Item>
           <Command.Item value="home main page start recent" onSelect={run(() => goTo(null))}><Home size={14} /> Home</Command.Item>

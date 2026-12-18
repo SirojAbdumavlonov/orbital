@@ -4,6 +4,7 @@
 //! unit- and integration-tested headless (see `tests/`).
 
 pub mod agent;
+pub mod agent_access;
 pub mod apps;
 pub mod audit;
 pub mod autodeploy;

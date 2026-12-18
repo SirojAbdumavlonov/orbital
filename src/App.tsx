@@ -38,6 +38,8 @@ import { useFleetUpdates } from "./lib/fleet";
 import { useSessionRestore } from "./lib/restore";
 import { watchStrayErrors } from "./lib/strayErrors";
 import { useUptimeAlerts } from "./lib/uptime";
+import { useAgentRequestWatch } from "./lib/agentAccess";
+import { AgentApproval } from "./components/AgentApproval";
 import { Tooltips } from "./components/Tooltips";
 import { DemoBanner } from "./components/DemoBanner";
 import { WatcherNotice } from "./components/WatcherNotice";
@@ -76,7 +78,6 @@ const StatusPageView = lazyView(() => import("./views/StatusPageView").then((m) 
 const ConfigHistoryView = lazyView(() => import("./views/ConfigHistoryView").then((m) => m.ConfigHistoryView));
 const DisksView = lazyView(() => import("./views/DisksView").then((m) => m.DisksView));
 const DockerView = lazyView(() => import("./views/DockerView").then((m) => m.DockerView));
-const TeamsView = lazyView(() => import("./views/TeamsView").then((m) => m.TeamsView));
 const DomainsView = lazyView(() => import("./views/DomainsView").then((m) => m.DomainsView));
 const Fail2banView = lazyView(() => import("./views/Fail2banView").then((m) => m.Fail2banView));
 const ExplainDialog = lazyView(() => import("./components/ExplainDialog").then((m) => m.ExplainDialog), null);
@@ -125,7 +126,6 @@ const GLOBAL_TITLES = {
   uptime: ["Uptime", "Websites and ports checked from this computer, with a notification when one goes down"],
   knownHosts: ["Security", "Saved credentials and the host identities you've verified"],
   settings: ["Settings", "Preferences for Orbital on this computer"],
-  teams: ["Teams", "Servers and snippets shared with your team, encrypted on this computer first"],
   domains: ["Domains", "Every domain in one place: where it is registered, when it expires, and its DNS records"],
   changes: ["Changes", "What's new and fixed in each version of Orbital"],
   handbook: ["Handbook", "Short guided tours: Orbital points at the real buttons and explains each step"],
@@ -315,6 +315,7 @@ function MainWindowJobs() {
   useStatsPings();
   useWhatsNewAnnounce();
   useUptimeAlerts();
+  useAgentRequestWatch();
   useHistoryMigration();
   useGuideTracking();
   useWatchSync();
@@ -404,7 +405,7 @@ export default function App() {
             </div>
           </header>
           <CrashGuard key={globalView} name={GLOBAL_TITLES[globalView][0]} note="Text you were typing on this page may be lost.">
-            {globalView === "activity" ? <ActivityView /> : globalView === "uptime" ? <UptimeView /> : globalView === "snippets" ? <SnippetsView /> : globalView === "settings" ? <SettingsView /> : globalView === "domains" ? <DomainsView /> : globalView === "teams" ? <TeamsView /> : globalView === "changes" ? <ChangesView /> : globalView === "help" ? <HelpView /> : globalView === "handbook" ? <HandbookView /> : globalView === "recordings" ? <RecordingsView /> : globalView === "tls" ? <TlsView /> : globalView === "feedback" ? <FeedbackView /> : <KnownHostsView />}
+            {globalView === "activity" ? <ActivityView /> : globalView === "uptime" ? <UptimeView /> : globalView === "snippets" ? <SnippetsView /> : globalView === "settings" ? <SettingsView /> : globalView === "domains" ? <DomainsView /> : globalView === "changes" ? <ChangesView /> : globalView === "help" ? <HelpView /> : globalView === "handbook" ? <HandbookView /> : globalView === "recordings" ? <RecordingsView /> : globalView === "tls" ? <TlsView /> : globalView === "feedback" ? <FeedbackView /> : <KnownHostsView />}
           </CrashGuard>
         </div>
         </PaneKey.Provider>
@@ -429,6 +430,7 @@ export default function App() {
     {isMainWindow && <CrashGuard name="Server alerts update warning" layer><WatcherNotice /></CrashGuard>}
     {isDemoSite && <DemoBanner />}
     <CrashGuard name="Shortcuts" layer><ShortcutSheet /></CrashGuard>
+    {isMainWindow && <CrashGuard name="AI agent approval" layer><AgentApproval /></CrashGuard>}
     <CrashGuard name="Statistics question" layer><StatsPrompt /></CrashGuard>
     <CrashGuard name="What's new" layer><WhatsNewDialog /></CrashGuard>
     </>

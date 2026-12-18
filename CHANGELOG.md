@@ -4,6 +4,11 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **Teams, shared snippets and key-based server access are gone**: sharing servers and snippets with a team, and giving a teammate access to a server through a key, are removed. Orbital keeps nothing of them: team keys saved on this computer are deleted when it starts. Security comes first, and your credentials now stay only on your own computer.
+- **No more connected DNS providers**: Orbital no longer signs in to Cloudflare or changes DNS records. The saved API tokens are deleted when it starts. My domains (with expiry reminders) and Check a domain stay, and New website now shows the record to add at your DNS provider and checks until it is live.
+- **Uptime is no longer in the sidebar**: the page and its alerts are unchanged. Open it from the main page or ⌘K.
+- **AI agent access**: let Claude Code, Codex or Cursor look at your servers and propose fixes. Turn it on in Settings, AI agents, and choose per server: off, look only, or look and propose changes. Reading is a fixed set of tools (status, logs, services, containers, disk, why a site is down, web server configs) with likely secrets hidden. Anything that changes a server (restart a service or container, edit a web server config with backup and rollback, run a command) waits for your Approve in Orbital, shows exactly what will happen, and appears in Activity under the agent's name.
+
 ## 3.3.0 (2026-12-17)
 
 - **Why is it down?**: type a website and Orbital checks everything between a visitor and your app (DNS, disk space, the firewall, nginx, the app or its container, the certificate), says what is wrong in one sentence and, when it can, offers the button that fixes it. In a server's Add a tab menu.

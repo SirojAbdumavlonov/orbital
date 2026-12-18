@@ -63,33 +63,11 @@ const authReport = () => ({
   }),
 });
 
-// DNS: one Cloudflare account; records "propagate" a few seconds after they change.
-const demoTeamKey = (tail: string, mine = false) => ({ fingerprint: `SHA256:Demo0nlyKeyFingerprint${tail}`, algorithm: "ssh-ed25519", onThisComputer: mine });
-// Which servers each teammate's key is on: "<member> <profile>".
+// DNS: a few records the demo's public resolvers know about.
 const demoChecks = new Map<string, { id: string; weekly: boolean; at: number | null; ok: boolean; detail: string }>();
 let demoStatus: { title: string; checks: { name: string; url: string }[] } | null = null;
 const demoAuto = new Map<string, unknown>();
 const demoFixed = new Set<string>();
-const demoUntil = new Map<string, string>();
-const demoAccess = new Set(["m2 p1", "m2 p2", "m9 p1"]);
-const sessionProfile = (sid: string) => sid.replace(/^s-/, "").replace(/-\d+$/, "");
-const demoTeam = {
-  in: true,
-  former: [{ id: "m9", name: "Jamie" }],
-  members: [
-    { id: "m1", name: "Alex", role: "owner", pending: false, me: true, fingerprint: "7F3A-92C1-K8QD-5M2X", verified: true, sshKey: null as any },
-    { id: "m2", name: "Robin", role: "admin", pending: false, me: false, fingerprint: "B41N-6WZP-03HT-9RVE", verified: true, sshKey: demoTeamKey("Robin") as any },
-    { id: "m3", name: "Sam", role: "member", pending: true, me: false, fingerprint: "QX72-1DMA-V5KJ-8C4N", verified: false, sshKey: null as any },
-  ],
-  items: [
-    { id: "t1", kind: "server", rev: 1, status: "new", localId: null, name: "staging-web", detail: "deploy@198.51.100.24:22", sudo: false, localDetail: null, by: "Robin" },
-    { id: "t2", kind: "server", rev: 3, status: "changed", localId: "l2", name: "api-01", detail: "deploy@203.0.113.40:2222", sudo: false, localDetail: "deploy@203.0.113.18:22", by: "Robin" },
-    { id: "t3", kind: "snippet", rev: 2, status: "same", localId: "l3", name: "Disk space", detail: "df -h /", sudo: false, localDetail: null, by: "Alex" },
-    { id: "t4", kind: "snippet", rev: 1, status: "edited", localId: "l4", name: "Restart the API", detail: "systemctl restart api", sudo: true, localDetail: "systemctl restart api && systemctl status api --no-pager", by: "Alex" },
-  ],
-};
-
-const dnsAccounts: any[] = [{ id: "cf1", name: "Personal", kind: "cloudflare", createdAt: "2026-11-01T10:00:00Z" }];
 const inDays = (n: number) => new Date(Date.now() + n * 86400_000).toISOString().slice(0, 10);
 const demoDomain = (name: string, registrar: string, days: number, dnsHost: string, ns: string[], more: object = {}) => ({
   id: name, name, registrar: null, loginUrl: null, expires: null, notes: null, dnsHost,
@@ -99,13 +77,7 @@ const demoDomains: any[] = [
   demoDomain("example.uz", "Example Registrar", 19, "example.net", ["ns1.example.net", "ns2.example.net"], { loginUrl: "https://registrar.example.com/login", notes: "Paid with the company card" }),
   demoDomain("shop.example.org", "Namecheap", 212, "Namecheap", ["dns1.registrar-servers.com", "dns2.registrar-servers.com"]),
 ];
-const dnsZones: Record<string, any[]> = {
-  cf1: [
-    { id: "z1", name: "example.com", status: "active", expires: null, nameServers: ["ada.ns.cloudflare.com", "bob.ns.cloudflare.com"] },
-    { id: "z2", name: "shop-demo.dev", status: "pending", expires: null, nameServers: ["kim.ns.cloudflare.com", "lou.ns.cloudflare.com"] },
-  ],
-};
-let dnsRecs: any[] = [
+const dnsRecs: any[] = [
   { zone: "z1", id: "r1", name: "example.com", type: "A", content: "203.0.113.10", ttl: 1, proxied: true, proxiable: true, priority: null, comment: null, at: 0 },
   { zone: "z1", id: "r2", name: "www.example.com", type: "CNAME", content: "example.com", ttl: 1, proxied: true, proxiable: true, priority: null, comment: null, at: 0 },
   { zone: "z1", id: "r3", name: "shop.example.com", type: "A", content: "203.0.113.10", ttl: 300, proxied: false, proxiable: true, priority: null, comment: "nginx on prod-web-01", at: 0 },
@@ -113,7 +85,6 @@ let dnsRecs: any[] = [
   { zone: "z1", id: "r5", name: "example.com", type: "TXT", content: "v=spf1 include:_spf.example.net -all", ttl: 3600, proxied: false, proxiable: false, priority: null, comment: null, at: 0 },
   { zone: "z1", id: "r6", name: "example.com", type: "NS", content: "ada.ns.cloudflare.com", ttl: 86400, proxied: false, proxiable: false, priority: null, comment: null, at: 0 },
 ];
-const dnsOut = ({ zone: _z, at: _a, ...r }: any) => ({ ...r });
 const DOH = [["Cloudflare 1.1.1.1", 4000], ["Google 8.8.8.8", 12000]] as const;
 function dnsCheck(name: string, type: string, expected: string[], any = false) {
   const norm = (v: string) => v.replace(/\.$/, "").toLowerCase();
@@ -301,6 +272,24 @@ const demoSudo = [
   { file: "/etc/sudoers.d/90-orbital-ci", who: "ci", text: "ci ALL=(ALL:ALL) NOPASSWD: /usr/bin/systemctl restart shop-api", noPassword: true, ours: true },
 ];
 let statsState = { available: true, enabled: null as boolean | null, details: false, name: "" };
+
+let agentOn = false;
+let agentLevels: Record<string, string> = {};
+let agentWaiting: any[] = [];
+let agentCh: any = null;
+const agentState = () => ({ enabled: agentOn, running: agentOn, error: null, port: 47391, token: agentOn ? "orb_demo0000000000000000000000000000" : null, levels: agentLevels });
+function agentPropose() {
+  const edit = localStorage.getItem("orbital.demoAgent") === "edit";
+  agentWaiting = [{
+    id: `ag${Date.now()}`, agent: "Claude Code", server: "web-01", kind: edit ? "editConfig" : "restartService",
+    target: edit ? "/etc/nginx/sites-available/shop.example.com" : "nginx.service",
+    reason: edit ? "The site returns 502: nginx sends requests to port 3000 but the app listens on 3001." : "nginx stopped after the last deploy and the site is down.",
+    command: null, sudo: false,
+    oldText: edit ? "proxy_pass http://127.0.0.1:3000;" : null, newText: edit ? "proxy_pass http://127.0.0.1:3001;" : null,
+    expiresAt: Date.now() + 120_000,
+  }];
+  agentCh?.onmessage(agentWaiting);
+}
 
 const demoInstalled = new Set<string>();
 let defaultSiteOff = false;
@@ -2015,6 +2004,22 @@ export function install() {
         setTimeout(() => uptimeCh?.onmessage({ type: "certWarning", checkId: "u3", name: "grafana.example.com", message: "the TLS certificate expires in 9 days" }), 4_000);
         return null;
       }
+      case "agent_access_watch": {
+        agentCh = args.onEvent;
+        agentCh.onmessage(agentWaiting);
+        // orbital.demoAgent=ask: an agent proposes a fix a few seconds after launch.
+        if (localStorage.getItem("orbital.demoAgent") && !agentWaiting.length) setTimeout(() => agentPropose(), 3_000);
+        return null;
+      }
+      case "agent_access_state": return agentState();
+      case "set_agent_access": agentOn = args.enabled; return agentState();
+      case "set_agent_level": if (args.level === "off") delete agentLevels[args.profileId]; else agentLevels[args.profileId] = args.level; return agentState();
+      case "answer_agent_request": {
+        const found = agentWaiting.some((r) => r.id === args.id);
+        agentWaiting = agentWaiting.filter((r) => r.id !== args.id);
+        agentCh?.onmessage(agentWaiting);
+        return found;
+      }
       case "list_uptime": return uptimeChecks.map(uptimeStatus);
       case "save_uptime_check": {
         const i = args.input;
@@ -2093,29 +2098,6 @@ export function install() {
       case "remove_domain": demoDomains.splice(demoDomains.findIndex((x) => x.id === args.id), 1); return null;
       case "refresh_domain": { const d = demoDomains.find((x) => x.id === args.id); d.found.checkedAt = new Date().toISOString(); return { ...d }; }
       case "open_domain_login": return null;
-      case "teams": return demoTeam.in ? [{ id: "demo-team", name: "Platform", server: "https://team.example.com" }] : [];
-      case "team_default_server": return "https://team.example.com";
-      case "team_create": case "team_join": demoTeam.in = true; return { id: "demo-team", name: "Platform", server: "https://team.example.com" };
-      case "team_sync": return JSON.parse(JSON.stringify({ id: "demo-team", name: "Platform", server: "https://team.example.com", myRole: "owner", pending: false, myFingerprint: "7F3A-92C1-K8QD-5M2X", members: demoTeam.members, items: demoTeam.items, former: demoTeam.former, warnings: [] }));
-      case "team_accept": {
-        const i = demoTeam.items.find((x) => x.id === (args as any).item);
-        if (i) Object.assign(i, { status: "same", localId: i.localId ?? i.id, localDetail: null });
-        return null;
-      }
-      case "team_share": return null;
-      case "team_unshare": demoTeam.items = demoTeam.items.filter((x) => x.id !== (args as any).item); return null;
-      case "team_invite": return "orbital://join?server=https%3A%2F%2Fteam.example.com&team=demo&secret=demo-only&by=0123456789abcdef0123456789abcdef";
-      case "team_invites": return [{ id: "inv1", role: "member", label: "New contractor", expiresAt: Math.floor(Date.now() / 1000) + 5 * 86400, used: false }];
-      case "team_revoke_invite": return null;
-      case "team_approve": case "team_verify": {
-        const m = demoTeam.members.find((x) => x.id === (args as any).member);
-        if (m) Object.assign(m, { pending: false, verified: true });
-        return null;
-      }
-      case "team_set_role": { const m = demoTeam.members.find((x) => x.id === (args as any).member); if (m) m.role = (args as any).role; return null; }
-      case "team_remove_member": demoTeam.members = demoTeam.members.filter((x) => x.id !== (args as any).member); return null;
-      case "team_leave": demoTeam.in = false; return null;
-      case "team_publish_key": { const me = demoTeam.members.find((x) => x.me); if (me) me.sshKey = demoTeamKey("Alex", true); return null; }
       case "diagnose_site": {
         await new Promise((r) => setTimeout(r, 900));
         const host = String((args as any).address).replace(/^https?:\/\//, "").split("/")[0];
@@ -2157,41 +2139,6 @@ export function install() {
         { id: "ports", title: "Open ports", same: 3, rows: [{ name: "6379", left: "this server only", right: "open to the network" }] },
         { id: "packages", title: "Packages", same: 612, rows: [{ name: "openssl", left: "3.0.13-0ubuntu3.4", right: "3.0.2-0ubuntu1.18" }, { name: "imagemagick", left: null, right: "8:6.9.12" }] },
       ];
-      case "team_access_check": {
-        const p = profiles.find((x) => x.id === sessionProfile((args as any).sessionId));
-        await new Promise((r) => setTimeout(r, 350));
-        return { state: demoAccess.has(`${(args as any).member} ${p?.id}`) ? "current" : "none", user: p?.username ?? "deploy", until: demoUntil.get(`${(args as any).member} ${p?.id}`) ?? null };
-      }
-      case "team_access_give": {
-        const k = `${(args as any).member} ${sessionProfile((args as any).sessionId)}`, h = (args as any).hours as number | null;
-        demoAccess.add(k);
-        if (h) demoUntil.set(k, new Date(Date.now() + h * 3600e3).toISOString().slice(0, 16).replace("T", " ")); else demoUntil.delete(k);
-        return null;
-      }
-      case "team_access_take": return demoAccess.delete(`${(args as any).member} ${sessionProfile((args as any).sessionId)}`) ? 1 : 0;
-      case "team_forget_member": demoTeam.former = demoTeam.former.filter((x) => x.id !== (args as any).member); return null;
-      case "dns_accounts": return dnsAccounts.map((a) => ({ ...a }));
-      case "add_dns_account": {
-        await new Promise((r) => setTimeout(r, 600));
-        if (args.token.trim().length < 8) throw { kind: "PermissionDenied", message: "Cloudflare refused the token: Invalid API Token (1000)" };
-        const a = { id: "cf" + (dnsAccounts.length + 1), name: args.name, kind: args.kind, createdAt: new Date().toISOString() };
-        dnsAccounts.push(a);
-        dnsZones[a.id] = [{ id: "z9", name: "side-project.app", status: "active", nameServers: [], expires: null }];
-        return a;
-      }
-      case "remove_dns_account": dnsAccounts.splice(dnsAccounts.findIndex((a) => a.id === args.id), 1); return null;
-      case "dns_zones": await new Promise((r) => setTimeout(r, 300)); return dnsZones[args.accountId] ?? [];
-      case "dns_records": await new Promise((r) => setTimeout(r, 300)); return dnsRecs.filter((r) => r.zone === args.zoneId).map(dnsOut);
-      case "create_dns_record": case "update_dns_record": {
-        const i = args.input;
-        if ((i.type === "A" && !/^\d+\.\d+\.\d+\.\d+$/.test(i.content.trim())) || !i.content.trim()) throw { kind: "InvalidInput", message: `not an IPv4 address for a A record: "${i.content}"` };
-        const name = !i.name.trim() || i.name.trim() === "@" ? args.zone : i.name.trim().endsWith(args.zone) ? i.name.trim() : `${i.name.trim()}.${args.zone}`;
-        const proxiable = ["A", "AAAA", "CNAME"].includes(i.type);
-        const rec = { zone: args.zoneId, id: args.recordId ?? "r" + Math.floor(Math.random() * 1e6), name, type: i.type, content: i.content.trim(), ttl: i.ttl, proxied: proxiable && i.proxied, proxiable, priority: i.type === "MX" ? i.priority ?? 10 : null, comment: null, at: Date.now() };
-        dnsRecs = [...dnsRecs.filter((r) => r.id !== rec.id), rec];
-        return dnsOut(rec);
-      }
-      case "delete_dns_record": dnsRecs = dnsRecs.filter((r) => r.id !== args.recordId); return null;
       case "dns_check": await new Promise((r) => setTimeout(r, 400)); return dnsCheck(args.name.trim().toLowerCase(), args.rtype, args.expected);
       case "server_public_addresses": return args.sessionId === "s-p1" ? ["203.0.113.10", "2001:db8::1"] : args.sessionId === "s-p3" ? ["198.51.100.7"] : [];
       case "dns_points_here": {

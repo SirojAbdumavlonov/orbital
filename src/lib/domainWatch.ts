@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { api, DnsZone } from "./api";
+import { api } from "./api";
 import { domainRows, dueWarnings, expiryText } from "./domains";
 import { useStore } from "../store";
 
@@ -9,8 +9,7 @@ const STALE = 24 * 3600_000;
 
 /**
  * Look up saved domains once a day and say which ones are about to expire.
- * Uses only the saved list (public lookups): no provider token is read, so
- * nothing ever asks for Touch ID by itself.
+ * Uses only the saved list (public lookups), so nothing ever asks for Touch ID by itself.
  */
 async function check() {
   let saved = await api.domains();
@@ -18,10 +17,9 @@ async function check() {
     const fresh = await api.refreshDomain(d.id);
     saved = saved.map((x) => (x.id === fresh.id ? fresh : x));
   }
-  const zones: Record<string, DnsZone[]> = {};
   let warned: Record<string, string> = {};
   try { warned = JSON.parse(localStorage.getItem(KEY) ?? "{}"); } catch { /* start again */ }
-  for (const w of dueWarnings(domainRows(saved, [], zones), warned)) {
+  for (const w of dueWarnings(domainRows(saved), warned)) {
     const body = w.registrar ? `Renew it at ${w.registrar}.` : "Renew it at your registrar.";
     const title = `${w.name}: ${expiryText(w.days)}`;
     useStore.getState().toast({ kind: "error", title, body, action: { label: "Show domains", run: () => useStore.getState().setGlobalView("domains") } });

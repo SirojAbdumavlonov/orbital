@@ -33,7 +33,7 @@ pub fn secret_key(profile_id: &str, kind: SecretKind) -> String {
 
 /// Keys under these prefixes hold credentials (servers, DNS provider tokens)
 /// and are subject to the user-presence gate. Other keys (app settings) are not.
-const CREDENTIAL_PREFIXES: &[&str] = &["profile:", "dns:", "ai:", "team:"];
+const CREDENTIAL_PREFIXES: &[&str] = &["profile:", "ai:"];
 /// Where the gate's on/off switch lives: in the credential store itself, so
 /// flipping it takes the same access as reading the credentials it protects.
 const GATE_KEY: &str = "app:presence-gate";
@@ -275,9 +275,9 @@ mod tests {
             store.get(&secret_key("p2", SecretKind::Password)),
             Err(Error::PresenceRequired(_))
         ));
-        // DNS provider tokens are credentials too; app settings are not.
-        store.set("dns:a1:token", "cf-token").unwrap();
-        assert!(matches!(store.get("dns:a1:token"), Err(Error::PresenceRequired(_))));
+        // The AI key is a credential too; app settings are not.
+        store.set("ai:key", "sk-test").unwrap();
+        assert!(matches!(store.get("ai:key"), Err(Error::PresenceRequired(_))));
         store.set("app:other", "v").unwrap();
         assert!(store.get("app:other").unwrap().is_some());
 

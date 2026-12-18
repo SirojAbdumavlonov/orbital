@@ -8,10 +8,10 @@ import { useStore } from "../store";
 import { useKept } from "../lib/kept";
 import { activityBounds, ActivityWhen, WHEN_LABEL } from "../lib/activityRange";
 
-const CATS: (AuditCategory | "all")[] = ["all", "config", "file", "service", "docker", "command", "terminal", "connection", "security", "dns", "team", "uptime", "notify"];
+const CATS: (AuditCategory | "all")[] = ["all", "config", "file", "service", "docker", "command", "terminal", "connection", "security", "dns", "uptime", "notify", "agent"];
 const CAT_LABEL: Record<string, string> = {
   all: "All", config: "Config", file: "Files", service: "Services", docker: "Docker", command: "Commands",
-  terminal: "Terminal", connection: "Sessions", security: "Security", dns: "DNS", team: "Teams", uptime: "Uptime", notify: "Alerts sent",
+  terminal: "Terminal", connection: "Sessions", security: "Security", dns: "DNS", uptime: "Uptime", notify: "Alerts sent",
 };
 
 const FORMATS = [

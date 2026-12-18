@@ -73,6 +73,8 @@ export const SETTINGS: SettingEntry[] = [
   { section: "Monitoring", title: "Refresh every", words: "interval seconds metrics" },
   { section: "AI explanations", title: "AI provider", words: "claude openai chatgpt api key explain model" },
   { section: "AI explanations", title: "Model", words: "claude gpt opus haiku" },
+  { section: "AI agents", title: "Let AI agents use my servers", words: "mcp claude code codex cursor agent assistant approve permission" },
+  { section: "AI agents", title: "Connect an agent", words: "mcp token command claude code codex cursor" },
   { section: "Updates", title: "Check automatically", words: "update version upgrade" },
   { section: "Privacy", title: "Report every", words: "statistics interval hours telemetry" },
   { section: "Privacy", title: "Share details", words: "name contact telemetry statistics" },

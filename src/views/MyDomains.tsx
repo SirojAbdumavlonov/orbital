@@ -1,19 +1,14 @@
-import { ExternalLink, Globe, List, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { ExternalLink, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { confirm, Modal, Rows } from "../components/ui";
-import { api, asApiError, DnsAccount, DnsZone, Domain, DomainInput } from "../lib/api";
+import { api, asApiError, Domain, DomainInput } from "../lib/api";
 import { daysLeft, DomainRow, expiryLevel, expiryText } from "../lib/domains";
 import { useStore } from "../store";
 
 const BADGE = { expired: "badge bad", urgent: "badge bad", soon: "badge warn", fine: "badge ok" } as const;
 
 /** Every domain in one list: where it is registered, when it expires, who serves its DNS. */
-export function MyDomains({ rows, onChanged, onOpenZone, onConnect }: {
-  rows: DomainRow[];
-  onChanged: () => void;
-  onOpenZone: (account: DnsAccount, zone: DnsZone) => void;
-  onConnect: () => void;
-}) {
+export function MyDomains({ rows, onChanged }: { rows: DomainRow[]; onChanged: () => void }) {
   const toast = useStore((x) => x.toast);
   const [editing, setEditing] = useState<{ name: string; saved: Domain | null } | "new" | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -45,13 +40,12 @@ export function MyDomains({ rows, onChanged, onOpenZone, onConnect }: {
         <b>My domains</b>
         <span className="faint">{rows.length || ""}</span>
         <span className="spacer" />
-        <button className="btn" onClick={onConnect}>Connect a provider</button>
         <button className="btn primary" onClick={() => setEditing("new")}><Plus size={13} /> Add domain</button>
       </div>
       {rows.length === 0 ? (
         <div className="empty"><div>
           <h3>Keep every domain in one place</h3>
-          <p>Type a domain's name and Orbital looks up where it is registered, when it expires and who serves its DNS. Connect a provider to change its records here.</p>
+          <p>Type a domain's name and Orbital looks up where it is registered, when it expires and who serves its DNS, and reminds you before it expires.</p>
           <button className="btn primary" onClick={() => setEditing("new")}><Plus size={13} /> Add domain</button>
         </div></div>
       ) : (
@@ -77,7 +71,6 @@ export function MyDomains({ rows, onChanged, onOpenZone, onConnect }: {
                     </td>
                     <td title={d?.found.nameservers.join("\n") || undefined}>{r.dnsAt ?? <span className="faint">unknown</span>}</td>
                     <td className="nowrap domains-actions">
-                      {r.zone && <button className="btn" onClick={() => onOpenZone(r.zone!.account, r.zone!.zone)}><List size={13} /> Records</button>}
                       {d?.loginUrl && <button className="icon-btn" aria-label={`Sign in to manage ${r.name}`} title={`Open ${d.loginUrl}`} onClick={() => api.openDomainLogin(d.id).catch(fail("Couldn't open the page"))}><ExternalLink size={14} /></button>}
                       <button className="icon-btn" aria-label={`Edit ${r.name}`} title="Edit details" onClick={() => setEditing({ name: r.name, saved: d })}><Pencil size={14} /></button>
                       {d && <button className="icon-btn" aria-label={`Look up ${r.name} again`} title="Look up again" onClick={() => refresh(d)}><RefreshCw size={14} className={busy === d.id ? "spin" : ""} /></button>}
@@ -88,11 +81,6 @@ export function MyDomains({ rows, onChanged, onOpenZone, onConnect }: {
               })}
             </Rows>
           </table>
-          {rows.some((r) => !r.zone) && (
-            <p className="footnote domains-foot">
-              <Globe size={12} /> To change records here for a domain whose registrar Orbital can't connect to (most .uz registrars), add the domain at Cloudflare for free, set the nameservers it gives you at your registrar, then connect Cloudflare.
-            </p>
-          )}
         </div>
       )}
       {editing && (
