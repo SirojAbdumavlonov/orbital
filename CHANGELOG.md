@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 3.4.2 (2026-12-18)
+
 - **Windows build checks**: two tests that run Linux server scripts now run on macOS and Linux only, so the Windows checks pass again. Nothing changes in the app.
 ## 3.4.1 (2026-12-18)
 
