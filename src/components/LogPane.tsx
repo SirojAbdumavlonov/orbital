@@ -1,5 +1,7 @@
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { CalendarClock, Download, Filter, Play, X, Sparkles } from "lucide-react";
+import { CalendarClock, Download, Filter, Maximize2, Minimize2, Play, X, Sparkles } from "lucide-react";
+import { createPortal } from "react-dom";
+import { CrashGuard } from "./CrashGuard";
 import { useExplain } from "../lib/explain";
 import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { api, asApiError, LogSource } from "../lib/api";
@@ -44,6 +46,7 @@ export function useLogPane({ sid, id, follow, load, name, facts, keep }: {
   const [live, setLive] = useKept(`${scope}:live`, true);
   const [range, setRange] = useKept<LogRange | null>(`${scope}:range`, null);
   const [rangeOpen, setRangeOpen] = useState(false);
+  const [full, setFull] = useState(false);
   const [filterOpen, setFilterOpen] = useKept(`${scope}:filterOpen`, false);
   const [q, setQ] = useKept(`${scope}:q`, "");
   const [problems, setProblems] = useKept(`${scope}:problems`, false);
@@ -110,6 +113,7 @@ export function useLogPane({ sid, id, follow, load, name, facts, keep }: {
       <button className="btn ghost explain-btn" disabled={!lines.some((l) => l.text.trim())} title="Have AI explain the lines shown. You see what will be sent first." onClick={() => useExplain.getState().open({ kind, name, facts: facts?.() ?? [], log: lines.map((l) => l.text).join("\n") })}><Sparkles size={13} /> Explain</button>
       <button className={`icon-btn ${filterOpen || filtering ? "on" : ""}`} aria-label="Search the log" title="Search, or show only errors and warnings" onClick={() => setFilterOpen(!filterOpen)}><Filter size={13} /></button>
       <button className={`icon-btn ${rangeOpen || range ? "on" : ""}`} aria-label="Logs between two times" title="Show what was written between two times" onClick={() => setRangeOpen(!rangeOpen)}><CalendarClock size={13} /></button>
+      <button className="icon-btn" aria-label={full ? "Leave full screen" : "Show the log full screen"} title={full ? "Leave full screen (Esc)" : "Show the log full screen"} onClick={() => setFull(!full)}>{full ? <Minimize2 size={13} /> : <Maximize2 size={13} />}</button>
       <button className="icon-btn" aria-label="Save the log" title="Save the lines shown to a file" onClick={save}><Download size={13} /></button>
       {range ? (
         <button className="live-toggle" title="Back to the latest lines" onClick={() => { setRange(null); setRangeOpen(false); }}>{rangeLabel(range)} <X size={11} /></button>
@@ -142,7 +146,25 @@ export function useLogPane({ sid, id, follow, load, name, facts, keep }: {
       </pre>
     </>
   );
-  return { text, extra, body };
+  // Full screen: the same pane moves into a layer over the window (so search, Live and range keep working).
+  useEffect(() => {
+    if (!full) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !filterOpen && !rangeOpen) setFull(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [full, filterOpen, rangeOpen]);
+  const shown = full
+    ? createPortal(
+        <CrashGuard name="Full screen log" layer onDismiss={() => setFull(false)}>
+          <div className="log-full" role="dialog" aria-label={`${name} log`}>
+            <div className="log-full-bar"><b>{name}</b><span className="spacer" />{extra}</div>
+            <div className="log-full-body">{body}</div>
+          </div>
+        </CrashGuard>,
+        document.body,
+      )
+    : body;
+  return { text, extra, body: shown };
 }
 
 /** From/to pickers (this computer's time zone) with one-click recent windows. */

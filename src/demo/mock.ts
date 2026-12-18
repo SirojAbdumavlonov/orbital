@@ -1043,6 +1043,11 @@ let demoRecordings = [{ name: "20261126T081500-1a2b3c4d.cast", title: "deploy@20
 const SQL_TABLES = { columns: ["id", "email", "plan", "created_at", "last_login"], rows: [["1", "anna@example.com", "pro", "2026-01-14 09:12:00", "2026-11-25 18:02:11"], ["2", "ben@example.com", "free", "2026-02-02 11:40:00", null], ["3", "carla@example.com", "team", "2026-03-19 16:05:00", "2026-11-26 07:44:50"], ["4", "dev+test@example.com", "free", "2026-06-30 08:00:00", "2026-07-01 08:01:02"]] };
 
 let demoLocked = false;
+const demoProxies: Record<string, { kind: string; host: string; port: number }> = {};
+const demoCreds: { id: string; name: string; username: string; authMethod: string; keyPath: string | null; servers: string[]; hasSecret: boolean }[] = [
+  { id: "c1", name: "Deploy account", username: "deploy", authMethod: "password", keyPath: null, servers: ["p1", "p3"], hasSecret: true },
+];
+const demoTags: Record<string, string[]> = { p1: ["web", "eu"], p2: ["db", "eu"], p3: ["web", "test"] };
 export function install() {
   mockIPC(async (cmd, args: any) => {
     // Demo: `window.__dropConnection("s-p1")` makes that server's connection "lost" until reconnected.
@@ -1052,6 +1057,26 @@ export function install() {
       throw { kind: "NotConnected", message: "the connection to this server was lost (the Mac slept, the network changed or the server restarted); reconnect and try again", data: null };
     if (cmd === "connect") for (const sid of [...dropped]) if (sid.startsWith("s-" + args.profileId)) dropped.delete(sid);
     switch (cmd) {
+      case "profile_proxies": return demoProxies;
+      case "set_profile_proxy": { if (args.proxy) demoProxies[args.id] = args.proxy; else delete demoProxies[args.id]; return args.proxy ?? null; }
+      case "credentials": return demoCreds;
+      case "credential_links": return Object.fromEntries(demoCreds.flatMap((c) => c.servers.map((s) => [s, c.id])));
+      case "save_credential": {
+        const i = args.input;
+        const found = demoCreds.find((c) => c.id === i.id);
+        if (found) Object.assign(found, { name: i.name, username: i.username, authMethod: i.authMethod, keyPath: i.keyPath ?? null, hasSecret: found.hasSecret || !!i.secret });
+        else demoCreds.push({ id: `c${demoCreds.length + 1}`, name: i.name, username: i.username, authMethod: i.authMethod, keyPath: i.keyPath ?? null, servers: [], hasSecret: !!i.secret });
+        return found ?? demoCreds[demoCreds.length - 1];
+      }
+      case "delete_credential": { const k = demoCreds.findIndex((c) => c.id === args.id); if (k >= 0) demoCreds.splice(k, 1); return null; }
+      case "use_credential": {
+        for (const c of demoCreds) c.servers = c.servers.filter((s) => s !== args.profileId);
+        const c = demoCreds.find((x) => x.id === args.credentialId);
+        if (c) c.servers.push(args.profileId);
+        return null;
+      }
+      case "profile_tags": return demoTags;
+      case "set_profile_tags": { demoTags[args.id] = [...new Set((args.tags as string[]).map((t) => t.trim()).filter(Boolean))]; return demoTags[args.id]; }
       case "list_profiles": return profiles.map((p) => ({ ...p }));
       case "ssh_config_preview": return args.path ? { ...sshImport(), path: args.path.replace(/^\/Users\/[^/]+/, "~"), candidates: sshImport().candidates.slice(0, 2) } : sshImport();
       case "import_ssh_config": return importSsh(args.keys);
@@ -1956,6 +1981,7 @@ export function install() {
         return null;
       // The demo's clipboard: set window.__clipboard = { files: [...] } (or text/image) to try ⌘V.
       case "clipboard_text": return (window as any).__clipboard?.text ?? null;
+      case "clipboard_write": return true;
       case "clipboard_read": return { files: [], text: null, image: null, native: true, ...((window as any).__clipboard ?? {}) };
       case "service_action":
         await progress(args.progress, [[0, "step", `Running systemctl ${args.action} ${args.unit} …`], ...(args.unit.startsWith("nginx") ? [[400, "line", "nginx: the configuration file /etc/nginx/nginx.conf syntax is ok"], [200, "line", "nginx: configuration file /etc/nginx/nginx.conf test is successful"]] as [number, "line", string][] : []), [900, "line", ""]]);

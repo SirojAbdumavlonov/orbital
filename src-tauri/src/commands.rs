@@ -76,6 +76,51 @@ impl From<SecretKindArg> for SecretKind {
 // ---------- profiles ----------
 
 #[tauri::command]
+pub fn profile_tags(engine: Eng) -> R<std::collections::BTreeMap<String, Vec<String>>> {
+    engine.profile_tags()
+}
+
+#[tauri::command]
+pub fn set_profile_tags(engine: Eng, id: String, tags: Vec<String>) -> R<Vec<String>> {
+    engine.set_profile_tags(&id, tags)
+}
+
+#[tauri::command]
+pub fn profile_proxies(engine: Eng) -> R<std::collections::BTreeMap<String, orbital_core::proxy::Proxy>> {
+    engine.profile_proxies()
+}
+
+#[tauri::command]
+pub fn set_profile_proxy(engine: Eng, id: String, proxy: Option<orbital_core::proxy::Proxy>) -> R<Option<orbital_core::proxy::Proxy>> {
+    engine.set_profile_proxy(&id, proxy)
+}
+
+#[tauri::command]
+pub fn credentials(engine: Eng) -> R<Vec<orbital_core::credentials::Credential>> {
+    engine.credentials()
+}
+
+#[tauri::command]
+pub fn save_credential(engine: Eng, input: orbital_core::credentials::CredentialInput) -> R<orbital_core::credentials::Credential> {
+    engine.save_credential(input)
+}
+
+#[tauri::command]
+pub fn delete_credential(engine: Eng, id: String) -> R<()> {
+    engine.delete_credential(&id)
+}
+
+#[tauri::command]
+pub fn credential_links(engine: Eng) -> R<std::collections::BTreeMap<String, String>> {
+    engine.credential_links()
+}
+
+#[tauri::command]
+pub async fn use_credential(engine: Eng<'_>, profile_id: String, credential_id: Option<String>) -> R<()> {
+    engine.use_credential(&profile_id, credential_id.as_deref()).await
+}
+
+#[tauri::command]
 pub fn list_profiles(engine: Eng) -> R<Vec<Profile>> {
     engine.list_profiles()
 }
@@ -554,6 +599,12 @@ pub async fn copy_within(engine: Eng<'_>, session_id: String, from: String, to: 
 #[tauri::command]
 pub fn clipboard_text() -> Option<String> {
     crate::clipboard::text()
+}
+
+/// Copies text to the clipboard; false when the system refused (the page then tries the web view's own).
+#[tauri::command]
+pub fn clipboard_write(text: String) -> bool {
+    crate::clipboard::set_text(&text)
 }
 
 /// What the system clipboard holds that Files can paste: copied files, text, or an image.

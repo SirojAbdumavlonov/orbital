@@ -89,3 +89,17 @@ export function useCloseGuard() {
     return () => { gone = true; offs.forEach((u) => u()); };
   }, []);
 }
+
+/** Whether closing one tab should ask first. Terminals follow `confirmClose` (tmux ones keep running, so never); tool tabs follow `confirmTabClose`. Pure; tested. */
+export function asksBeforeClosing(kind: "terminal" | "tool", settings: { confirmClose: boolean; confirmTabClose: boolean }, launch?: TermTab["launch"]): boolean {
+  if (kind === "tool") return settings.confirmTabClose;
+  return settings.confirmClose && launch?.kind !== "tmux";
+}
+
+/** Asks when the settings say so; true means go ahead and close. */
+export async function okToCloseTab(kind: "terminal" | "tool", name: string, launch?: TermTab["launch"]): Promise<boolean> {
+  if (!asksBeforeClosing(kind, useSettings.getState(), launch)) return true;
+  return confirm(kind === "terminal"
+    ? { title: `Close ${name}?`, body: "The shell ends, and whatever is running in it stops. Run it in tmux to keep a command going after you close the tab.", confirmLabel: "Close terminal", danger: true }
+    : { title: `Close the ${name} tab?`, confirmLabel: "Close tab" });
+}

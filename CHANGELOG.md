@@ -4,6 +4,21 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **Proxy for a server**: Edit server → Proxy reaches a server through a SOCKS5 or HTTP CONNECT proxy, for networks that only let SSH out that way. The proxy takes no sign-in yet; a failure names the proxy, not the server.
+- **Shared credentials**: Settings → Security keeps named sign-ins (user name and password or key file) that several servers use. Pick one in Edit server, change it once and every server follows; a server edited to another account leaves it.
+- **Tags and proxies in exports**: an export file now carries each server's tags and proxy (no secrets), and an import restores them for the servers it adds, leaving existing ones as they are.
+- **Big files to S3**: files over 256 MB go up in parts, each tried again if it fails, so files past 5 GB (up to 5 TB) upload and a failed upload leaves nothing half-stored.
+- **Tags on servers**: give a server several tags (Edit server → Tags) and click them in the sidebar or on Home to show only servers that have all the chosen ones, next to the group.
+- **Terminal colours per server**: Edit server → Terminal colours gives one server's terminals their own colour scheme, whatever Settings says.
+- **Colour what commands print**: errors and failures, warnings, IP addresses, links and times in a terminal's output get colours from the theme (Settings → Terminal turns it off). Only the screen changes; programs' own colours and full-screen programs are left alone.
+- **Servers by group on Home**: when servers have groups, Home can list them under their group names (All / Groups switch) instead of one grid.
+- **Reopen terminals and files**: at launch, Orbital now also brings back a server's open terminals (a plain shell starts again empty in its folder; a tmux one picks its session up) and the files open in its editor.
+- **Send a crash report**: when a page or the window stops working, Send a report shows exactly what would be sent, with an optional note, and sends it to the feedback server only when you click Send.
+- **Terminal copy on Windows and Linux**: copying from a terminal now uses the system clipboard first, so Ctrl+C with a selection no longer fails silently when the web view refuses; the selection stays if nothing could be copied.
+- **Full-screen logs**: every log pane (Docker, Services and tool pages) has an expand button that shows the log over the whole window; search, Live and time ranges keep working, and Esc leaves.
+- **Ask before closing a tab**: closing a terminal tab asks first (unless it runs in tmux), and a new setting does the same for tool tabs.
+- **Copy host and username**: a server's right-click menu has Copy host and Copy username next to Copy ssh command.
+- **Background connections at launch**: a new setting in Starting Orbital stops Orbital from opening connections by itself to update the alert script on servers that have it.
 - **Auto-lock**: in Settings → Security, lock Orbital after 5 to 60 minutes without use, when the Mac sleeps or the screen locks, or with Lock now. A cover hides every window and takes no input until Touch ID or the Mac password; connections and terminals keep running behind it. It is a screen lock, not encryption, and is offered only where the computer can check who you are (macOS for now).
 
 - **Saved tunnels**: keep a port forward or the SOCKS proxy in Tunnels → Saved tunnels, then Start and Stop it without typing it again. Each shows Stopped, Connecting, Listening or Failed with the reason, and Check opens a test connection through it, so "listening on this computer" is told apart from "reaches the server".

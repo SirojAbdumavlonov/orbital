@@ -593,17 +593,119 @@ impl S3Client {
 
     pub async fn upload(&self, local: &Path, remote: &str) -> Result<u64> {
         let (b, k) = Self::object(remote)?;
-        let file = tokio::fs::File::open(local).await?;
+        let mut file = tokio::fs::File::open(local).await?;
         let len = file.metadata().await?.len();
-        if len > 5 * 1024 * 1024 * 1024 {
+        if len > MAX_OBJECT {
             return Err(Error::InvalidInput(
-                "files over 5 GB can't be uploaded to S3 in one piece yet".into(),
+                "S3 stores objects of up to 5 TB; this file is larger than that".into(),
             ));
         }
-        let body = reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::new(file));
-        self.put(b, k, body, len).await?;
-        Ok(len)
+        if len <= SINGLE_PUT_MAX {
+            let body = reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::new(file));
+            self.put(b, k, body, len).await?;
+            return Ok(len);
+        }
+        // Big files go up in parts: each part can be tried again, and the file can pass 5 GB.
+        let size = part_size(len);
+        let upload_id = {
+            let resp = self.send(Req::new(Method::POST, Some(b), k).q("uploads", "")).await?;
+            let text = resp.text().await.map_err(|e| Error::Other(e.to_string()))?;
+            parse_upload_id(&text).ok_or_else(|| Error::Other("the service didn't start a multipart upload".into()))?
+        };
+        let result = self.send_parts(b, k, &upload_id, &mut file, len, size).await;
+        match result {
+            Ok(etags) => {
+                let body = complete_body(&etags);
+                let mut r = Req::new(Method::POST, Some(b), k)
+                    .q("uploadId", &upload_id)
+                    .h("content-length", body.len().to_string());
+                r.body = Some(body.into());
+                r.retry = false;
+                self.send(r).await?;
+                Ok(len)
+            }
+            Err(e) => {
+                // Leave nothing half-stored (and billed) behind.
+                let mut r = Req::new(Method::DELETE, Some(b), k).q("uploadId", &upload_id);
+                r.retry = false;
+                let _ = self.send(r).await;
+                Err(e)
+            }
+        }
     }
+
+    async fn send_parts(&self, b: &str, k: &str, upload_id: &str, file: &mut tokio::fs::File, len: u64, size: u64) -> Result<Vec<String>> {
+        use tokio::io::AsyncReadExt;
+        let mut etags = Vec::new();
+        let mut sent = 0u64;
+        let name = k.rsplit('/').next().unwrap_or(k).to_string();
+        let mut number = 1u32;
+        while sent < len {
+            crate::progress::check()?;
+            let want = size.min(len - sent) as usize;
+            let mut buf = vec![0u8; want];
+            file.read_exact(&mut buf).await?;
+            let mut tries = 0;
+            let etag = loop {
+                tries += 1;
+                let mut r = Req::new(Method::PUT, Some(b), k)
+                    .q("partNumber", &number.to_string())
+                    .q("uploadId", upload_id)
+                    .h("content-length", want.to_string());
+                r.body = Some(buf.clone().into());
+                r.retry = false;
+                match self.send(r).await {
+                    Ok(resp) => {
+                        break resp
+                            .headers()
+                            .get("etag")
+                            .and_then(|v| v.to_str().ok())
+                            .map(str::to_string)
+                            .ok_or_else(|| Error::Other("the service didn't confirm a part".into()))?;
+                    }
+                    // A wrong key or a missing permission won't get better by asking again.
+                    Err(e @ (Error::AuthFailed { .. } | Error::PermissionDenied(_) | Error::NotFound(_))) => return Err(e),
+                    Err(e) if tries >= 3 => return Err(e),
+                    Err(_) => tokio::time::sleep(Duration::from_secs(tries)).await,
+                }
+            };
+            etags.push(etag);
+            sent += want as u64;
+            number += 1;
+            crate::progress::transfer(1, sent, &name);
+        }
+        Ok(etags)
+    }
+}
+
+/// S3 takes one request up to 5 GB; beyond this we send parts instead.
+const SINGLE_PUT_MAX: u64 = 256 * 1024 * 1024;
+/// The largest object S3 stores.
+const MAX_OBJECT: u64 = 5 * 1024 * 1024 * 1024 * 1024;
+const MIN_PART: u64 = 64 * 1024 * 1024;
+/// A multipart upload has at most 10 000 parts.
+const MAX_PARTS: u64 = 9_000;
+
+/// A part size that keeps the file within the part limit (64 MB, more for very big files).
+pub(crate) fn part_size(len: u64) -> u64 {
+    MIN_PART.max(len.div_ceil(MAX_PARTS))
+}
+
+pub(crate) fn parse_upload_id(xml: &str) -> Option<String> {
+    let d = roxmltree::Document::parse(xml).ok()?;
+    let n = d.descendants().find(|n| is(n, "UploadId"))?;
+    n.text().map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
+}
+
+/// The request that finishes an upload: every part in order with its ETag.
+pub(crate) fn complete_body(etags: &[String]) -> String {
+    let mut s = String::from("<CompleteMultipartUpload>");
+    for (i, e) in etags.iter().enumerate() {
+        let e = e.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+        s.push_str(&format!("<Part><PartNumber>{}</PartNumber><ETag>{e}</ETag></Part>", i + 1));
+    }
+    s.push_str("</CompleteMultipartUpload>");
+    s
 }
 
 #[cfg(test)]
@@ -658,6 +760,21 @@ mod tests {
         assert_eq!(
             canonical_query(&[("b".into(), "a b/c".into()), ("a".into(), "".into())]),
             "a=&b=a%20b%2Fc"
+        );
+    }
+
+    #[test]
+    fn multipart_helpers() {
+        assert_eq!(part_size(1024), 64 * 1024 * 1024);
+        // A file near the 5 TB limit still fits in the part limit.
+        let big = 5u64 * 1024 * 1024 * 1024 * 1024;
+        assert!(big.div_ceil(part_size(big)) <= 10_000);
+        let xml = r#"<InitiateMultipartUploadResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Bucket>b</Bucket><Key>k</Key><UploadId>abc.123</UploadId></InitiateMultipartUploadResult>"#;
+        assert_eq!(parse_upload_id(xml).as_deref(), Some("abc.123"));
+        assert!(parse_upload_id("<x/>").is_none());
+        assert_eq!(
+            complete_body(&["\"a\"".into(), "\"b\"".into()]),
+            "<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>\"a\"</ETag></Part><Part><PartNumber>2</PartNumber><ETag>\"b\"</ETag></Part></CompleteMultipartUpload>"
         );
     }
 

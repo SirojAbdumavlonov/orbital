@@ -37,6 +37,10 @@ pub struct Bundle {
     pub uptime: Vec<CheckInput>,
     /// Notes per server id.
     pub notes: BTreeMap<String, String>,
+    /// Tags per server id.
+    pub tags: BTreeMap<String, Vec<String>>,
+    /// The proxy each server is reached through, by server id (no secrets in it).
+    pub proxies: BTreeMap<String, crate::proxy::Proxy>,
     /// The window's own data (localStorage keys and values), written by the app.
     pub local: BTreeMap<String, String>,
 }

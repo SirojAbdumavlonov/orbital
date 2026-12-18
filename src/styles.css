@@ -2211,3 +2211,29 @@ body.file-dragging { user-select: none; cursor: grabbing; }
 .app-lock-card { display: grid; justify-items: center; gap: 10px; text-align: center; max-width: 340px; padding: 24px; }
 .app-lock-card h2 { margin: 4px 0 0; font-size: 18px; }
 .app-lock-card p { margin: 0; }
+
+/* ---- logs shown full screen (LogPane) ---- */
+.log-full { position: fixed; inset: 0; z-index: 45; display: flex; flex-direction: column; background: var(--slate-1); }
+.log-full-bar { display: flex; align-items: center; gap: 8px; padding: 10px 16px 10px calc(var(--lights-w, 0px) + 16px); border-bottom: 1px solid var(--line-soft); }
+.log-full-body { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 0 12px 12px; }
+.log-full-body > .logs { flex: 1; }
+
+.crash-send { display: flex; flex-direction: column; gap: 8px; }
+.crash-send label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--ink-2); }
+.crash-send .output { max-height: 160px; margin: 0; }
+
+.overview-group { display: flex; flex-direction: column; gap: 8px; }
+.overview-group-name { margin: 8px 0 0; font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
+.overview-group-name .faint { font-weight: 400; margin-left: 4px; }
+
+.tag-filter { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; padding: 4px 10px 8px; }
+.tag-filter .chip { height: 22px; padding: 0 8px; font-size: 11.5px; }
+.overview > .tag-filter { padding: 0; }
+.tag-chips { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.tag-chips span { padding: 0 6px; border-radius: 8px; background: var(--slate-3); color: var(--ink-3); font-size: 11px; }
+
+.shared-creds { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
+.shared-creds > .btn { align-self: flex-start; }
+.shared-cred { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--line-soft); border-radius: 8px; }
+.shared-cred-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.shared-cred-main .faint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }

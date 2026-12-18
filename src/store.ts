@@ -1,6 +1,7 @@
 import { canRetryPassword } from "./lib/connectHelp";
 import { preloadEditor } from "./lib/editorLoader";
 import type { TermLaunch } from "./lib/api";
+import { useTags } from "./lib/tags";
 import { toast as sonner } from "sonner";
 import { tr } from "./i18n/translate";
 import { useSettings } from "./lib/settings";
@@ -263,7 +264,7 @@ export const useStore = create<State>((set, get) => ({
       try {
         const info = await api.connect(profile.id);
         const session = newSession(info, profile);
-        const tab = place.tab === "terminal" ? "files" : place.tab;
+        const tab = place.tab === "terminal" && !place.terminals?.length ? "files" : place.tab;
         set((st) => ({
           sessions: { ...st.sessions, [info.id]: { ...session, tab, cwd: place.cwd || info.home, toolTabs: info.protocol === "sftp" ? place.toolTabs : [] } },
           order: [...st.order, info.id],
@@ -271,6 +272,14 @@ export const useStore = create<State>((set, get) => ({
           active: profile.id === activeProfileId || !st.active ? info.id : st.active,
         }));
         if (info.protocol === "sftp") get().detectTools(info.id);
+        if (info.protocol === "sftp") {
+          for (const t of place.terminals ?? []) get().openTerminal(info.id, t.cwd, t.root, t.launch);
+          // Files open one after another; one that is gone says so and the rest still open.
+          for (const path of place.files ?? []) await get().openFile(info.id, path);
+          if (place.activeFile && place.files?.includes(place.activeFile)) await get().openFile(info.id, place.activeFile);
+        }
+        // The opens above move the tab; put it back where it was.
+        get().patch(info.id, { tab });
       } catch {
         // Needs you (a password, a new host key) or is unreachable: leave it in the sidebar.
         skipped.push(profile.name);
@@ -348,6 +357,7 @@ export const useStore = create<State>((set, get) => ({
 
   async loadProfiles() {
     set({ profiles: await api.listProfiles(), profilesLoaded: true });
+    void useTags.getState().load();
   },
 
   async connect(profileId, opts) {
@@ -603,6 +613,11 @@ export interface SavedPlace {
   tab: Tab;
   cwd: string;
   toolTabs: string[];
+  /** Shells that were open. Plain shells start again empty in their folder; tmux ones pick their session up. */
+  terminals?: { cwd: string | null; root: boolean; launch?: TermLaunch }[];
+  /** Files open in the editor (paths only, never their contents) and the one in front. */
+  files?: string[];
+  activeFile?: string | null;
 }
 
 // ---- back / forward ----

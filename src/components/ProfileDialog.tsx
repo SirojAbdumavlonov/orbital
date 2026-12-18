@@ -1,7 +1,10 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { CheckCircle2, ChevronDown, FolderOpen, Loader2, PlugZap, ShieldQuestion } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { api, ApiError, asApiError, AuthMethod, ConnectOpts, LocalKey, Profile, ProfileInput, Protocol, SudoMode } from "../lib/api";
+import { parseTags, useTags } from "../lib/tags";
+import { schemeFor, setSchemeFor } from "../lib/profileScheme";
+import { TERM_THEME_NAMES, themeLabel, type TermThemeName } from "../lib/termThemes";
+import { api, ApiError, asApiError, AuthMethod, ConnectOpts, LocalKey, Profile, ProfileInput, Protocol, SharedCredential, SudoMode } from "../lib/api";
 import { ParsedAddress, parseAddress } from "../lib/connectHelp";
 import { accountChanged, advancedSummary, defaultSignIn } from "../lib/profileForm";
 import { useStore } from "../store";
@@ -58,6 +61,14 @@ export function ProfileDialog() {
   const { editing, setEditing, loadProfiles, toast, connect, profiles, profileSaved, setReconnectAsk, reconnect, sessions } = useStore();
   const existing = editing && editing !== "new" ? editing : null;
   const [f, setF] = useState<ProfileInput>(blank());
+  const [tagText, setTagText] = useState("");
+  const [scheme, setScheme] = useState<TermThemeName | "">("");
+  const [proxyKind, setProxyKind] = useState<"" | "socks5" | "http">("");
+  const [proxyHost, setProxyHost] = useState("");
+  const [proxyPort, setProxyPort] = useState("");
+  const [credentials, setCredentials] = useState<SharedCredential[]>([]);
+  const [credentialId, setCredentialId] = useState("");
+  const [credentialWas, setCredentialWas] = useState("");
   const [password, setPassword] = useState("");
   const [sudoPassword, setSudoPassword] = useState("");
   const [savedSecret, setSavedSecret] = useState(false);
@@ -98,7 +109,27 @@ export function ProfileDialog() {
     setAdvanced(!!existing);
     setChosen(!!existing);
     setTaken(null);
+    setTagText((existing ? useTags.getState().byProfile[existing.id] ?? [] : []).join(", "));
+    setScheme((existing && schemeFor(existing.id)) || "");
+    setProxyKind("");
+    setProxyHost("");
+    setProxyPort("");
+    setCredentialId("");
+    setCredentialWas("");
+    api.credentials().then(setCredentials).catch(() => {});
     if (existing) {
+      api.profileProxies().then((m) => {
+        const p = m[existing.id];
+        if (p) {
+          setProxyKind(p.kind);
+          setProxyHost(p.host);
+          setProxyPort(String(p.port));
+        }
+      }).catch(() => {});
+      api.credentialLinks().then((m) => {
+        setCredentialId(m[existing.id] ?? "");
+        setCredentialWas(m[existing.id] ?? "");
+      }).catch(() => {});
       setF({ ...existing });
       setPreset(presetFor(existing));
       api.hasSecret(existing.id, existing.protocol === "sftp" && existing.authMethod === "key" ? "keyPassphrase" : "password").then(setSavedSecret).catch(() => {});
@@ -176,12 +207,25 @@ export function ProfileDialog() {
   }
 
   async function save(andConnect: boolean) {
+    if (ssh && proxyKind && (!proxyHost.trim() || !(Number(proxyPort) >= 1 && Number(proxyPort) <= 65535))) {
+      toast({ kind: "error", title: "Check the proxy", body: "Give its address and a port between 1 and 65535, or choose No proxy." });
+      return;
+    }
     setBusy(true);
     try {
       const input = toInput();
       const p = existing ? await api.updateProfile(existing.id, input) : await api.createProfile(input);
       if (password) await api.setSecret(p.id, ssh && f.authMethod === "key" ? "keyPassphrase" : "password", password);
       if (sudoPassword) await api.setSecret(p.id, "sudoPassword", sudoPassword);
+      await useTags.getState().save(p.id, parseTags(tagText));
+      setSchemeFor(p.id, scheme || null);
+      if (ssh) {
+        const wasProxy = existing ? !!(await api.profileProxies().catch(() => ({} as Record<string, unknown>)))[existing.id] : false;
+        if (proxyKind) await api.setProfileProxy(p.id, { kind: proxyKind, host: proxyHost, port: Number(proxyPort) });
+        else if (wasProxy) await api.setProfileProxy(p.id, null);
+        // After the secrets above: the credential's own sign-in is the one that stays.
+        if (credentialId !== credentialWas || (credentialId && !existing)) await api.useCredential(p.id, credentialId || null);
+      }
       await loadProfiles();
       close();
       // A connected server keeps its old settings until it reconnects.
@@ -478,7 +522,49 @@ export function ProfileDialog() {
         </select>
         <span className="hint">Jump host (bastion). Each server on the route keeps its own host key check and credentials.</span>
       </label>
+      {ssh && <>
+      <div className="field">
+        <span>Proxy</span>
+        <div style={{ display: "grid", gridTemplateColumns: "130px 1fr 90px", gap: 6 }}>
+          <select className="input" value={proxyKind} onChange={(e) => setProxyKind(e.target.value as "" | "socks5" | "http")} aria-label="Proxy type">
+            <option value="">No proxy</option>
+            <option value="socks5">SOCKS5</option>
+            <option value="http">HTTP CONNECT</option>
+          </select>
+          <input className="input mono" placeholder="proxy.example.com" disabled={!proxyKind} value={proxyHost} onChange={(e) => setProxyHost(e.target.value)} aria-label="Proxy address" />
+          <input className="input mono" placeholder="1080" inputMode="numeric" disabled={!proxyKind} value={proxyPort} onChange={(e) => setProxyPort(e.target.value.replace(/\D/g, ""))} aria-label="Proxy port" />
+        </div>
+        <span className="hint">For networks that only let SSH out through a proxy. Without a sign-in for the proxy itself; the server's own host key and sign-in are checked as always.</span>
+      </div>
+      {credentials.length > 0 && (
+        <label className="field">
+          <span>Shared credential</span>
+          <select className="input" value={credentialId} onChange={(e) => setCredentialId(e.target.value)}>
+            <option value="">None (this server's own)</option>
+            {credentials.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.username})</option>)}
+          </select>
+          <span className="hint">Uses that credential's user name and password or key, and follows it when it changes. Make them in Settings → Security.</span>
+        </label>
+      )}
       </>}
+      </>}
+      <div className="grid2">
+        <label className="field">
+          <span>Tags</span>
+          <input className="input" placeholder="web, eu" value={tagText} onChange={(e) => setTagText(e.target.value)} />
+          <span className="hint">Separate with commas. Click a tag in the sidebar or on Home to show only servers that have it.</span>
+        </label>
+        {ssh && (
+          <label className="field">
+            <span>Terminal colours</span>
+            <select className="input" value={scheme} onChange={(e) => setScheme(e.target.value as TermThemeName | "")}>
+              <option value="">Same as the app</option>
+              {TERM_THEME_NAMES.map((n) => <option key={n} value={n}>{themeLabel(n)}</option>)}
+            </select>
+            <span className="hint">This server's terminals use these colours, whatever Settings says.</span>
+          </label>
+        )}
+      </div>
       <div className="grid2">
         <label className="field">
           <span>Group</span>

@@ -5012,3 +5012,135 @@ async fn a_git_push_is_deployed_by_the_server() {
     .await;
     sh("rm -rf ~/it-push".into()).await;
 }
+
+/// A small forwarding proxy on loopback (SOCKS5 or HTTP CONNECT); `seen` counts the connections it made.
+async fn proxy_server(socks: bool, seen: Arc<AtomicUsize>) -> u16 {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut c, _)) = listener.accept().await else { return };
+            let seen = seen.clone();
+            tokio::spawn(async move {
+                let target = if socks {
+                    let mut g = [0u8; 3];
+                    c.read_exact(&mut g).await.ok()?;
+                    c.write_all(&[5, 0]).await.ok()?;
+                    let mut h = [0u8; 5];
+                    c.read_exact(&mut h).await.ok()?;
+                    let mut rest = vec![0u8; h[4] as usize + 2];
+                    c.read_exact(&mut rest).await.ok()?;
+                    let host = String::from_utf8_lossy(&rest[..h[4] as usize]).to_string();
+                    let port = u16::from_be_bytes([rest[h[4] as usize], rest[h[4] as usize + 1]]);
+                    (host, port)
+                } else {
+                    let mut head = Vec::new();
+                    let mut b = [0u8; 1];
+                    while !head.ends_with(b"\r\n\r\n") {
+                        c.read_exact(&mut b).await.ok()?;
+                        head.push(b[0]);
+                    }
+                    let line = String::from_utf8_lossy(&head).lines().next()?.to_string();
+                    let hp = line.split_whitespace().nth(1)?.to_string();
+                    let (h, p) = hp.rsplit_once(':')?;
+                    (h.to_string(), p.parse().ok()?)
+                };
+                let mut up = tokio::net::TcpStream::connect(target).await.ok()?;
+                seen.fetch_add(1, Ordering::SeqCst);
+                if socks {
+                    c.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await.ok()?;
+                } else {
+                    c.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n").await.ok()?;
+                }
+                let _ = tokio::io::copy_bidirectional(&mut c, &mut up).await;
+                Some(())
+            });
+        }
+    });
+    port
+}
+
+#[tokio::test]
+async fn a_server_is_reached_through_a_proxy_and_a_shared_credential() {
+    use orbital_core::credentials::CredentialInput;
+    use orbital_core::proxy::{Proxy, ProxyKind};
+    let Some(e) = env() else { return };
+    if std::env::var("ORBITAL_IT_NO_PASSWORD").is_ok() {
+        return;
+    }
+    let engine = engine();
+    // Created with the wrong user name: the shared credential supplies the right one.
+    let mut input = profile(&e, AuthMethod::Password, None);
+    input.username = "someone-else".into();
+    let p = engine.create_profile(input).unwrap();
+    let cred = engine
+        .save_credential(CredentialInput {
+            id: None,
+            name: "live".into(),
+            username: e.user.clone(),
+            auth_method: AuthMethod::Password,
+            key_path: None,
+            secret: Some(e.pass.clone()),
+        })
+        .unwrap();
+    engine.use_credential(&p.id, Some(&cred.id)).await.unwrap();
+
+    for (socks, kind) in [(true, ProxyKind::Socks5), (false, ProxyKind::Http)] {
+        let seen = Arc::new(AtomicUsize::new(0));
+        let port = proxy_server(socks, seen.clone()).await;
+        engine
+            .set_profile_proxy(
+                &p.id,
+                Some(Proxy {
+                    kind,
+                    host: "127.0.0.1".into(),
+                    port,
+                }),
+            )
+            .unwrap();
+        // No typed password: it comes from the shared credential.
+        // The first connection asks about the host key; after that it's pinned.
+        let s = if socks {
+            connect(&engine, &p.id, None).await
+        } else {
+            engine
+                .connect(&p.id, ConnectOptions::default())
+                .await
+                .expect("connect through the proxy")
+        };
+        assert!(seen.load(Ordering::SeqCst) >= 1, "{kind:?}: the proxy carried the connection");
+        let o = engine.run_command(&s.id, "whoami", false).await.unwrap();
+        assert_eq!(o.stdout.trim(), e.user);
+        engine.disconnect(&s.id).await.unwrap();
+    }
+
+    // A proxy nothing listens on: the failure names the proxy, not the server.
+    let dead = {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        l.local_addr().unwrap().port()
+    };
+    engine
+        .set_profile_proxy(
+            &p.id,
+            Some(Proxy {
+                kind: ProxyKind::Socks5,
+                host: "127.0.0.1".into(),
+                port: dead,
+            }),
+        )
+        .unwrap();
+    let err = engine
+        .connect(
+            &p.id,
+            ConnectOptions {
+                timeout: Some(Duration::from_secs(5)),
+                ..Default::default()
+            },
+        )
+        .await
+        .map(|s| s.label)
+        .unwrap_err();
+    assert!(format!("{err:?}").contains("proxy"), "{err:?}");
+    engine.set_profile_proxy(&p.id, None).unwrap();
+}

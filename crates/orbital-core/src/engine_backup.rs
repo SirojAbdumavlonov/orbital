@@ -67,6 +67,14 @@ impl Engine {
                 }
             }
         }
+        if choice.servers {
+            let ids: Vec<String> = b.servers.iter().map(|p| p.id.clone()).collect();
+            b.tags = crate::profile_tags::all(&self.db)?
+                .into_iter()
+                .filter(|(k, _)| ids.contains(k))
+                .collect();
+            b.proxies = crate::proxy::all(&self.db)?.into_iter().filter(|(k, _)| ids.contains(k)).collect();
+        }
         if choice.snippets {
             b.snippets = self
                 .snippets()?
@@ -110,6 +118,7 @@ impl Engine {
         };
 
         let mut have = self.list_profiles()?;
+        let have_before: std::collections::HashSet<String> = have.iter().map(|p| p.id.clone()).collect();
         // Jump hosts first, so a server can point at the one made for it.
         let mut left: Vec<&Profile> = b.servers.iter().collect();
         while !left.is_empty() {
@@ -140,6 +149,28 @@ impl Engine {
                 // Never over notes already written here.
                 if self.notes(id)?.is_none() {
                     self.save_notes(id, notes)?;
+                }
+            }
+        }
+
+        // Tags and proxies only for servers made by this import: what exists is left as it is.
+        let made: std::collections::HashSet<&String> = out
+            .ids
+            .iter()
+            .filter(|(_, new)| !have_before.contains(*new))
+            .map(|(_, n)| n)
+            .collect();
+        for (old, tags) in &b.tags {
+            if let Some(id) = out.ids.get(old).filter(|id| made.contains(id)) {
+                if let Err(e) = crate::profile_tags::set(&self.db, id, tags) {
+                    out.problems.push(format!("tags: {e}"));
+                }
+            }
+        }
+        for (old, proxy) in &b.proxies {
+            if let Some(id) = out.ids.get(old).filter(|id| made.contains(id)) {
+                if let Err(e) = crate::proxy::set(&self.db, id, Some(proxy)) {
+                    out.problems.push(format!("proxy: {e}"));
                 }
             }
         }

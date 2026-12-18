@@ -1,4 +1,5 @@
 import { closing } from "../lib/closing";
+import { okToCloseTab } from "../lib/closeGuard";
 import { AppWindow, Archive, History, DatabaseZap, BellRing, X as CloseIcon, Unplug, Bot, Layers, LogIn, NotebookPen, HardDrive, PackageCheck, Stethoscope, ArrowLeftRight, Rocket, ScrollText, Users as UsersIcon, KeyRound, Radar, Download, ListTree, PackageSearch, Settings2, ShieldHalf, Waypoints, GitCompareArrows, CircleCheckBig } from "lucide-react";
 import { AREAS, Area, areaOfCategory, suggestTools, TOOL_AREA } from "../lib/toolAreas";
 import { moveInGrid } from "../lib/gridKeys";
@@ -317,7 +318,7 @@ export function ServerHeader({ s, hasPane }: { s: SessionState; hasPane?: boolea
   const chipTear = useTearOff(".session-strip", (sid, at) => inWindow(sid, sessions[sid]?.tab ?? "files", at));
   const tabMenu = (e: React.MouseEvent, tab: string, toolId?: string) => openContextMenu(e, [
     { label: "Open in new window", icon: AppWindow, run: () => inWindow(s.info.id, tab) },
-    ...(toolId ? [{ label: "Close tab", icon: CloseIcon, run: () => closing(() => closeTool(s.info.id, toolId)) }] : []),
+    ...(toolId ? [{ label: "Close tab", icon: CloseIcon, run: () => void okToCloseTab("tool", tabLabel(`tool:${toolId}`)).then((ok) => ok && closing(() => closeTool(s.info.id, toolId))) }] : []),
   ]);
   const tabLabel = (tab: string) => {
     if (!tab.startsWith("tool:")) return TABS.find((t) => t.id === tab)?.label ?? tab;
@@ -421,7 +422,7 @@ export function ServerHeader({ s, hasPane }: { s: SessionState; hasPane?: boolea
               data-tear-id={tab} {...tabTear.handlers} onContextMenu={(e) => tabMenu(e, tab, id)}>
               <Icon size={15} />
               {tabName(id, tool)}
-              <span className="tab-close" role="button" aria-label={`Close ${tabName(id, tool)} tab`} title="Close tab" onClick={(e) => { e.stopPropagation(); closing(() => closeTool(s.info.id, id)); }}>
+              <span className="tab-close" role="button" aria-label={`Close ${tabName(id, tool)} tab`} title="Close tab" onClick={(e) => { e.stopPropagation(); void okToCloseTab("tool", tabName(id, tool)).then((ok) => ok && closing(() => closeTool(s.info.id, id))); }}>
                 <X size={11} />
               </span>
             </button>

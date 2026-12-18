@@ -25,11 +25,24 @@ export function clipboardKey(e: Pick<KeyboardEvent, "code" | "ctrlKey" | "shiftK
   return null;
 }
 
+/** Copies text: the system clipboard first (the web view's can refuse silently), then the web view's. True when one took it. */
+export async function copyText(text: string): Promise<boolean> {
+  if (isApp) {
+    try { if (await api.clipboardWrite(text)) return true; } catch { /* fall back */ }
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function copySelection(term: Terminal) {
   const text = term.getSelection();
   if (!text) return;
-  void navigator.clipboard?.writeText(text).catch(() => {});
-  term.clearSelection();
+  // The selection stays when nothing could be copied, so the user sees it didn't work.
+  void copyText(text).then((ok) => { if (ok) term.clearSelection(); });
 }
 
 /** The app reads the clipboard itself: the web view would ask for permission first. */

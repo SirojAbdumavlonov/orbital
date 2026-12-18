@@ -1,5 +1,5 @@
 import { openContextMenu } from "../components/ContextMenu";
-import { copySelection, handleClipboardKey, pasteInto, termOs } from "../lib/termClipboard";
+import { copySelection, copyText, handleClipboardKey, pasteInto, termOs } from "../lib/termClipboard";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { WebLinksAddon } from "@xterm/addon-web-links";
@@ -17,6 +17,9 @@ import { codeFont, useAccentColor, useResolvedTheme, useSettings } from "../lib/
 import { SessionState, TermTab, useStore } from "../store";
 import { LineTracker, suggest } from "../lib/suggest";
 import { keySender, Typeahead } from "../lib/typeahead";
+import { OutputHighlighter, type OutColors } from "../lib/outputHighlight";
+import { useTerminalScheme } from "../lib/profileScheme";
+import { okToCloseTab } from "../lib/closeGuard";
 import { broadcastFrom, registerTerminal, unregisterTerminal, useBroadcast, useLiveTerminals } from "../lib/broadcast";
 
 /** Until the server's own number is read (`terminal::DEFAULT_TERMINALS`). */
@@ -100,7 +103,7 @@ export function TerminalView({ s }: { s: SessionState }) {
                 }}
               />
             ) : t.title}
-            <button className="icon-btn" style={{ width: 20, height: 20 }} aria-label="Close terminal" onClick={(e) => { e.stopPropagation(); closeTerminal(sid, t.key); }}><X size={12} /></button>
+            <button className="icon-btn" style={{ width: 20, height: 20 }} aria-label="Close terminal" onClick={(e) => { e.stopPropagation(); void okToCloseTab("terminal", t.title, t.launch).then((ok) => ok && closeTerminal(sid, t.key)); }}><X size={12} /></button>
           </div>
         ))}
         </div>
@@ -263,7 +266,8 @@ function TerminalPane({ sid, tab, visible, label, area }: { sid: string; tab: Te
   const scrollback = useSettings((x) => x.terminalScrollback);
   const fontChoice = useSettings((x) => x.codeFont);
   const accent = useAccentColor();
-  const scheme = useSettings((x) => x.terminalTheme);
+  const generalScheme = useSettings((x) => x.terminalTheme);
+  const scheme = useTerminalScheme(useStore((x) => x.sessions[sid]?.profile.id), generalScheme);
   const textColor = useSettings((x) => x.terminalText);
   const darkStyle = useSettings((x) => x.darkStyle);
   const background = useSettings((x) => x.terminalBackground);
@@ -271,6 +275,14 @@ function TerminalPane({ sid, tab, visible, label, area }: { sid: string; tab: Te
   // The cursor and selection follow the accent colour.
   const termTheme = () => ({ ...termColors(scheme, theme, textColor, background === "app" ? APP_TERM_BG[darkStyle] : undefined), cursor: accent, selectionBackground: `${accent}40` });
   const highlighter = useRef<InputHighlighter>();
+  const outputColours = useSettings((x) => x.terminalOutputColours);
+  const outputHL = useRef<OutputHighlighter>();
+  const outColors = useRef<() => OutColors | null>(() => null);
+  outColors.current = () => {
+    if (!outputColours) return null;
+    const c = termTheme();
+    return { error: c.brightRed, warn: c.yellow, ok: c.green, ip: c.cyan, url: c.blue, time: c.brightBlack };
+  };
   const colorInput = useRef(() => {});
   colorInput.current = () => {
     const c = termTheme();
@@ -344,7 +356,8 @@ function TerminalPane({ sid, tab, visible, label, area }: { sid: string; tab: Te
     term.options.fontFamily = codeFont(fontChoice);
     try { fitRef.current?.fit(); } catch { /* hidden */ }
     colorInput.current();
-  }, [theme, scheme, textColor, background, darkStyle, highlight, fontSize, accent, cursorStyle, cursorBlink, scrollback, fontChoice]);
+    if (!outputColours) outputHL.current?.clear();
+  }, [outputColours, theme, scheme, textColor, background, darkStyle, highlight, fontSize, accent, cursorStyle, cursorBlink, scrollback, fontChoice]);
 
   useEffect(() => {
     let disposed = false;
@@ -365,11 +378,12 @@ function TerminalPane({ sid, tab, visible, label, area }: { sid: string; tab: Te
     // Settings → Terminal → Copy on select: a finished selection goes to the clipboard.
     const copySel = term.onSelectionChange(() => {
       const text = term.getSelection();
-      if (text && useSettings.getState().terminalCopyOnSelect) void navigator.clipboard?.writeText(text).catch(() => {});
+      if (text && useSettings.getState().terminalCopyOnSelect) void copyText(text);
     });
     term.open(host.current!);
     termRef.current = term;
     highlighter.current = new InputHighlighter(term);
+    outputHL.current = new OutputHighlighter(term, () => outColors.current());
     const unsearch = searchableTerminal(host.current!.closest(".term-pane")!, term);
     fitRef.current = fit;
     // Draw with the GPU (WebGL), like Warp or iTerm: typing and fast output stay
@@ -439,7 +453,7 @@ function TerminalPane({ sid, tab, visible, label, area }: { sid: string; tab: Te
       broadcastFrom(paneId, d);
       later();
     });
-    const parsed = term.onWriteParsed(later);
+    const parsed = term.onWriteParsed(() => { later(); outputHL.current?.touch(); });
     // → at the end of the line takes the first suggestion, as in fish.
     term.attachCustomKeyEventHandler((e) => {
       if (handleClipboardKey(term, e)) return false;
@@ -464,6 +478,7 @@ function TerminalPane({ sid, tab, visible, label, area }: { sid: string; tab: Te
       ro.disconnect();
       input.dispose();
       parsed.dispose();
+      outputHL.current?.dispose();
       cancelAnimationFrame(frame);
       clearTimeout(stale);
       resize.dispose();

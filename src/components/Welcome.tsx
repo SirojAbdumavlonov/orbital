@@ -13,6 +13,9 @@ import { CostsDialog } from "./Costs";
 import { certText, updatesText, useFleet } from "../lib/fleet";
 import { noteName, useNotes } from "../lib/notes";
 import { Animated, Sparkline } from "./ui";
+import { groupProfiles } from "../lib/groups";
+import { useTags, withTags } from "../lib/tags";
+import { TagFilter } from "./TagFilter";
 import { useSettings } from "../lib/settings";
 import { duration, relativeTime } from "../lib/format";
 // Bundled with the code (not fetched from /logo.svg), so it shows however the page is served.
@@ -62,19 +65,41 @@ function Overview() {
   const [costs, setCosts] = useState(false);
   const live: Record<string, SessionState> = {};
   for (const x of Object.values(sessions)) if (!x.lost) live[x.profile.id] = x;
-  const list = [...profiles].sort((a, b) => Number(!!live[b.id]) - Number(!!live[a.id]) || when(b) - when(a) || a.name.localeCompare(b.name));
+  const byGroup = useSettings((x) => x.homeByGroup);
+  const setPref = useSettings((x) => x.set);
+  const tagsBy = useTags((x) => x.byProfile);
+  const chosenTags = useTags((x) => x.chosen);
+  const list = withTags([...profiles], tagsBy, chosenTags).sort((a, b) => Number(!!live[b.id]) - Number(!!live[a.id]) || when(b) - when(a) || a.name.localeCompare(b.name));
   return (
     <div className="overview">
       <div className="overview-head">
         <span className="faint overview-title">Your servers · {Object.keys(live).length} of {profiles.length} connected</span>
+        {profiles.some((p) => p.groupName?.trim()) && (
+          <div className="segmented" role="group" aria-label="How servers are listed">
+            <button className={!byGroup ? "on" : ""} title="One list, connected servers first" onClick={() => setPref({ homeByGroup: false })}>All</button>
+            <button className={byGroup ? "on" : ""} title="Servers under their group names, as in the sidebar" onClick={() => setPref({ homeByGroup: true })}>Groups</button>
+          </div>
+        )}
         <button className="btn ghost" title="What each server costs a month, and which ones you hardly use" onClick={() => setCosts(true)}><Wallet size={13} /> Costs…</button>
         <button className="btn ghost" title="All servers in one table, to save as CSV or Markdown" onClick={() => setReport(true)}><FileText size={13} /> Report…</button>
         <RangePicker />
       </div>
+      <TagFilter />
       <HomeSummary list={list} live={live} />
-      <Animated className="overview-grid">
-        {list.map((p) => <ServerCard key={p.id} p={p} s={live[p.id]} />)}
-      </Animated>
+      {byGroup ? (
+        groupProfiles(list).map(([name, members]) => (
+          <section key={name} className="overview-group">
+            <h4 className="overview-group-name">{name} <span className="faint">{members.filter((p) => live[p.id]).length}/{members.length}</span></h4>
+            <Animated className="overview-grid">
+              {members.map((p) => <ServerCard key={p.id} p={p} s={live[p.id]} />)}
+            </Animated>
+          </section>
+        ))
+      ) : (
+        <Animated className="overview-grid">
+          {list.map((p) => <ServerCard key={p.id} p={p} s={live[p.id]} />)}
+        </Animated>
+      )}
       <CompareServers profiles={list} />
       {report && <FleetReportDialog onClose={() => setReport(false)} />}
       {costs && <CostsDialog onClose={() => setCosts(false)} />}

@@ -286,6 +286,7 @@ impl SshSession {
             nodelay: true,
             ..Default::default()
         });
+        let proxy_db = db.clone();
         let rejection = Arc::new(Mutex::new(None));
         // The handler verifies the key against the pin for *this* hop's
         // host:port, whether the bytes arrive over TCP or through a tunnel.
@@ -298,6 +299,13 @@ impl SshSession {
         };
         let timeout = opts.timeout.unwrap_or(Duration::from_secs(15));
         let progress = connecting::Progress::default();
+        // A saved proxy applies to the first hop only (a jump host is reached through the proxy,
+        // and the hops after it through the jump host).
+        let proxy = if via.is_none() {
+            crate::proxy::get(&proxy_db, &profile.id).unwrap_or(None)
+        } else {
+            None
+        };
         let fail = |f: connecting::Failure| {
             connecting::failed::<std::convert::Infallible>(f, &profile.host, profile.port, &profile.id).unwrap_err()
         };
@@ -305,7 +313,10 @@ impl SshSession {
         let other = std::sync::OnceLock::new();
         let transport = async {
             match via {
-                None => match connecting::dial(&profile.host, profile.port, &progress).await {
+                None => match match &proxy {
+                    Some(p) => crate::proxy::dial_through(p, &profile.host, profile.port, &progress).await,
+                    None => connecting::dial(&profile.host, profile.port, &progress).await,
+                } {
                     Ok(tcp) => {
                         let (tcp, flag) = connecting::Listening::new(tcp);
                         let _ = other.set(flag);

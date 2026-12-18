@@ -82,3 +82,9 @@ export function addReport(draft: string, report: string, max = 4000): string {
   const both = `${old}\n\n${report}`;
   return both.length <= max ? both : draft;
 }
+
+/** The whole message sent for a crash: the report with what the user was doing filled in. Pure; tested. */
+export function crashMessage(page: string, e: unknown, note: string, max = 4000): string {
+  const text = note.trim().replace(/\s+/g, " ");
+  return crashReport(page, e).replace(/What I was doing: $/, text ? `What I was doing: ${text}` : "What I was doing: (not said)").slice(0, max);
+}

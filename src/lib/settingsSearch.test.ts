@@ -6,7 +6,7 @@ import { SETTINGS, settingMatches } from "./settingsSearch";
 function rowsOnPage(): string[] {
   const out: string[] = [];
   let section = "";
-  for (const m of page.matchAll(/settings-title">([^<{]+)<|<Row\s+title=(?:"([^"]+)"|\{isMac \? "([^"]+)")|<b>(Also send alerts to)<\/b>/g)) {
+  for (const m of page.matchAll(/settings-title">([^<{]+)<|<Row\s+title=(?:"([^"]+)"|\{isMac \? "([^"]+)")|<b>(Also send alerts to|Shared credentials)<\/b>/g)) {
     if (m[1]) section = m[1];
     else out.push(`${section}: ${m[2] ?? m[3] ?? m[4]}`);
   }

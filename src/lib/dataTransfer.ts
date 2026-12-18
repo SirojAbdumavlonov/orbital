@@ -5,7 +5,7 @@
 /** Kept once for the app. */
 const GLOBAL = ["orbital.settings", "orbital.foldedGroups", "orbital.layout", "orbital.shownPanes"];
 /** Kept per server, as `<prefix><profile id>`. */
-const PER_SERVER = ["orbital.bookmarks.", "orbital.favourites."];
+const PER_SERVER = ["orbital.bookmarks.", "orbital.favourites.", "orbital.profileScheme."];
 
 type Store = Pick<Storage, "getItem" | "setItem" | "key" | "length">;
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addReport, codePlaces, crashReport, errorParts, safeMessage } from "./crash";
+import { addReport, crashMessage, codePlaces, crashReport, errorParts, safeMessage } from "./crash";
 
 const err = (E: ErrorConstructor, message: string, stack: string) => Object.assign(new E(message), { stack });
 
@@ -65,5 +65,17 @@ describe("crash reports", () => {
     expect(addReport("my idea", "R")).toBe("my idea\n\nR");
     expect(addReport("my idea\n\nR", "R")).toBe("my idea\n\nR");
     expect(addReport("x".repeat(3999), "R")).toBe("x".repeat(3999));
+  });
+});
+
+describe("the message a crash sends", () => {
+  it("adds what the user said to the report", () => {
+    const m = crashMessage("Docker", new TypeError("x is undefined"), "opening   the logs\nof a container");
+    expect(m).toContain("What I was doing: opening the logs of a container");
+    expect(m).toContain("The Docker page stopped working.");
+  });
+  it("says so when nothing was written, and stays within the limit", () => {
+    expect(crashMessage("Docker", new Error("secret path /home/me"), "")).toContain("(not said)");
+    expect(crashMessage("Docker", new Error("a"), "x".repeat(9000), 300).length).toBeLessThanOrEqual(300);
   });
 });

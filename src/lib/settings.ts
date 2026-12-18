@@ -73,6 +73,8 @@ export interface Settings {
   /** In a dark app, draw on the app's background rather than the theme's. */
   terminalBackground: "app" | "theme";
   terminalHighlight: boolean;
+  /** Colour errors, warnings, addresses, links and times in what commands print. */
+  terminalOutputColours: boolean;
   /** Lines a terminal keeps to scroll back through. */
   terminalScrollback: number;
   /** Spaces a tab stands for in the editor, when the file doesn't say. */
@@ -83,6 +85,12 @@ export interface Settings {
   terminalCopyOnSelect: boolean;
   /** Ask before closing a window would end terminals that aren't in tmux. */
   confirmClose: boolean;
+  /** Ask before closing a tool tab (Docker, Nginx, …). Terminals follow `confirmClose`. */
+  confirmTabClose: boolean;
+  /** Home lists the servers under their group names instead of one grid. */
+  homeByGroup: boolean;
+  /** Orbital may open a connection by itself at launch to update the alert script on servers that have it. */
+  backgroundVisits: boolean;
   /** Closing the main window hides it and Orbital keeps running in the menu bar or tray. */
   keepRunning: boolean;
   /** Minutes without input before the window locks; 0 = never. Needs Touch ID or the login password. */
@@ -137,11 +145,15 @@ const DEFAULTS: Settings = {
   terminalText: "theme",
   terminalBackground: "app",
   terminalHighlight: true,
+  terminalOutputColours: true,
   terminalScrollback: 10000,
   editorTabSize: 4,
   editorWhitespace: "boundary",
   terminalCopyOnSelect: false,
   confirmClose: true,
+  confirmTabClose: false,
+  homeByGroup: false,
+  backgroundVisits: true,
   keepRunning: true,
   autoLockMinutes: 0,
   lockOnSleep: false,

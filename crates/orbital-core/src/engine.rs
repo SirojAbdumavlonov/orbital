@@ -516,6 +516,202 @@ impl Engine {
         profiles::list(&self.db)
     }
 
+    /// Every server's tags, by profile id.
+    pub fn profile_tags(&self) -> Result<std::collections::BTreeMap<String, Vec<String>>> {
+        crate::profile_tags::all(&self.db)
+    }
+
+    /// Replaces a server's tags (audited with the count only).
+    pub fn set_profile_tags(&self, id: &str, tags: Vec<String>) -> Result<Vec<String>> {
+        let tags = crate::profile_tags::set(&self.db, id, &tags)?;
+        self.record(
+            None,
+            NewEvent {
+                category: Some(Category::Security),
+                action: "profile.tags".into(),
+                profile_id: Some(id.into()),
+                target: Some(format!("{} tags", tags.len())),
+                ..Default::default()
+            },
+        );
+        Ok(tags)
+    }
+
+    /// Every server's proxy, by profile id.
+    pub fn profile_proxies(&self) -> Result<std::collections::BTreeMap<String, crate::proxy::Proxy>> {
+        crate::proxy::all(&self.db)
+    }
+
+    /// Sets or removes the proxy a server is reached through (audited with its address; there is no secret in it).
+    pub fn set_profile_proxy(&self, id: &str, proxy: Option<crate::proxy::Proxy>) -> Result<Option<crate::proxy::Proxy>> {
+        let saved = crate::proxy::set(&self.db, id, proxy.as_ref())?;
+        self.record(
+            None,
+            NewEvent {
+                category: Some(Category::Security),
+                action: if saved.is_some() {
+                    "profile.proxy".into()
+                } else {
+                    "profile.proxy.remove".into()
+                },
+                profile_id: Some(id.into()),
+                target: saved.as_ref().map(|p| format!("{:?} {}:{}", p.kind, p.host, p.port)),
+                ..Default::default()
+            },
+        );
+        Ok(saved)
+    }
+
+    // ---------- shared credentials ----------
+
+    /// The saved credentials, each with the servers that use it.
+    pub fn credentials(&self) -> Result<Vec<crate::credentials::Credential>> {
+        let mut list = crate::credentials::list(&self.db)?;
+        for c in &mut list {
+            c.has_secret = self.secrets.exists(&crate::credentials::secret_name(&c.id))?;
+        }
+        Ok(list)
+    }
+
+    fn credential_secret_kind(c: &crate::credentials::Credential) -> SecretKind {
+        if c.auth_method == AuthMethod::Key {
+            SecretKind::KeyPassphrase
+        } else {
+            SecretKind::Password
+        }
+    }
+
+    /// Saves a credential and hands the change to every server using it: their user name and
+    /// sign-in kind, and (when a new password or passphrase came with it) their saved secret.
+    /// Audited with names and counts only, never the secret.
+    pub fn save_credential(&self, input: crate::credentials::CredentialInput) -> Result<crate::credentials::Credential> {
+        let secret = input.secret.clone().filter(|s| !s.is_empty());
+        let mut c = crate::credentials::upsert(&self.db, &input)?;
+        if let Some(sec) = &secret {
+            self.secrets.set(&crate::credentials::secret_name(&c.id), sec)?;
+        }
+        c.has_secret = self.secrets.exists(&crate::credentials::secret_name(&c.id))?;
+        let kind = Self::credential_secret_kind(&c);
+        let other = if kind == SecretKind::Password {
+            SecretKind::KeyPassphrase
+        } else {
+            SecretKind::Password
+        };
+        for id in &c.servers {
+            let before = profiles::get(&self.db, id)?;
+            if before.username != c.username {
+                // Another account: what was saved for the old one doesn't belong to it.
+                let _ = self.secrets.delete(&secret_key(id, SecretKind::SudoPassword));
+            }
+            crate::credentials::apply_fields(&self.db, id, &c)?;
+            let _ = self.secrets.delete(&secret_key(id, other));
+            if let Some(sec) = &secret {
+                self.secrets.set(&secret_key(id, kind), sec)?;
+            } else if before.auth_method != c.auth_method || before.username != c.username {
+                let _ = self.secrets.delete(&secret_key(id, kind));
+            }
+        }
+        self.record(
+            None,
+            NewEvent {
+                category: Some(Category::Security),
+                action: "credential.shared.save".into(),
+                target: Some(c.name.clone()),
+                details: Some(serde_json::json!({ "servers": c.servers.len(), "secretChanged": secret.is_some() })),
+                ..Default::default()
+            },
+        );
+        Ok(c)
+    }
+
+    /// Deletes a credential. The servers that used it keep working with the copy they hold.
+    pub fn delete_credential(&self, id: &str) -> Result<()> {
+        let c = crate::credentials::get(&self.db, id)?;
+        self.secrets.delete(&crate::credentials::secret_name(id))?;
+        crate::credentials::delete(&self.db, id)?;
+        self.record(
+            None,
+            NewEvent {
+                category: Some(Category::Security),
+                action: "credential.shared.delete".into(),
+                target: Some(c.name),
+                details: Some(serde_json::json!({ "servers": c.servers.len() })),
+                ..Default::default()
+            },
+        );
+        Ok(())
+    }
+
+    /// Which credential each server uses.
+    pub fn credential_links(&self) -> Result<std::collections::BTreeMap<String, String>> {
+        crate::credentials::links(&self.db)
+    }
+
+    /// Makes a server use a credential (its user name, sign-in kind and saved secret become the
+    /// credential's), or frees it with `None` (it keeps what it has). Reading the credential's
+    /// secret goes through the same Touch ID check as connecting does.
+    pub async fn use_credential(&self, profile_id: &str, credential_id: Option<&str>) -> Result<()> {
+        let Some(cid) = credential_id else {
+            crate::credentials::link(&self.db, profile_id, None)?;
+            self.record(
+                None,
+                NewEvent {
+                    category: Some(Category::Security),
+                    action: "credential.shared.unlink".into(),
+                    profile_id: Some(profile_id.into()),
+                    ..Default::default()
+                },
+            );
+            return Ok(());
+        };
+        let c = crate::credentials::get(&self.db, cid)?;
+        let before = profiles::get(&self.db, profile_id)?;
+        if !before.protocol.is_ssh() {
+            return Err(Error::InvalidInput("shared credentials are for servers reached over SSH".into()));
+        }
+        let key = crate::credentials::secret_name(cid);
+        let secret = if self.secrets.exists(&key)? {
+            if self.secrets.gate_enabled() && !self.launch_verified.load(std::sync::atomic::Ordering::SeqCst) {
+                self.verify_presence(format!("use the saved credential {} for {}", c.name, before.name))
+                    .await?;
+                self.launch_verified.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            let _unlock = self.secrets.unlock();
+            self.secrets.get(&key)?
+        } else {
+            None
+        };
+        crate::credentials::link(&self.db, profile_id, Some(cid))?;
+        if before.username != c.username {
+            let _ = self.secrets.delete(&secret_key(profile_id, SecretKind::SudoPassword));
+        }
+        crate::credentials::apply_fields(&self.db, profile_id, &c)?;
+        let kind = Self::credential_secret_kind(&c);
+        let other = if kind == SecretKind::Password {
+            SecretKind::KeyPassphrase
+        } else {
+            SecretKind::Password
+        };
+        let _ = self.secrets.delete(&secret_key(profile_id, other));
+        match secret {
+            Some(sec) => self.secrets.set(&secret_key(profile_id, kind), sec.as_str())?,
+            None => {
+                let _ = self.secrets.delete(&secret_key(profile_id, kind));
+            }
+        }
+        self.record(
+            None,
+            NewEvent {
+                category: Some(Category::Security),
+                action: "credential.shared.use".into(),
+                profile_id: Some(profile_id.into()),
+                target: Some(c.name),
+                ..Default::default()
+            },
+        );
+        Ok(())
+    }
+
     pub fn create_profile(&self, input: ProfileInput) -> Result<Profile> {
         let p = profiles::create(&self.db, input)?;
         self.record(
@@ -562,6 +758,8 @@ impl Engine {
             }
         }
         let p = profiles::update(&self.db, id, input)?;
+        // A server edited to another sign-in is no longer the credential's.
+        let _ = crate::credentials::unlink_if_changed(&self.db, &p);
         self.record(
             None,
             NewEvent {
@@ -5012,6 +5210,117 @@ mod tests {
             region: None,
             path_style: false,
         }
+    }
+
+    #[tokio::test]
+    async fn a_shared_credential_reaches_every_server_and_is_never_audited() {
+        use crate::credentials::CredentialInput;
+        let engine = Engine::new(Arc::new(Database::in_memory().unwrap()), Arc::new(MemoryStore::default()));
+        let a = engine.create_profile(input(AuthMethod::Agent)).unwrap();
+        let mut second = input(AuthMethod::Agent);
+        second.name = "second".into();
+        let b = engine.create_profile(second).unwrap();
+        let cred = engine
+            .save_credential(CredentialInput {
+                id: None,
+                name: "Staging".into(),
+                username: "deploy".into(),
+                auth_method: AuthMethod::Password,
+                key_path: None,
+                secret: Some("first-secret-value".into()),
+            })
+            .unwrap();
+        assert!(cred.has_secret);
+        engine.use_credential(&a.id, Some(&cred.id)).await.unwrap();
+        engine.use_credential(&b.id, Some(&cred.id)).await.unwrap();
+        for id in [&a.id, &b.id] {
+            let p = profiles::get(&engine.db, id).unwrap();
+            assert_eq!((p.username.as_str(), p.auth_method), ("deploy", AuthMethod::Password));
+            assert!(engine.has_secret(id, SecretKind::Password).unwrap());
+        }
+        // Changing it once changes both: the password and the user name.
+        engine
+            .save_credential(CredentialInput {
+                id: Some(cred.id.clone()),
+                name: "Staging".into(),
+                username: "ops".into(),
+                auth_method: AuthMethod::Password,
+                key_path: None,
+                secret: Some("second-secret-value".into()),
+            })
+            .unwrap();
+        for id in [&a.id, &b.id] {
+            assert_eq!(profiles::get(&engine.db, id).unwrap().username, "ops");
+            let got = engine.secrets.get(&secret_key(id, SecretKind::Password)).unwrap().unwrap();
+            assert_eq!(got.as_str(), "second-secret-value");
+        }
+        // One server edited to its own account leaves the credential; the other stays.
+        let mut edit = input(AuthMethod::Password);
+        edit.username = "someone-else".into();
+        edit.name = "first".into();
+        engine.update_profile(&a.id, edit).unwrap();
+        let linked = engine.credential_links().unwrap();
+        assert!(!linked.contains_key(&a.id) && linked.contains_key(&b.id));
+        // Nothing in the audit trail holds either secret.
+        let all = serde_json::to_string(&engine.audit_query(&AuditFilter::default()).unwrap()).unwrap();
+        assert!(!all.contains("secret-value"));
+        assert!(all.contains("credential.shared.save"));
+        // Deleting it keeps the servers working with their copy.
+        engine.delete_credential(&cred.id).unwrap();
+        assert!(engine.credentials().unwrap().is_empty());
+        assert!(engine.has_secret(&b.id, SecretKind::Password).unwrap());
+    }
+
+    #[test]
+    fn tags_and_proxies_travel_in_an_export_for_new_servers_only() {
+        let new = || Engine::new(Arc::new(Database::in_memory().unwrap()), Arc::new(MemoryStore::default()));
+        let (a, b) = (new(), new());
+        let p = a.create_profile(input(AuthMethod::Agent)).unwrap();
+        a.set_profile_tags(&p.id, vec!["web".into(), "eu".into()]).unwrap();
+        a.set_profile_proxy(
+            &p.id,
+            Some(crate::proxy::Proxy {
+                kind: crate::proxy::ProxyKind::Http,
+                host: "proxy.example.com".into(),
+                port: 3128,
+            }),
+        )
+        .unwrap();
+        let choice = crate::bundle::Choice {
+            servers: true,
+            ..Default::default()
+        };
+        let text = a.export_data(&choice, Default::default(), None).unwrap();
+        let done = b.import_data(&text, None).unwrap();
+        assert_eq!(done.servers, 1);
+        let id = done.ids.get(&p.id).unwrap();
+        assert_eq!(
+            b.profile_tags().unwrap().get(id).unwrap(),
+            &vec!["web".to_string(), "eu".to_string()]
+        );
+        assert_eq!(b.profile_proxies().unwrap().get(id).unwrap().port, 3128);
+        // Importing again changes nothing, even if the server was edited meanwhile.
+        b.set_profile_tags(id, vec!["mine".into()]).unwrap();
+        let again = b.import_data(&text, None).unwrap();
+        assert_eq!((again.servers, again.skipped), (0, 1));
+        assert_eq!(b.profile_tags().unwrap().get(id).unwrap(), &vec!["mine".to_string()]);
+    }
+
+    #[test]
+    fn a_proxy_is_saved_audited_and_removed() {
+        let engine = Engine::new(Arc::new(Database::in_memory().unwrap()), Arc::new(MemoryStore::default()));
+        let p = engine.create_profile(input(AuthMethod::Agent)).unwrap();
+        let proxy = crate::proxy::Proxy {
+            kind: crate::proxy::ProxyKind::Socks5,
+            host: "proxy.example.com".into(),
+            port: 1080,
+        };
+        engine.set_profile_proxy(&p.id, Some(proxy)).unwrap();
+        assert_eq!(engine.profile_proxies().unwrap().get(&p.id).unwrap().port, 1080);
+        engine.set_profile_proxy(&p.id, None).unwrap();
+        assert!(engine.profile_proxies().unwrap().is_empty());
+        assert_eq!(outcomes(&engine, "profile.proxy").len(), 1);
+        assert_eq!(outcomes(&engine, "profile.proxy.remove").len(), 1);
     }
 
     fn quick() -> ConnectOptions {

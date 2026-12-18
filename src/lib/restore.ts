@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { SavedPlace, useStore } from "../store";
+import type { TermLaunch } from "./api";
 import { useSettings } from "./settings";
 
 // Reopen the servers that were open when Orbital closed (Settings → Starting
@@ -19,9 +20,34 @@ export function snapshot(): Saved {
   const places = st.order
     .map((id) => st.sessions[id])
     .filter((s) => s && !s.lost)
-    .map((s) => ({ profileId: s.profile.id, tab: s.tab, cwd: s.cwd, toolTabs: s.toolTabs }));
+    .map((s) => ({
+      profileId: s.profile.id, tab: s.tab, cwd: s.cwd, toolTabs: s.toolTabs,
+      terminals: s.terminals.slice(0, MAX_TERMINALS).map((t) => ({ cwd: t.cwd, root: t.root, launch: t.launch })),
+      files: s.files.slice(0, MAX_FILES).map((f) => f.path),
+      activeFile: s.activeFile,
+    }));
   const active = st.active ? st.sessions[st.active]?.profile.id ?? null : null;
   return { places, active };
+}
+
+const MAX_TERMINALS = 8;
+const MAX_FILES = 10;
+
+/** What a saved place may hold when read back: wrong types are dropped, lists are capped. Pure; tested. */
+export function cleanPlace(p: any): SavedPlace {
+  const launch = (l: any): TermLaunch | undefined =>
+    l?.kind === "shell" ? { kind: "shell" }
+      : l?.kind === "tmux" && typeof l.session === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(l.session) ? { kind: "tmux", session: l.session }
+      : undefined; // container shells aren't reopened: the container may be gone
+  const terminals = (Array.isArray(p.terminals) ? p.terminals : [])
+    .filter((t: any) => t && t.launch?.kind !== "container")
+    .slice(0, MAX_TERMINALS)
+    .map((t: any) => ({ cwd: typeof t.cwd === "string" ? t.cwd : null, root: t.root === true, launch: launch(t.launch) }));
+  const files = (Array.isArray(p.files) ? p.files : []).filter((f: unknown) => typeof f === "string" && f.startsWith("/")).slice(0, MAX_FILES);
+  return {
+    profileId: p.profileId, tab: p.tab, cwd: typeof p.cwd === "string" ? p.cwd : "", toolTabs: Array.isArray(p.toolTabs) ? p.toolTabs.filter((x: unknown) => typeof x === "string") : [],
+    terminals, files, activeFile: typeof p.activeFile === "string" ? p.activeFile : null,
+  };
 }
 
 export function readSaved(): Saved | null {
@@ -29,7 +55,7 @@ export function readSaved(): Saved | null {
     const v = JSON.parse(localStorage.getItem(KEY) ?? "null");
     if (!v || !Array.isArray(v.places)) return null;
     const places = v.places.filter((p: any) => p && typeof p.profileId === "string" && typeof p.tab === "string");
-    return { places, active: typeof v.active === "string" ? v.active : null };
+    return { places: places.map(cleanPlace), active: typeof v.active === "string" ? v.active : null };
   } catch {
     return null;
   }

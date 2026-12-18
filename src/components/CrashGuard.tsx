@@ -1,7 +1,8 @@
-import { Component, ErrorInfo, ReactNode } from "react";
+import { Component, ErrorInfo, ReactNode, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertTriangle, MessageSquare, RefreshCw, X } from "lucide-react";
-import { errorParts } from "../lib/crash";
+import { AlertTriangle, MessageSquare, RefreshCw, Send, X } from "lucide-react";
+import { api, asApiError } from "../lib/api";
+import { crashMessage, errorParts } from "../lib/crash";
 import { reportCrash } from "../lib/feedbackDraft";
 
 interface Props {
@@ -63,6 +64,7 @@ export class CrashGuard extends Component<Props, { crash: { error: unknown } | n
             </button>
           )}
         </div>
+        <SendCrashReport page={name} error={crash.error} />
         <CrashDetails error={crash.error} />
       </div>
     );
@@ -109,9 +111,53 @@ export class AppCrashGuard extends Component<{ children: ReactNode }, { crash: {
           <div className="crashed-actions">
             <button className="btn primary" onClick={() => window.location.reload()}><RefreshCw size={13} /> Reload this window</button>
           </div>
+          <SendCrashReport page="Orbital window" error={this.state.crash.error} />
           <CrashDetails error={this.state.crash.error} />
         </div>
       </div>
     );
   }
+}
+
+/**
+ * Sends the short crash report to the feedback server, only when the user clicks Send and
+ * after showing exactly what goes (the report text and the note they type). No contact
+ * details, no stack, no message that could carry data: see `crashMessage`.
+ */
+function SendCrashReport({ page, error }: { page: string; error: unknown }) {
+  const [available, setAvailable] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState("");
+  const [state, setState] = useState<"idle" | "sending" | "sent">("idle");
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => { api.feedbackAvailable().then(setAvailable).catch(() => setAvailable(false)); }, []);
+  if (!available) return null;
+  if (state === "sent") return <p className="faint">Report sent. Thank you.</p>;
+  if (!open) return <div className="crashed-actions"><button className="btn" onClick={() => setOpen(true)}><Send size={13} /> Send a report</button></div>;
+  const message = crashMessage(page, error, note);
+  const send = async () => {
+    setState("sending");
+    setProblem(null);
+    try {
+      await api.sendFeedback({ kind: "problem", about: `Crash: ${page}`, message, contact: "" });
+      setState("sent");
+    } catch (e) {
+      setProblem(asApiError(e).message);
+      setState("idle");
+    }
+  };
+  return (
+    <div className="crash-send">
+      <label>What were you doing? (optional)
+        <textarea className="input" rows={2} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
+      </label>
+      <p className="faint">This is everything that will be sent, with Orbital's version and your system. No server names, addresses or files.</p>
+      <pre className="output">{message}</pre>
+      {problem && <p className="error">{problem}</p>}
+      <div className="crashed-actions">
+        <button className="btn primary" disabled={state === "sending"} onClick={send}><Send size={13} /> {state === "sending" ? "Sending…" : "Send"}</button>
+        <button className="btn" onClick={() => setOpen(false)}>Cancel</button>
+      </div>
+    </div>
+  );
 }

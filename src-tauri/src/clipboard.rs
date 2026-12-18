@@ -23,6 +23,12 @@ pub fn text() -> Option<String> {
     arboard::Clipboard::new().ok()?.get_text().ok().filter(|t| !t.is_empty())
 }
 
+/// Puts text on the clipboard. The web view's own `navigator.clipboard.writeText` can be refused
+/// (focus, permission) without a word, most often in WebView2, so copying uses this first.
+pub fn set_text(text: &str) -> bool {
+    arboard::Clipboard::new().and_then(|mut c| c.set_text(text.to_owned())).is_ok()
+}
+
 pub fn read() -> ClipboardContents {
     let Ok(mut cb) = arboard::Clipboard::new() else {
         return ClipboardContents::default();

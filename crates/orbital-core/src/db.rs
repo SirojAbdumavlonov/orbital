@@ -254,6 +254,34 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (team_id, member_id, fingerprint)
     );
     "#,
+    // v15: tags on servers, several per server, next to the group.
+    r#"
+    CREATE TABLE IF NOT EXISTS profile_tags (
+        profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        tag TEXT NOT NULL,
+        PRIMARY KEY (profile_id, tag)
+    );
+    "#,
+    // v16: a proxy per server, and credentials shared by several servers (the secret is in the vault).
+    r#"
+    CREATE TABLE IF NOT EXISTS profile_proxy (
+        profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        host TEXT NOT NULL,
+        port INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS credentials (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE,
+        username TEXT NOT NULL,
+        auth_method TEXT NOT NULL,
+        key_path TEXT
+    );
+    CREATE TABLE IF NOT EXISTS profile_credential (
+        profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+        credential_id TEXT NOT NULL REFERENCES credentials(id) ON DELETE CASCADE
+    );
+    "#,
 ];
 
 impl Database {

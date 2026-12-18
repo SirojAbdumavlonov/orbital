@@ -14,6 +14,8 @@ import { openProfileWindow, openServerWindow } from "../lib/windows";
 import { Point, useTearOff } from "../lib/tearOff";
 import { openContextMenu, TearGhost } from "./ContextMenu";
 import { sshCommand } from "../lib/sshCommand";
+import { useTags, withTags } from "../lib/tags";
+import { TagFilter } from "./TagFilter";
 import { goTo, useStore } from "../store";
 import { useSessionHealth } from "../lib/health";
 
@@ -24,14 +26,16 @@ export function Sidebar() {
     for (const s of Object.values(sessions)) m[s.profile.id] = s.info.id;
     return m;
   }, [sessions]);
+  const tagsBy = useTags((x) => x.byProfile);
+  const chosenTags = useTags((x) => x.chosen);
   const groups = useMemo(() => {
     const g = new Map<string, Profile[]>();
-    for (const p of profiles) {
+    for (const p of withTags(profiles, tagsBy, chosenTags)) {
       const k = p.groupName?.trim() || "Servers";
       g.set(k, [...(g.get(k) ?? []), p]);
     }
     return [...g.entries()];
-  }, [profiles]);
+  }, [profiles, tagsBy, chosenTags]);
   const activeProfile = active ? sessions[active]?.profile.id : null;
   const theme = useResolvedTheme();
   const setPref = useSettings((x) => x.set);
@@ -55,6 +59,10 @@ export function Sidebar() {
     try { localStorage.setItem("orbital.foldedGroups", JSON.stringify(next)); } catch { /* private mode */ }
   };
   const tear = useTearOff(".sidebar-scroll", (id, at) => inWindow(id, at), "x");
+  const copyValue = (what: string, value: string) => {
+    void navigator.clipboard?.writeText(value).catch(() => {});
+    useStore.getState().toast({ kind: "success", title: `${what} copied`, body: value });
+  };
   const serverMenu = (e: React.MouseEvent, p: (typeof profiles)[number]) => {
     const sid = live[p.id];
     const cmd = sshCommand(p, profiles);
@@ -62,6 +70,8 @@ export function Sidebar() {
       { label: sid ? "Show" : "Connect", icon: sid ? Home : Plus, run: () => connect(p.id) },
       { label: "Open in new window", icon: AppWindow, run: () => inWindow(p.id) },
       "separator",
+      { label: "Copy host", icon: SquareTerminal, run: () => copyValue("Host", p.host) },
+      ...(p.username ? [{ label: "Copy username", icon: SquareTerminal, run: () => copyValue("Username", p.username) }] : []),
       ...(cmd ? [{ label: "Copy ssh command", icon: SquareTerminal, run: () => { void navigator.clipboard?.writeText(cmd).catch(() => {}); useStore.getState().toast({ kind: "success", title: "ssh command copied", body: cmd }); } }] : []),
       { label: "Edit…", icon: Pencil, run: () => setEditing(p) },
       ...(sid ? ["separator" as const, { label: "Disconnect", icon: Unplug, danger: true, run: () => disconnect(sid) }] : []),
@@ -90,8 +100,9 @@ export function Sidebar() {
           <Home size={15} /> Home
         </button>
       </div>
+      <TagFilter />
       <div className="sidebar-scroll">
-        {groups.length === 0 && <p className="faint" style={{ padding: "8px" }}>No servers yet.</p>}
+        {groups.length === 0 && <p className="faint" style={{ padding: "8px" }}>{profiles.length ? "No server has all the chosen tags." : "No servers yet."}</p>}
         {groups.map(([name, list]) => (
           <Animated key={name}>
             <button className={`group-name ${collapsed.includes(name) ? "folded" : ""}`} aria-expanded={!collapsed.includes(name)} onClick={() => fold(name)} title={collapsed.includes(name) ? "Show these servers" : "Fold this group"}>

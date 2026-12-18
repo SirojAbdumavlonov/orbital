@@ -205,3 +205,34 @@ async fn s3_files_and_buckets() {
         .await
         .expect("delete empty bucket");
 }
+
+/// A file over the single-request limit goes up in parts and arrives whole.
+#[tokio::test]
+async fn s3_large_file_goes_up_in_parts() {
+    let Some(port) = port("ORBITAL_IT_S3_PORT") else {
+        eprintln!("skipped: ORBITAL_IT_S3_PORT not set");
+        return;
+    };
+    let engine = engine();
+    let p = engine.create_profile(profile(Protocol::S3, port, None)).unwrap();
+    let s = engine.connect(&p.id, opts("secret")).await.expect("connect");
+    let bucket = "/orbital-it-big";
+    let _ = engine.remove(&s.id, bucket, true).await;
+    engine.mkdir(&s.id, bucket).await.expect("create bucket");
+    // 300 MB, mostly empty on disk: more than one 64 MB part and past the single-request limit.
+    let dir = tempfile::tempdir().unwrap();
+    let local = dir.path().join("big.bin");
+    let size = 300 * 1024 * 1024u64;
+    let f = std::fs::File::create(&local).unwrap();
+    f.set_len(size).unwrap();
+    let sent = engine
+        .upload(&s.id, &local, &format!("{bucket}/big.bin"))
+        .await
+        .expect("multipart upload");
+    assert_eq!(sent, size);
+    let listed = engine.list_dir(&s.id, bucket).await.unwrap();
+    let e = listed.iter().find(|e| e.name == "big.bin").expect("the object is there");
+    assert_eq!(e.size, size);
+    engine.remove(&s.id, &format!("{bucket}/big.bin"), false).await.unwrap();
+    engine.remove(&s.id, bucket, false).await.unwrap();
+}

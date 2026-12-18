@@ -11,6 +11,7 @@ import { AiSettings, api, asApiError } from "../lib/api";
 import { settingMatches, useSettingsSearch } from "../lib/settingsSearch";
 import { confirm, Modal } from "../components/ui";
 import { NotifyChannels } from "../components/NotifyChannels";
+import { SharedCredentials } from "../components/SharedCredentials";
 import { ACCENTS, codeFont, DEFAULT_THRESHOLDS, ThemePref, useResolvedTheme, useSettings } from "../lib/settings";
 import { bytes } from "../lib/format";
 import { useUpdates } from "../lib/updates";
@@ -303,6 +304,9 @@ export function SettingsView() {
           <Row title="Colour the command you type" hint="Commands, options and arguments get the terminal theme's colours. Only on screen; shells that colour their own line are left alone.">
             <input type="checkbox" className="switch" checked={st.terminalHighlight} onChange={(e) => st.set({ terminalHighlight: e.target.checked })} />
           </Row>
+          <Row title="Colour what commands print" hint="Errors and failures, warnings, IP addresses, links and times in a command's output get colours from the terminal theme. Only on screen: the text, copying and recordings are unchanged. Programs that colour their own output keep their colours, and full-screen programs like vim are left alone.">
+            <input type="checkbox" className="switch" checked={st.terminalOutputColours} onChange={(e) => st.set({ terminalOutputColours: e.target.checked })} />
+          </Row>
           <Row title="Record every new terminal" hint="Off unless you turn it on; each terminal also has its own record button. Saves what a terminal shows (never what you type) to a recording on this computer, to replay later under Terminal recordings. Passwords you type aren't shown by the server, so they aren't recorded; anything a command prints is.">
             <input type="checkbox" className="switch" checked={st.recordTerminals} onChange={(e) => st.set({ recordTerminals: e.target.checked })} />
           </Row>
@@ -336,6 +340,9 @@ export function SettingsView() {
           <Row title="Ask before closing with open terminals" hint="Quitting Orbital, or closing a window that doesn't stay open in the background, ends its terminals and whatever runs in them. Orbital asks first; terminals in tmux keep running and aren't counted.">
             <input type="checkbox" className="switch" checked={st.confirmClose} onChange={(e) => st.set({ confirmClose: e.target.checked })} />
           </Row>
+          <Row title="Ask before closing a tab" hint="Closing a tool tab (Docker, Nginx, …) asks first. Closing a terminal tab always asks while “Ask before closing with open terminals” is on, unless the terminal runs in tmux.">
+            <input type="checkbox" className="switch" checked={st.confirmTabClose} onChange={(e) => st.set({ confirmTabClose: e.target.checked })} />
+          </Row>
           <Row title="Open terminals in tmux" hint="New terminals run inside tmux (sessions orbital-1, orbital-2, …), so a long command keeps going when the connection drops, and opening a terminal again picks the session up. Needs tmux on the server; without it you get a normal shell.">
             <input type="checkbox" className="switch" checked={st.terminalTmux} onChange={(e) => st.set({ terminalTmux: e.target.checked })} />
           </Row>
@@ -350,8 +357,11 @@ export function SettingsView() {
           <Row title="Keep running when the window is closed" hint={isMac ? "Closing the window leaves Orbital running in the menu bar, with its connections, terminals, jobs and uptime checks. Quit from the menu bar icon or with ⌘Q." : isWindows ? "Closing the window leaves Orbital running in the notification area, with its connections, terminals, jobs and uptime checks. Right-click its icon to quit." : "Closing the window leaves Orbital running in the panel, with its connections, terminals, jobs and uptime checks. Quit from its icon. On a desktop without tray icons, closing quits."}>
             <input type="checkbox" className="switch" checked={st.keepRunning} onChange={(e) => st.set({ keepRunning: e.target.checked })} />
           </Row>
-          <Row title="Reopen the servers you had open" hint="At launch, Orbital connects again to the servers that were open when it closed, on the same tab and folder. Servers that need a password or a new host key are left for you to open.">
+          <Row title="Reopen the servers you had open" hint="At launch, Orbital connects again to the servers that were open when it closed, on the same tab and folder, with their tool tabs, open files and terminals (a plain shell starts again empty in its folder; one in tmux picks its session up). Servers that need a password or a new host key are left for you to open.">
             <input type="checkbox" className="switch" checked={st.restoreSession} onChange={(e) => st.set({ restoreSession: e.target.checked })} />
+          </Row>
+          <Row title="Connect in the background at launch" hint="A while after launch, Orbital may open a connection by itself to a server that has the alert script, to update it when Orbital has a newer one, and closes it again. Turn this off and no server is contacted until you open it (or reopen it with the switch above).">
+            <input type="checkbox" className="switch" checked={st.backgroundVisits} onChange={(e) => st.set({ backgroundVisits: e.target.checked })} />
           </Row>
           <Row title="Servers open on" hint="The tab a server shows when you connect to it. Servers reopened at launch go back to the tab they were on; storage connections (S3, FTP, WebDAV) always open on Files.">
             <div className="segmented">
@@ -453,6 +463,13 @@ export function SettingsView() {
               </Row>
             </>
           )}
+          <div className="setting setting-block">
+            <div className="setting-text">
+              <b>Shared credentials</b>
+              <small>One user name and password or key used by several servers. Change it once and every server that uses it follows. Pick one in Edit server.</small>
+            </div>
+            <SharedCredentials />
+          </div>
           <Row title="SSH config to import from" hint={st.sshConfigPath ? `Import from SSH config reads ${st.sshConfigPath}. Its Include lines still look in ~/.ssh.` : "Import from SSH config reads ~/.ssh/config and the files it includes. Choose another file in the import dialog."}>
             {st.sshConfigPath ? <button className="btn" onClick={() => st.set({ sshConfigPath: "" })}>Use ~/.ssh/config</button> : <button className="btn" onClick={() => useStore.getState().setImportingSsh(true)}>Import…</button>}
           </Row>

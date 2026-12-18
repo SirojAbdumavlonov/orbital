@@ -1472,6 +1472,31 @@ function progressChannel(onProgress?: OnProgress) {
   return ch;
 }
 
+export interface ProxyConfig {
+  kind: "socks5" | "http";
+  host: string;
+  port: number;
+}
+
+export interface SharedCredential {
+  id: string;
+  name: string;
+  username: string;
+  authMethod: "password" | "key";
+  keyPath: string | null;
+  servers: string[];
+  hasSecret: boolean;
+}
+
+export interface SharedCredentialInput {
+  id?: string;
+  name: string;
+  username: string;
+  authMethod: "password" | "key";
+  keyPath?: string | null;
+  secret?: string | null;
+}
+
 export const api = {
   /** Files and folders whose names contain `query`, below `dir` (skips .git and node_modules). */
   findFiles: (sessionId: string, dir: string, query: string) => invoke<FindReport>("find_files", { sessionId, dir, query }),
@@ -1544,6 +1569,17 @@ export const api = {
   /** A system notification (for jobs that finish while Orbital is in the background). */
   notify: (title: string, body: string) => invoke<void>("notify", { title, body }),
   listProfiles: () => invoke<Profile[]>("list_profiles"),
+  /** Every server's tags, by profile id. */
+  profileTags: () => invoke<Record<string, string[]>>("profile_tags"),
+  setProfileTags: (id: string, tags: string[]) => invoke<string[]>("set_profile_tags", { id, tags }),
+  profileProxies: () => invoke<Record<string, ProxyConfig>>("profile_proxies"),
+  setProfileProxy: (id: string, proxy: ProxyConfig | null) => invoke<ProxyConfig | null>("set_profile_proxy", { id, proxy }),
+  credentials: () => invoke<SharedCredential[]>("credentials"),
+  saveCredential: (input: SharedCredentialInput) => invoke<SharedCredential>("save_credential", { input }),
+  deleteCredential: (id: string) => invoke<void>("delete_credential", { id }),
+  credentialLinks: () => invoke<Record<string, string>>("credential_links"),
+  useCredential: (profileId: string, credentialId: string | null) =>
+    invoke<void>("use_credential", { profileId, credentialId }),
   createProfile: (input: ProfileInput) => invoke<Profile>("create_profile", { input }),
   updateProfile: (id: string, input: ProfileInput) => invoke<Profile>("update_profile", { id, input }),
   deleteProfile: (id: string) => invoke<void>("delete_profile", { id }),
@@ -1627,6 +1663,7 @@ export const api = {
     invoke<void>("copy_within", { sessionId, from, to, progress: progressChannel(onProgress) }),
   /** What this computer's clipboard holds: copied files, text, or an image saved as a temporary PNG. */
   clipboardText: () => invoke<string | null>("clipboard_text"),
+  clipboardWrite: (text: string) => invoke<boolean>("clipboard_write", { text }),
   clipboardRead: () => invoke<{ files: string[]; text: string | null; image: string | null; native: boolean }>("clipboard_read"),
 
   /** Copy a file or folder from one connected server to another (streamed through this computer). */

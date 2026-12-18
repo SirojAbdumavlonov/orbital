@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { create } from "zustand";
 import { api, ApiError, asApiError } from "./api";
 import { runJob } from "./jobs";
+import { useSettings } from "./settings";
 import { useWatched, watchedChannel } from "./serverWatch";
 import { compareVersions } from "./whatsNew";
 import { isSsh, useStore } from "../store";
@@ -284,7 +285,7 @@ export function useWatcherUpdateJobs() {
   useEffect(() => {
     if (!profilesLoaded) return;
     // After the open servers came back (they're updated on the way), the others.
-    const t = window.setTimeout(() => void visitOthers(), 15000);
+    const t = window.setTimeout(() => { if (useSettings.getState().backgroundVisits) void visitOthers(); }, 15000);
     return () => clearTimeout(t);
   }, [profilesLoaded]);
 }
