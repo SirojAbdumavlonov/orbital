@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 3.4.0 (2026-12-18)
+
 - **Proxy for a server**: Edit server → Proxy reaches a server through a SOCKS5 or HTTP CONNECT proxy, for networks that only let SSH out that way. The proxy takes no sign-in yet; a failure names the proxy, not the server.
 - **Shared credentials**: Settings → Security keeps named sign-ins (user name and password or key file) that several servers use. Pick one in Edit server, change it once and every server follows; a server edited to another account leaves it.
 - **Tags and proxies in exports**: an export file now carries each server's tags and proxy (no secrets), and an import restores them for the servers it adds, leaving existing ones as they are.
