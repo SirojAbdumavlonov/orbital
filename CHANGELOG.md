@@ -4,6 +4,7 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **Windows build checks**: two tests that run Linux server scripts now run on macOS and Linux only, so the Windows checks pass again. Nothing changes in the app.
 ## 3.4.1 (2026-12-18)
 
 - **AI agents through MCP**: Settings → AI agents lets Claude Code, Codex or Cursor look at servers you open to them (status, services, logs, containers, disks, configs, why a website is down) and propose changes. Every change waits for your Approve with the exact text or command, a config edit is tested and rolled back if it fails, and everything the agent does is in Activity under its name. A usage guide next to the connect command shows what to ask and what each tool does.
