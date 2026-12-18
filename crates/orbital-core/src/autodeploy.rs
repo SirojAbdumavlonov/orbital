@@ -255,6 +255,7 @@ pub fn parse_status(out: &str) -> AutoDeploy {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::path::Path;
     use std::process::Command;
 
@@ -272,6 +273,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn git(dir: &Path, args: &[&str]) {
         let o = Command::new("git")
             .args([
