@@ -53,6 +53,8 @@ import { useExplain } from "./lib/explain";
 import { lazyView } from "./lib/lazyView";
 import { ToolHint } from "./components/ToolHint";
 import { TourOverlay } from "./components/TourOverlay";
+import { useAgentRequestWatch } from "./lib/agentAccess";
+import { AgentApproval } from "./components/AgentApproval";
 import { useTour } from "./lib/tour";
 import { CrashGuard } from "./components/CrashGuard";
 import { useGuideTracking } from "./lib/guide";
@@ -317,6 +319,7 @@ function MainWindowJobs() {
   useStatsPings();
   useWhatsNewAnnounce();
   useUptimeAlerts();
+  useAgentRequestWatch();
   useHistoryMigration();
   useGuideTracking();
   useWatchSync();
@@ -426,6 +429,7 @@ export default function App() {
     </div>
     {/* Outside the grid: these draw floating layers, not columns. */}
     {isMainWindow && <MainWindowJobs />}
+    {isMainWindow && <CrashGuard name="AI agent approval" layer><AgentApproval /></CrashGuard>}
     <CrashGuard name="Messages" layer><Toasts /></CrashGuard>
     <CrashGuard name="Search (⌘K)" layer><CommandMenu /></CrashGuard>
     <CrashGuard name="Right-click menu" layer><ContextMenuHost /></CrashGuard>

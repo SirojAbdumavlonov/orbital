@@ -2241,3 +2241,19 @@ body.file-dragging { user-select: none; cursor: grabbing; }
 .hl-rules { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
 .hl-rule { display: grid; grid-template-columns: 150px 1fr auto; gap: 6px; }
 .hl-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* AI agent access */
+.agent-connect { display: flex; flex-direction: column; gap: 8px; margin: 0 0 14px; padding: 0 2px; }
+.agent-connect pre { white-space: pre-wrap; word-break: break-all; max-height: none; }
+.agent-connect-foot { display: flex; gap: 8px; justify-content: flex-end; }
+.settings-sub { margin: 16px 0 8px; font-size: 13px; color: var(--ink-2); font-weight: 600; }
+.agent-ask { display: flex; flex-direction: column; gap: 12px; }
+.agent-ask-what { margin: 0; font-size: 15px; }
+.agent-ask-why { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; background: var(--slate-2); border: 1px solid var(--slate-4); border-radius: var(--radius-s); }
+.agent-ask-why small { color: var(--ink-3); }
+.agent-usage { display: flex; flex-direction: column; gap: 4px; padding: 0 2px 12px; }
+.agent-steps, .agent-prompts { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--ink-2); }
+.agent-tools { margin: 0; display: grid; gap: 6px; }
+.agent-tools dt { font-size: 12px; color: var(--ink-1); }
+.agent-tools dd { margin: 0; font-size: 12px; color: var(--ink-3); }
+.agent-asks { color: var(--amber-text, var(--ink-2)); }

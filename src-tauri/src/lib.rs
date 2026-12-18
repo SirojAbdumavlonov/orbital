@@ -136,6 +136,37 @@ fn start_uptime(app: tauri::AppHandle, engine: &Arc<Engine>) {
     tauri::async_runtime::spawn(engine.clone().run_uptime());
 }
 
+/// The door for AI agents, if the user left it on. A change an agent proposes brings
+/// the window forward and sends a notification, since the agent waits for the answer.
+fn start_agent_access(app: tauri::AppHandle, engine: &Arc<Engine>) {
+    use tauri_plugin_notification::NotificationExt;
+    let known = std::sync::Mutex::new(std::collections::HashSet::<String>::new());
+    engine.set_agent_request_listener(move |list| {
+        let fresh: Vec<_> = {
+            let mut known = known.lock().unwrap_or_else(|p| p.into_inner());
+            let fresh = list.iter().filter(|r| !known.contains(&r.id)).cloned().collect();
+            *known = list.iter().map(|r| r.id.clone()).collect();
+            fresh
+        };
+        if let Some(r) = fresh.first() {
+            tray::show_main(&app);
+            let _ = app
+                .notification()
+                .builder()
+                .title(format!("{} wants to change {}", r.agent, r.server))
+                .body(r.reason.clone())
+                .show();
+        }
+        let watch = app.state::<commands::AgentWatch>();
+        let ch = watch.0.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        if let Some(ch) = ch {
+            let _ = ch.send(list);
+        }
+    });
+    let engine = engine.clone();
+    tauri::async_runtime::spawn(async move { engine.start_agent_access().await });
+}
+
 /// Outside an .app bundle (`npm run tauri dev`), macOS has no icon for the
 /// process and shows a blank document in the Dock, ⌘Tab and Mission Control.
 /// Give it Orbital's icon. A bundled app already has it from icon.icns.
@@ -205,6 +236,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .manage(commands::UptimeWatch::default())
+        .manage(commands::AgentWatch::default())
         .manage(tray::TrayState::default())
         .manage(lock::LockState::default())
         .on_menu_event(|app, event| tray::menu_event(app, event.id().as_ref()))
@@ -238,6 +270,7 @@ pub fn run() {
             let engine = Engine::new(Arc::new(db), secrets);
             let engine = Arc::new(engine);
             start_uptime(app.handle().clone(), &engine);
+            start_agent_access(app.handle().clone(), &engine);
             app.manage(engine);
             lock::start_watch(app.handle().clone());
             #[cfg(target_os = "macos")]
@@ -264,6 +297,11 @@ pub fn run() {
             commands::delete_credential,
             commands::credential_links,
             commands::use_credential,
+            commands::agent_access_watch,
+            commands::agent_access_state,
+            commands::set_agent_access,
+            commands::set_agent_level,
+            commands::answer_agent_request,
             commands::create_profile,
             commands::update_profile,
             commands::delete_profile,

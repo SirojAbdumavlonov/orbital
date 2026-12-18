@@ -291,6 +291,8 @@ mod tests {
         assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
     }
 
+    // The scripts are for Linux servers: they need a POSIX shell, tar and git paths.
+    #[cfg(unix)]
     #[test]
     fn a_push_is_deployed_and_a_broken_one_is_rolled_back() {
         let tmp = tempfile::tempdir().unwrap();

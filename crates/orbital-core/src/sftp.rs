@@ -812,6 +812,12 @@ impl SshSession {
     async fn upload_metered(&self, local: &std::path::Path, remote: &str, meter: &mut Meter) -> Result<u64> {
         validate_path(remote)?;
         let mut src = tokio::fs::File::open(local).await?;
+        let meta = src.metadata().await?;
+        // A big file goes to a part file beside the target and is renamed when whole, so a
+        // failed upload never leaves half a file under the real name and can be continued.
+        if meta.len() >= RESUME_MIN {
+            return self.upload_resumable(src, &meta, remote, meter).await;
+        }
         let mut dst = self
             .sftp()
             .await?
@@ -833,6 +839,79 @@ impl SshSession {
         meter.file_done(remote);
         Ok(total)
     }
+
+    async fn upload_resumable(&self, mut src: tokio::fs::File, meta: &std::fs::Metadata, remote: &str, meter: &mut Meter) -> Result<u64> {
+        use tokio::io::AsyncSeekExt;
+        let size = meta.len();
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_secs());
+        let part = upload_part_path(remote, mtime, size);
+        validate_path(&part)?;
+        let sftp = self.sftp().await?;
+        let have = sftp.metadata(&part).await.ok().and_then(|m| m.size).unwrap_or(0);
+        let resume = have > 0 && have <= size;
+        if resume {
+            crate::progress::step(format!("Continuing from {have} bytes of the earlier try …"));
+            meter.add(have, remote);
+            src.seek(std::io::SeekFrom::Start(have)).await?;
+        }
+        let flags = if resume {
+            OpenFlags::WRITE | OpenFlags::CREATE
+        } else {
+            OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::TRUNCATE
+        };
+        let mut dst = sftp.open_with_flags(&part, flags).await?;
+        if resume {
+            dst.seek(std::io::SeekFrom::Start(have)).await?;
+        }
+        let mut buf = vec![0u8; 256 * 1024];
+        let mut total = have.min(size);
+        loop {
+            let n = src.read(&mut buf).await?;
+            if n == 0 {
+                break;
+            }
+            crate::progress::check()?;
+            dst.write_all(&buf[..n]).await?;
+            total += n as u64;
+            meter.add(n as u64, remote);
+        }
+        dst.shutdown().await?;
+        drop(dst);
+        let there = sftp.metadata(&part).await?.size.unwrap_or(0);
+        if there != size || total != size {
+            return Err(Error::Remote {
+                code: 1,
+                stderr: format!("the upload stopped at {there} of {size} bytes; try again to continue it"),
+            });
+        }
+        // The new file takes the old one's permissions, as an overwrite in place would keep them.
+        let old = sftp.metadata(remote).await.ok();
+        if old.is_some() {
+            if sftp.rename(&part, remote).await.is_err() {
+                // Some servers refuse to rename over a file.
+                sftp.remove_file(remote).await?;
+                sftp.rename(&part, remote).await?;
+            }
+            set_mode(&sftp, remote, old.and_then(|m| m.permissions)).await;
+        } else {
+            sftp.rename(&part, remote).await?;
+        }
+        meter.file_done(remote);
+        Ok(size)
+    }
+}
+
+/// Files this big or bigger are uploaded in a way that can be continued.
+const RESUME_MIN: u64 = 64 * 1024 * 1024;
+
+/// Where an upload waits until it is whole: beside the target, named after the local
+/// file's time and size, so a changed file never continues an old part.
+pub fn upload_part_path(remote: &str, mtime: u64, size: u64) -> String {
+    format!("{remote}.orbital-part-{mtime}-{size}")
 }
 
 /// Create `path` as a directory unless it already is one.
@@ -943,6 +1022,18 @@ mod tests {
         assert_eq!(p.to_str().unwrap(), "/Users/me/big.iso.orbital-part-1700000000-4096");
         // Another time or size is another part: a changed file never continues an old one.
         assert_ne!(p, super::part_path(std::path::Path::new("/Users/me/big.iso"), 1_700_000_001, 4096));
+    }
+
+    #[test]
+    fn an_upload_part_is_named_after_the_local_file() {
+        assert_eq!(
+            super::upload_part_path("/srv/a.iso", 1_700_000_000, 99),
+            "/srv/a.iso.orbital-part-1700000000-99"
+        );
+        assert_ne!(
+            super::upload_part_path("/srv/a.iso", 1, 99),
+            super::upload_part_path("/srv/a.iso", 2, 99)
+        );
     }
 
     #[test]

@@ -3822,6 +3822,7 @@ name = "orbital-core"
 version = "3.4.0"
 dependencies = [
  "argon2",
+ "axum",
  "base64 0.22.1",
  "block2",
  "chacha20poly1305",

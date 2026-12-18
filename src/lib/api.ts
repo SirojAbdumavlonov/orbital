@@ -379,10 +379,19 @@ export interface ContainerStats {
 
 export type ContainerAction = "start" | "stop" | "restart" | "pause" | "unpause" | "remove" | "forceRemove";
 
-export type AuditCategory = "connection" | "file" | "config" | "service" | "docker" | "terminal" | "command" | "security" | "dns" | "team" | "uptime" | "notify";
+export type AuditCategory = "connection" | "file" | "config" | "service" | "docker" | "terminal" | "command" | "security" | "dns" | "team" | "uptime" | "notify" | "agent";
 
 export type TeamRole = "viewer" | "member" | "admin" | "owner";
 export interface TeamSshKey { fingerprint: string; algorithm: string; onThisComputer: boolean }
+export type AgentLevel = "off" | "look" | "propose";
+export interface AgentAccessState { enabled: boolean; running: boolean; error: string | null; port: number; token: string | null; levels: Record<string, AgentLevel> }
+/** A change an AI agent wants to make and is waiting for an answer on. */
+export interface AgentRequest {
+  id: string; agent: string; server: string;
+  kind: "restartService" | "reloadService" | "restartContainer" | "editConfig" | "runCommand";
+  target: string; reason: string; command: string | null; sudo: boolean; oldText: string | null; newText: string | null; expiresAt: number;
+}
+
 export interface CompareSection { id: string; title: string; same: number; rows: { name: string; left: string | null; right: string | null }[] }
 export interface Diagnosis {
   host: string; up: boolean; answer: string;
@@ -1578,6 +1587,15 @@ export const api = {
   saveCredential: (input: SharedCredentialInput) => invoke<SharedCredential>("save_credential", { input }),
   deleteCredential: (id: string) => invoke<void>("delete_credential", { id }),
   credentialLinks: () => invoke<Record<string, string>>("credential_links"),
+  agentAccessWatch: (onEvent: (r: AgentRequest[]) => void) => {
+    const ch = new Channel<AgentRequest[]>();
+    ch.onmessage = onEvent;
+    return invoke<void>("agent_access_watch", { onEvent: ch });
+  },
+  agentAccessState: () => invoke<AgentAccessState>("agent_access_state"),
+  setAgentAccess: (enabled: boolean) => invoke<AgentAccessState>("set_agent_access", { enabled }),
+  setAgentLevel: (profileId: string, level: AgentLevel) => invoke<AgentAccessState>("set_agent_level", { profileId, level }),
+  answerAgentRequest: (id: string, approve: boolean) => invoke<boolean>("answer_agent_request", { id, approve }),
   useCredential: (profileId: string, credentialId: string | null) =>
     invoke<void>("use_credential", { profileId, credentialId }),
   createProfile: (input: ProfileInput) => invoke<Profile>("create_profile", { input }),

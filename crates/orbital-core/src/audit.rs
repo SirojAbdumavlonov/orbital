@@ -30,6 +30,8 @@ pub enum Category {
     Team,
     /// Alerts sent elsewhere (Telegram, email, the AI agent) and their channels.
     Notify,
+    /// AI agents working through Orbital: what they read, asked for and were refused.
+    Agent,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -116,6 +118,11 @@ fn enum_str<T: Serialize>(v: &T) -> String {
         .unwrap_or_default()
 }
 
+tokio::task_local! {
+    /// Set while a call made for an AI agent runs, so its events name the agent.
+    pub static ACTOR: String;
+}
+
 /// The local user performing the action (shown as "actor").
 pub fn local_actor() -> String {
     std::env::var("USER")
@@ -163,7 +170,7 @@ pub fn record(db: &Database, ev: NewEvent) -> Result<AuditEvent> {
         ts: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
         profile_id: ev.profile_id,
         server: ev.server,
-        actor: local_actor(),
+        actor: ACTOR.try_with(|a| a.clone()).unwrap_or_else(|_| local_actor()),
         category: ev.category.unwrap_or(Category::Command),
         action: ev.action,
         target: ev.target,

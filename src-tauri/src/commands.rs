@@ -2610,3 +2610,39 @@ pub async fn remove_host_entry(engine: Eng<'_>, session_id: String, line: String
 pub async fn boot_time(engine: Eng<'_>, session_id: String) -> R<orbital_core::system::BootTime> {
     engine.boot_time(&session_id).await
 }
+
+// ---------- AI agent access ----------
+
+/// The page's channel for changes agents wait to make; replaced when the page reloads.
+#[derive(Default)]
+pub struct AgentWatch(pub std::sync::Mutex<Option<Channel<Vec<orbital_core::engine::AgentRequest>>>>);
+
+#[tauri::command]
+pub fn agent_access_watch(watch: State<'_, AgentWatch>, engine: Eng<'_>, on_event: Channel<Vec<orbital_core::engine::AgentRequest>>) {
+    let _ = on_event.send(engine.agent_requests());
+    *watch.0.lock().unwrap_or_else(|p| p.into_inner()) = Some(on_event);
+}
+
+#[tauri::command]
+pub fn agent_access_state(engine: Eng<'_>) -> orbital_core::engine::AgentAccessState {
+    engine.agent_access_state()
+}
+
+#[tauri::command]
+pub async fn set_agent_access(engine: Eng<'_>, enabled: bool) -> R<orbital_core::engine::AgentAccessState> {
+    engine.set_agent_access(enabled).await
+}
+
+#[tauri::command]
+pub fn set_agent_level(
+    engine: Eng<'_>,
+    profile_id: String,
+    level: orbital_core::agent_access::Level,
+) -> R<orbital_core::engine::AgentAccessState> {
+    engine.set_agent_level(&profile_id, level)
+}
+
+#[tauri::command]
+pub fn answer_agent_request(engine: Eng<'_>, id: String, approve: bool) -> bool {
+    engine.answer_agent_request(&id, approve)
+}

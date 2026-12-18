@@ -302,6 +302,24 @@ const demoSudo = [
 ];
 let statsState = { available: true, enabled: null as boolean | null, details: false, name: "" };
 
+let agentOn = false;
+let agentLevels: Record<string, string> = {};
+let agentWaiting: any[] = [];
+let agentCh: any = null;
+const agentState = () => ({ enabled: agentOn, running: agentOn, error: null, port: 47391, token: agentOn ? "orb_demo0000000000000000000000000000" : null, levels: agentLevels });
+function agentPropose() {
+  const edit = localStorage.getItem("orbital.demoAgent") === "edit";
+  agentWaiting = [{
+    id: `ag${Date.now()}`, agent: "Claude Code", server: "web-01", kind: edit ? "editConfig" : "restartService",
+    target: edit ? "/etc/nginx/sites-available/shop.example.com" : "nginx.service",
+    reason: edit ? "The site returns 502: nginx sends requests to port 3000 but the app listens on 3001." : "nginx stopped after the last deploy and the site is down.",
+    command: null, sudo: false,
+    oldText: edit ? "proxy_pass http://127.0.0.1:3000;" : null, newText: edit ? "proxy_pass http://127.0.0.1:3001;" : null,
+    expiresAt: Date.now() + 120_000,
+  }];
+  agentCh?.onmessage(agentWaiting);
+}
+
 const demoInstalled = new Set<string>();
 let defaultSiteOff = false;
 /** Demo Compose stacks. */
@@ -1057,6 +1075,22 @@ export function install() {
       throw { kind: "NotConnected", message: "the connection to this server was lost (the Mac slept, the network changed or the server restarted); reconnect and try again", data: null };
     if (cmd === "connect") for (const sid of [...dropped]) if (sid.startsWith("s-" + args.profileId)) dropped.delete(sid);
     switch (cmd) {
+      case "agent_access_watch": {
+        agentCh = args.onEvent;
+        agentCh.onmessage(agentWaiting);
+        // orbital.demoAgent=ask: an agent proposes a fix a few seconds after launch.
+        if (localStorage.getItem("orbital.demoAgent") && !agentWaiting.length) setTimeout(() => agentPropose(), 3_000);
+        return null;
+      }
+      case "agent_access_state": return agentState();
+      case "set_agent_access": agentOn = args.enabled; return agentState();
+      case "set_agent_level": if (args.level === "off") delete agentLevels[args.profileId]; else agentLevels[args.profileId] = args.level; return agentState();
+      case "answer_agent_request": {
+        const found = agentWaiting.some((r) => r.id === args.id);
+        agentWaiting = agentWaiting.filter((r) => r.id !== args.id);
+        agentCh?.onmessage(agentWaiting);
+        return found;
+      }
       case "profile_proxies": return demoProxies;
       case "set_profile_proxy": { if (args.proxy) demoProxies[args.id] = args.proxy; else delete demoProxies[args.id]; return args.proxy ?? null; }
       case "credentials": return demoCreds;

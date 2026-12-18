@@ -5144,3 +5144,230 @@ async fn a_server_is_reached_through_a_proxy_and_a_shared_credential() {
     assert!(format!("{err:?}").contains("proxy"), "{err:?}");
     engine.set_profile_proxy(&p.id, None).unwrap();
 }
+
+#[tokio::test]
+async fn a_big_upload_continues_an_earlier_part_and_keeps_permissions() {
+    let Some(e) = env() else { return };
+    if std::env::var("ORBITAL_IT_NO_PASSWORD").is_ok() {
+        return;
+    }
+    let engine = engine();
+    let p = engine.create_profile(profile(&e, AuthMethod::Password, None)).unwrap();
+    let s = connect(&engine, &p.id, Some(e.pass.clone())).await;
+    let sh = |c: String| {
+        let engine = &engine;
+        let sid = s.id.clone();
+        async move { engine.run_command(&sid, &c, false).await.unwrap().stdout }
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let local = dir.path().join("big.bin");
+    let size = 70 * 1024 * 1024u64;
+    std::fs::File::create(&local).unwrap().set_len(size).unwrap();
+    let mtime = std::fs::metadata(&local)
+        .unwrap()
+        .modified()
+        .unwrap()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let remote = "/tmp/orbital-it-big.bin";
+    let part = orbital_core::sftp::upload_part_path(remote, mtime, size);
+    sh(format!("rm -f {remote} {part}; echo old > {remote}; chmod 600 {remote}")).await;
+    // An earlier try left the first 10 MB behind (marked with 'A', which the local file doesn't hold).
+    sh(format!("head -c 10485760 /dev/zero | tr '\\0' 'A' > {part}")).await;
+    let sent = engine.upload(&s.id, &local, remote).await.expect("upload");
+    assert_eq!(sent, size);
+    assert_eq!(sh(format!("stat -c %s {remote}")).await.trim(), size.to_string());
+    assert_eq!(sh(format!("head -c 1 {remote}")).await, "A", "it continued the earlier part");
+    assert_eq!(
+        sh(format!("stat -c %a {remote}")).await.trim(),
+        "600",
+        "the old file's permissions stay"
+    );
+    assert_eq!(sh(format!("ls {part} 2>/dev/null | wc -l")).await.trim(), "0", "no part is left");
+    // A part of another file (another size) is never continued.
+    let other = orbital_core::sftp::upload_part_path(remote, mtime, size + 1);
+    sh(format!("echo junk > {other}")).await;
+    engine.upload(&s.id, &local, remote).await.expect("upload again");
+    assert_eq!(sh(format!("head -c 1 {remote} | od -An -tx1")).await.trim(), "00");
+    sh(format!("rm -f {remote} {other}")).await;
+}
+
+/// An AI agent's way in: closed until the user opens a server up, read-only at
+/// "look", changes only after the user's Approve, files resolved on the server,
+/// and everything in the audit log under the agent's name. Opt in with
+/// ORBITAL_IT_NGINX=1 (writes a file under /etc/nginx/conf.d).
+#[tokio::test]
+async fn agent_access_looks_asks_and_is_audited() {
+    use orbital_core::agent_access::Level;
+    use serde_json::{json, Value};
+    let Some(e) = env() else { return };
+    if std::env::var("ORBITAL_IT_NGINX").is_err() || std::env::var("ORBITAL_IT_NO_PASSWORD").is_ok() {
+        eprintln!("skipped: set ORBITAL_IT_NGINX=1 on a disposable machine with nginx");
+        return;
+    }
+    let engine = Arc::new(engine());
+    let s = sudo_session(&engine, &e).await;
+    let file = "/etc/nginx/conf.d/orbital-agent-test.conf";
+    // Outside every include, so the link can't upset nginx -t.
+    let link = "/etc/nginx/orbital-agent-link.conf";
+    let mark = "/tmp/orbital-agent-ran";
+    let prepare = format!(
+        "rm -f /etc/nginx/conf.d/orbital-agent-link.conf; printf '# marker one\\n' > {file}; ln -sf /etc/shadow {link}; rm -f {mark}"
+    );
+    engine.run_command(&s.id, &prepare, true).await.unwrap();
+
+    engine.set_agent_access_port(0);
+    let st = engine.set_agent_access(true).await.unwrap();
+    let (url, token) = (format!("http://127.0.0.1:{}/mcp/claude-code", st.port), st.token.clone().unwrap());
+    let call = |name: &'static str, args: Value| {
+        let (url, token) = (url.clone(), token.clone());
+        async move {
+            let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": args } });
+            let sent = reqwest::Client::new()
+                .post(url)
+                .bearer_auth(token)
+                .body(body.to_string())
+                .send()
+                .await
+                .unwrap();
+            let r: Value = serde_json::from_str(&sent.text().await.unwrap()).unwrap();
+            (
+                r["result"]["content"][0]["text"].as_str().unwrap_or_default().to_string(),
+                r["result"]["isError"].as_bool().unwrap_or(true),
+            )
+        }
+    };
+    let waiting = || async {
+        for _ in 0..200 {
+            if let Some(r) = engine.agent_requests().into_iter().next() {
+                return r;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the agent's request never showed up")
+    };
+    let server = "it";
+
+    // Closed until the user opens the server up.
+    let (text, err) = call("server_status", json!({ "server": server })).await;
+    assert!(err && text.contains("no server called it"), "{text}");
+    engine.set_agent_level(&s.profile_id, Level::Look).unwrap();
+    let (text, err) = call("list_servers", json!({})).await;
+    assert!(!err && text.contains("look only"), "{text}");
+
+    // Looking works; changing doesn't, and nothing is asked.
+    let (text, err) = call("server_status", json!({ "server": server })).await;
+    assert!(!err && text.contains("memory") || text.contains("mem"), "{text}");
+    let (text, err) = call("list_services", json!({ "server": server, "filter": "ssh" })).await;
+    assert!(!err && text.contains("ssh"), "{text}");
+    let (text, err) = call(
+        "restart_service",
+        json!({ "server": server, "unit": "nginx.service", "reason": "x" }),
+    )
+    .await;
+    assert!(err && text.contains("only lets agents look"), "{text}");
+    assert!(engine.agent_requests().is_empty());
+
+    // Files: only web server configs, checked again where a link leads.
+    let (text, err) = call("read_config", json!({ "server": server, "path": file })).await;
+    assert!(!err && text.contains("marker one"), "{text}");
+    for bad in ["/etc/shadow", "/etc/nginx/../shadow", link] {
+        let (text, err) = call("read_config", json!({ "server": server, "path": bad })).await;
+        assert!(err, "{bad} must be refused: {text}");
+    }
+
+    // A change waits for Approve, and shows exactly what will happen.
+    engine.set_agent_level(&s.profile_id, Level::Propose).unwrap();
+    let edit = json!({ "server": server, "path": file, "old_text": "marker one", "new_text": "marker two", "reason": "test" });
+    let asking = tokio::spawn(call("edit_config", edit.clone()));
+    let req = waiting().await;
+    assert_eq!((req.kind.as_str(), req.agent.as_str()), ("editConfig", "Claude Code"));
+    assert_eq!(req.old_text.as_deref(), Some("marker one"));
+    let before = engine.read_file(&s.id, file).await.unwrap().content;
+    assert!(before.contains("marker one"), "nothing is written before Approve");
+    assert!(engine.answer_agent_request(&req.id, false));
+    let (text, err) = asking.await.unwrap();
+    assert!(err && text.contains("refused"), "{text}");
+    assert!(engine.read_file(&s.id, file).await.unwrap().content.contains("marker one"));
+
+    let asking = tokio::spawn(call("edit_config", edit));
+    let req = waiting().await;
+    assert!(engine.answer_agent_request(&req.id, true));
+    let (text, err) = asking.await.unwrap();
+    assert!(!err && text.contains("Approved and saved"), "{text}");
+    assert!(engine.read_file(&s.id, file).await.unwrap().content.contains("marker two"));
+
+    // A text that doesn't occur once is refused before the user is bothered.
+    let (text, err) = call(
+        "edit_config",
+        json!({ "server": server, "path": file, "old_text": "nope", "new_text": "x", "reason": "t" }),
+    )
+    .await;
+    assert!(err && text.contains("isn't in the file"), "{text}");
+    assert!(engine.agent_requests().is_empty());
+
+    // A command runs only after Approve, as shown.
+    let cmd = json!({ "server": server, "command": format!("touch {mark}"), "reason": "test" });
+    let asking = tokio::spawn(call("run_command", cmd.clone()));
+    let req = waiting().await;
+    assert_eq!(req.command.as_deref(), Some(format!("touch {mark}").as_str()));
+    engine.answer_agent_request(&req.id, false);
+    assert!(asking.await.unwrap().0.contains("refused"));
+    let (gone, _) = engine
+        .session(&s.id)
+        .await
+        .unwrap()
+        .exec_inspect(&format!("test -e {mark}"))
+        .await
+        .unwrap();
+    assert!(!gone.ok(), "a refused command must not run");
+    let asking = tokio::spawn(call("run_command", cmd));
+    let req = waiting().await;
+    engine.answer_agent_request(&req.id, true);
+    let (text, err) = asking.await.unwrap();
+    assert!(!err && text.contains("Exit code 0"), "{text}");
+    let (ran, _) = engine
+        .session(&s.id)
+        .await
+        .unwrap()
+        .exec_inspect(&format!("test -e {mark}"))
+        .await
+        .unwrap();
+    assert!(ran.ok());
+
+    // Everything is in the log, by the agent's name; the change names who approved.
+    let rows = engine
+        .audit_query(&AuditFilter {
+            limit: Some(500),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(rows.iter().any(|r| r.category == Category::Agent && r.action == "agent.approved"));
+    assert!(rows
+        .iter()
+        .any(|r| r.category == Category::Agent && r.action == "agent.refused" && r.outcome == Outcome::Denied));
+    let write = rows
+        .iter()
+        .find(|r| r.action == "config.write" && r.target.as_deref() == Some(file))
+        .expect("the save is logged");
+    assert!(write.actor.starts_with("Claude Code (AI agent), approved by "), "{}", write.actor);
+    let looked = rows.iter().find(|r| r.action == "agent.list_services").expect("reading is logged");
+    assert_eq!(looked.actor, "Claude Code (AI agent)");
+    assert!(engine.audit_verify().unwrap().ok);
+
+    // Off closes the door and makes the old key worthless.
+    engine.set_agent_access(false).await.unwrap();
+    assert!(reqwest::Client::new()
+        .post(&url)
+        .bearer_auth(&token)
+        .body("{}")
+        .send()
+        .await
+        .is_err());
+    engine
+        .run_command(&s.id, &format!("rm -f {file} {file}.orbital-bak-* {link} {mark}"), true)
+        .await
+        .unwrap();
+    engine.disconnect(&s.id).await.unwrap();
+}

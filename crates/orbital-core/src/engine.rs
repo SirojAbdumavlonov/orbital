@@ -52,6 +52,8 @@ use tokio::sync::{Mutex, RwLock};
 
 #[path = "engine_advanced.rs"]
 mod advanced;
+#[path = "engine_agent_access.rs"]
+mod agent_access_calls;
 #[path = "engine_ai.rs"]
 mod ai_calls;
 #[path = "engine_admin.rs"]
@@ -72,6 +74,7 @@ pub use team_calls::{
 };
 #[path = "engine_watch.rs"]
 mod watch_calls;
+pub use agent_access_calls::{AgentAccessState, AgentRequest};
 pub use more::{ConnectionTest, ImageResult};
 pub use watch_calls::WatchInstalled;
 
@@ -116,6 +119,8 @@ pub struct Engine {
     /// for later connections (reconnects, other servers) without asking again.
     /// Turning the gate on or off forgets it.
     launch_verified: std::sync::atomic::AtomicBool,
+    /// The local door for AI agents: its listener and what waits for the user's answer.
+    agent_access: agent_access_calls::Runtime,
     tunnels: Mutex<HashMap<String, Tunnel>>,
     log_streams: Mutex<HashMap<String, (String, Stream)>>,
     deploying: Mutex<HashSet<String>>,
@@ -194,6 +199,7 @@ impl Engine {
             terminals: Mutex::new(HashMap::new()),
             last_metrics: Mutex::new(HashMap::new()),
             launch_verified: std::sync::atomic::AtomicBool::new(false),
+            agent_access: Default::default(),
             tunnels: Mutex::new(HashMap::new()),
             log_streams: Mutex::new(HashMap::new()),
             team_lock: Mutex::new(()),

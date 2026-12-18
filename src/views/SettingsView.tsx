@@ -12,6 +12,8 @@ import { settingMatches, useSettingsSearch } from "../lib/settingsSearch";
 import { confirm, Modal } from "../components/ui";
 import { NotifyChannels } from "../components/NotifyChannels";
 import { SharedCredentials } from "../components/SharedCredentials";
+import { AgentConnect } from "../components/AgentAccess";
+import { AGENTS, useAgentAccess } from "../lib/agentAccess";
 import { HighlightRules } from "../components/HighlightRules";
 import { ACCENTS, codeFont, DEFAULT_THRESHOLDS, ThemePref, useResolvedTheme, useSettings } from "../lib/settings";
 import { bytes } from "../lib/format";
@@ -100,6 +102,7 @@ function UpdateRow({ version }: { version: string }) {
 /** Preferences for the app itself (this computer), not for any server. */
 export function SettingsView() {
   const st = useSettings();
+  const ag = useAgentAccess();
   const stats = useStats((x) => x.state);
   const resolved = useResolvedTheme();
   const { toast, setGlobalView } = useStore();
@@ -427,6 +430,24 @@ export function SettingsView() {
                 </select>
               ) : <><span className="mono">{ai.model}</span><button className="btn" onClick={() => void loadModels()}>Change</button></>}
             </Row>
+          )}
+
+          <h3 className="settings-title">AI agents</h3>
+          {ag.st && (
+            <Row title="Let AI agents use my servers" hint="Claude Code, Codex and Cursor can look at the servers you choose below. Anything that changes a server waits for your Approve. Off until you turn it on.">
+              <input type="checkbox" className="switch" role="switch" aria-label="Let AI agents use my servers" checked={ag.st.enabled} onChange={(e) => void ag.turn(e.target.checked)} />
+            </Row>
+          )}
+          {ag.st?.enabled && ag.st.error && <div className="alert" role="alert">{ag.st.error}</div>}
+          {ag.st?.enabled && ag.st.running && (
+            <>
+              <Row title="Connect an agent" hint="It reaches Orbital only on this computer, with a private key that only the commands below contain. Turning this off, and on again, makes a new key.">
+                <div className="segmented">
+                  {AGENTS.map((a) => <button key={a.id} className={ag.agent === a.id ? "on" : ""} aria-pressed={ag.agent === a.id} onClick={() => ag.setAgent(a.id)}>{a.name}</button>)}
+                </div>
+              </Row>
+              <AgentConnect st={ag.st} agent={ag.agent} level={ag.level} Row={Row} />
+            </>
           )}
 
           <h3 className="settings-title">Updates</h3>

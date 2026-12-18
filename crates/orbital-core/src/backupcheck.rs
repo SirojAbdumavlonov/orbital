@@ -215,6 +215,8 @@ mod tests {
         }
     }
 
+    // The scripts are for Linux servers: they need a POSIX shell, tar and git paths.
+    #[cfg(unix)]
     #[test]
     fn a_folder_archive_is_read_through_and_a_damaged_one_fails() {
         let tmp = tempfile::tempdir().unwrap();
