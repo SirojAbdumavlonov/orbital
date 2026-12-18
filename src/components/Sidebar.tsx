@@ -12,6 +12,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { asApiError, Profile } from "../lib/api";
 import { openProfileWindow, openServerWindow } from "../lib/windows";
 import { Point, useTearOff } from "../lib/tearOff";
+import { applyOrder, useServerOrder } from "../lib/serverOrder";
 import { openContextMenu, TearGhost } from "./ContextMenu";
 import { sshCommand } from "../lib/sshCommand";
 import { useTags, withTags } from "../lib/tags";
@@ -28,14 +29,15 @@ export function Sidebar() {
   }, [sessions]);
   const tagsBy = useTags((x) => x.byProfile);
   const chosenTags = useTags((x) => x.chosen);
+  const order = useServerOrder((x) => x.order);
   const groups = useMemo(() => {
     const g = new Map<string, Profile[]>();
     for (const p of withTags(profiles, tagsBy, chosenTags)) {
       const k = p.groupName?.trim() || "Servers";
       g.set(k, [...(g.get(k) ?? []), p]);
     }
-    return [...g.entries()];
-  }, [profiles, tagsBy, chosenTags]);
+    return [...g.entries()].map(([k, list]) => [k, applyOrder(list, order)] as [string, Profile[]]);
+  }, [profiles, tagsBy, chosenTags, order]);
   const activeProfile = active ? sessions[active]?.profile.id : null;
   const theme = useResolvedTheme();
   const setPref = useSettings((x) => x.set);
@@ -58,7 +60,11 @@ export function Sidebar() {
     setCollapsed(next);
     try { localStorage.setItem("orbital.foldedGroups", JSON.stringify(next)); } catch { /* private mode */ }
   };
-  const tear = useTearOff(".sidebar-scroll", (id, at) => inWindow(id, at), "x");
+  // Dropping a server on another one in its group puts it there; far to the side opens it in a window.
+  const tear = useTearOff(".sidebar-scroll", (id, at) => inWindow(id, at), "x", (id, over, after) => {
+    const g = groups.find(([, list]) => list.some((p) => p.id === id));
+    if (g) useServerOrder.getState().move(g[1].map((p) => p.id), id, over, after);
+  });
   const copyValue = (what: string, value: string) => {
     void navigator.clipboard?.writeText(value).catch(() => {});
     useStore.getState().toast({ kind: "success", title: `${what} copied`, body: value });
@@ -115,11 +121,12 @@ export function Sidebar() {
               return (
                 <div
                   key={p.id}
-                  className={`server ${activeProfile === p.id && !globalView ? "active" : ""}`}
+                  className={`server ${activeProfile === p.id && !globalView ? "active" : ""} ${tear.ghost?.id === p.id ? "dragging" : ""} ${tear.ghost?.over?.id === p.id ? (tear.ghost.over.after ? "drop-after" : "drop-before") : ""}`}
                   onClick={() => connect(p.id)}
                   onDoubleClick={() => setEditing(p)}
                   onContextMenu={(e) => serverMenu(e, p)}
                   data-tear-id={p.id}
+                  data-order-group={name}
                   {...tear.handlers}
                   title={`${p.username}@${p.host}:${p.port}`}
                 >

@@ -27,6 +27,13 @@ export function dragState(start: Point, now: Point, row: Box, view: { width: num
   return away >= TEAR_DISTANCE ? "tear" : "drag";
 }
 
+/** Where a dragged item would land next to `target`: after it once the pointer is past its middle (sideways in a grid of tiles, downwards in a list). Pure; tested. */
+export function dropSide(target: Box, at: Point, dir: "x" | "y"): boolean {
+  return dir === "x" ? at.x > (target.left + target.right) / 2 : at.y > (target.top + target.bottom) / 2;
+}
+
+export interface Drop { id: string; after: boolean }
+
 export interface TearOff {
   /** Spread on the draggable element. */
   handlers: {
@@ -37,7 +44,7 @@ export interface TearOff {
     onClickCapture: (e: React.MouseEvent) => void;
   };
   /** The item being dragged and where the pointer is, for the floating ghost. */
-  ghost: { id: string; at: Point; tear: boolean } | null;
+  ghost: { id: string; at: Point; tear: boolean; over: Drop | null } | null;
 }
 
 /**
@@ -45,13 +52,28 @@ export interface TearOff {
  * enough away. The element needs `data-tear-id` (which item) and sits inside
  * `rowSelector`'s element (the row it is measured against).
  */
-export function useTearOff(rowSelector: string, onTear: (id: string, at: Point) => void, axis: "y" | "x" = "y"): TearOff {
-  const drag = useRef<{ id: string; start: Point; row: Box; el: HTMLElement; pointer: number; moved: boolean } | null>(null);
+export function useTearOff(
+  rowSelector: string,
+  onTear: ((id: string, at: Point) => void) | null,
+  axis: "y" | "x" = "y",
+  /** Dragging onto another item with the same `data-order-group` moves it there (`onTear` null: no tearing at all). */
+  onReorder?: (id: string, over: string, after: boolean) => void,
+): TearOff {
+  const drag = useRef<{ id: string; start: Point; row: Box; el: HTMLElement; pointer: number; moved: boolean; over: Drop | null } | null>(null);
   const suppressClick = useRef(false);
   const [ghost, setGhost] = useState<TearOff["ghost"]>(null);
   const state = (e: { clientX: number; clientY: number }) => {
     const d = drag.current!;
-    return dragState(d.start, { x: e.clientX, y: e.clientY }, d.row, { width: window.innerWidth, height: window.innerHeight }, axis);
+    const s = dragState(d.start, { x: e.clientX, y: e.clientY }, d.row, { width: window.innerWidth, height: window.innerHeight }, axis);
+    return s === "tear" && !onTear ? "drag" : s;
+  };
+  /** The item under the pointer that this one may be placed next to. */
+  const dropAt = (d: NonNullable<typeof drag.current>, e: { clientX: number; clientY: number }): Drop | null => {
+    const group = d.el.dataset.orderGroup;
+    if (!onReorder || !group) return null;
+    const t = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>("[data-order-group]");
+    if (!t || t.dataset.orderGroup !== group || !t.dataset.tearId || t.dataset.tearId === d.id) return null;
+    return { id: t.dataset.tearId, after: dropSide(t.getBoundingClientRect(), { x: e.clientX, y: e.clientY }, t.dataset.orderDir === "x" ? "x" : "y") };
   };
   const end = () => {
     const d = drag.current;
@@ -69,7 +91,7 @@ export function useTearOff(rowSelector: string, onTear: (id: string, at: Point) 
         const id = el.dataset.tearId;
         const row = (el.closest(rowSelector) ?? el).getBoundingClientRect();
         if (!id) return;
-        drag.current = { id, start: { x: e.clientX, y: e.clientY }, row, el, pointer: e.pointerId, moved: false };
+        drag.current = { id, start: { x: e.clientX, y: e.clientY }, row, el, pointer: e.pointerId, moved: false, over: null };
       },
       onPointerMove: (e) => {
         const d = drag.current;
@@ -81,7 +103,8 @@ export function useTearOff(rowSelector: string, onTear: (id: string, at: Point) 
           // Keep getting the pointer when it leaves the window.
           try { d.el.setPointerCapture(d.pointer); } catch { /* not supported */ }
         }
-        setGhost({ id: d.id, at: { x: e.clientX, y: e.clientY }, tear: s === "tear" });
+        d.over = s === "tear" ? null : dropAt(d, e);
+        setGhost({ id: d.id, at: { x: e.clientX, y: e.clientY }, tear: s === "tear", over: d.over });
       },
       onPointerUp: (e) => {
         const d = drag.current;
@@ -90,7 +113,8 @@ export function useTearOff(rowSelector: string, onTear: (id: string, at: Point) 
           // The click that follows this release (if any) isn't a click on the tab.
           suppressClick.current = true;
           setTimeout(() => { suppressClick.current = false; }, 0);
-          if (state(e) === "tear") onTear(d.id, { x: e.screenX, y: e.screenY });
+          if (state(e) === "tear") onTear?.(d.id, { x: e.screenX, y: e.screenY });
+          else if (d.over) onReorder?.(d.id, d.over.id, d.over.after);
         }
         end();
       },

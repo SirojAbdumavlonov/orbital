@@ -14,6 +14,9 @@ import { certText, updatesText, useFleet } from "../lib/fleet";
 import { noteName, useNotes } from "../lib/notes";
 import { Animated, Sparkline } from "./ui";
 import { groupProfiles } from "../lib/groups";
+import { applyOrder, useServerOrder } from "../lib/serverOrder";
+import { TearOff, useTearOff } from "../lib/tearOff";
+import { TearGhost } from "./ContextMenu";
 import { useTags, withTags } from "../lib/tags";
 import { TagFilter } from "./TagFilter";
 import { useSettings } from "../lib/settings";
@@ -69,7 +72,14 @@ function Overview() {
   const setPref = useSettings((x) => x.set);
   const tagsBy = useTags((x) => x.byProfile);
   const chosenTags = useTags((x) => x.chosen);
+  const order = useServerOrder((x) => x.order);
   const list = withTags([...profiles], tagsBy, chosenTags).sort((a, b) => Number(!!live[b.id]) - Number(!!live[a.id]) || when(b) - when(a) || a.name.localeCompare(b.name));
+  const grouped = groupProfiles(applyOrder(list, order));
+  // Drag a tile onto another one in its group to put it there; the sidebar follows the same order.
+  const reorder = useTearOff(".overview", null, "y", (id, over, after) => {
+    const g = grouped.find(([, members]) => members.some((p) => p.id === id));
+    if (g) useServerOrder.getState().move(g[1].map((p) => p.id), id, over, after);
+  });
   return (
     <div className="overview">
       <div className="overview-head">
@@ -87,11 +97,11 @@ function Overview() {
       <TagFilter />
       <HomeSummary list={list} live={live} />
       {byGroup ? (
-        groupProfiles(list).map(([name, members]) => (
+        grouped.map(([name, members]) => (
           <section key={name} className="overview-group">
             <h4 className="overview-group-name">{name} <span className="faint">{members.filter((p) => live[p.id]).length}/{members.length}</span></h4>
-            <Animated className="overview-grid">
-              {members.map((p) => <ServerCard key={p.id} p={p} s={live[p.id]} />)}
+            <Animated className="overview-grid tiles">
+              {members.map((p) => <ServerTile key={p.id} p={p} s={live[p.id]} group={name} drag={reorder} />)}
             </Animated>
           </section>
         ))
@@ -100,10 +110,37 @@ function Overview() {
           {list.map((p) => <ServerCard key={p.id} p={p} s={live[p.id]} />)}
         </Animated>
       )}
+      <TearGhost ghost={reorder.ghost} label={reorder.ghost ? profiles.find((x) => x.id === reorder.ghost!.id)?.name ?? "" : ""} />
       <CompareServers profiles={list} />
       {report && <FleetReportDialog onClose={() => setReport(false)} />}
       {costs && <CostsDialog onClose={() => setCosts(false)} />}
     </div>
+  );
+}
+
+/** A server as a small tile, for the Groups view: name, address and whether it is connected. */
+function ServerTile({ p, s, group, drag }: { p: Profile; s?: SessionState; group: string; drag: TearOff }) {
+  const { connect, connecting } = useStore();
+  const h = useSessionHealth(s?.info.id);
+  const level = s ? h.level : "off";
+  const over = drag.ghost?.over?.id === p.id ? (drag.ghost.over.after ? "drop-after" : "drop-before") : "";
+  return (
+    <button
+      className={`server-tile ${level} ${drag.ghost?.id === p.id ? "dragging" : ""} ${over}`}
+      data-tear-id={p.id}
+      data-order-group={group}
+      data-order-dir="x"
+      {...drag.handlers}
+      onClick={() => connect(p.id)}
+      title={`${s ? "Open" : "Connect to"} ${p.name}. Drag onto another server to change the order.`}
+    >
+      <ServerAvatar name={p.name} colour={p.color}>{s && <span className={`dot live health-${h.level}`} />}</ServerAvatar>
+      <span className="server-card-name">
+        <b>{p.name}</b>
+        <span className="mono faint server-card-addr">{p.protocol === "s3" ? p.host : `${p.username}@${p.host}`}</span>
+      </span>
+      {connecting[p.id] && <Loader2 size={13} className="spin faint" />}
+    </button>
   );
 }
 

@@ -2257,3 +2257,21 @@ body.file-dragging { user-select: none; cursor: grabbing; }
 .agent-tools dt { font-size: 12px; color: var(--ink-1); }
 .agent-tools dd { margin: 0; font-size: 12px; color: var(--ink-3); }
 .agent-asks { color: var(--amber-text, var(--ink-2)); }
+
+/* Home, Groups: small tiles that can be dragged into order (like the sidebar rows). */
+.overview-grid.tiles { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; }
+.server-tile { display: flex; align-items: center; gap: 10px; text-align: left; padding: 8px 12px; min-width: 0; border: 1px solid var(--line-soft); border-radius: 12px; background: linear-gradient(180deg, var(--card-top), var(--card-bottom)); box-shadow: var(--card-shadow); color: inherit; cursor: pointer; user-select: none; -webkit-user-select: none; }
+.server-tile:hover { border-color: var(--amber); }
+.server-tile.warn { border-color: var(--warn-soft); }
+.server-tile.bad { border-color: var(--bad); }
+.server-tile.off { opacity: .85; }
+.server-tile .ava .dot { border-color: var(--card-top); background: var(--ok); }
+.server-tile.dragging, .server.dragging { opacity: .45; }
+.server-tile.drop-before { box-shadow: inset 3px 0 0 var(--amber); }
+.server-tile.drop-after { box-shadow: inset -3px 0 0 var(--amber); }
+.server.drop-before { box-shadow: inset 0 2px 0 var(--amber); }
+.server.drop-after { box-shadow: inset 0 -2px 0 var(--amber); }
+.server-tile .ava .dot.health-warn { background: var(--warn); }
+.server-tile .ava .dot.health-bad { background: var(--bad); }
+.server-tile b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.server-tile .server-card-addr { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
