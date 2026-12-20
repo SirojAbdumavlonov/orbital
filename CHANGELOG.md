@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 3.6.0 (2026-12-20)
+
 - **Home opens on Groups**: new installs show servers under their group names by default; "All" is one click away. A choice you already made is kept.
 - **All 256 colours for a server's label**: the label colour row in the server form ends with "More…", which opens the full 256-colour palette (16 base colours, the 6×6×6 colour cube and 24 greys). The six quick colours stay.
 - **Home no longer jumps when Compare servers closes**: the page header stays where it is instead of sliding to the middle of the window.
