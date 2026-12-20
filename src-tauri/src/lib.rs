@@ -457,6 +457,7 @@ pub fn run() {
             commands::stacks,
             commands::server_events,
             commands::logins,
+            commands::host_log,
             commands::traffic,
             commands::enable_request_logging,
             commands::disable_request_logging,

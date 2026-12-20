@@ -410,6 +410,9 @@ export interface Moment { t: number; procs: ProcSample[]; disks: { mount: string
 export interface DiskSeries { mount: string; total: number; points: [number, number][]; perDay: number | null; fullAt: number | null }
 /** From the server's own records (the incident timeline). */
 export interface ServerEvent { t: number; kind: "boot" | "failed" | "service" | "oom" | "package" | "signin" | "file"; bad: boolean; title: string; detail: string }
+/** From the server's own sign-in, sudo and account records (Activity → This server). */
+export interface HostEvent { t: number; kind: "signin" | "failed" | "sudo" | "su" | "account" | "cron" | "keys"; bad: boolean; user: string; address: string; title: string; detail: string; key: string | null }
+export interface HostLog { events: HostEvent[]; source: string; partial: boolean }
 /** Something that happened on a server: "restart", or the audit category of a change Orbital made. */
 export interface MetricEvent { t: number; kind: string; action: string; target: string | null; ok: boolean }
 export interface UptimeRangePoint { t: number; latencyMs: number | null; down: number; total: number }
@@ -1756,6 +1759,7 @@ export const api = {
   systemInfo: (sessionId: string) => invoke<SystemInfo>("system_info", { sessionId }),
   metrics: (sessionId: string) => invoke<Metrics>("metrics", { sessionId }),
   stacks: (sessionId: string) => invoke<Stack[]>("stacks", { sessionId }),
+  hostLog: (sessionId: string, hours: number) => invoke<HostLog>("host_log", { sessionId, hours }),
   logins: (sessionId: string) => invoke<LoginsReport>("logins", { sessionId }),
   traffic: (sessionId: string) => invoke<TrafficReport>("traffic", { sessionId }),
   enableRequestLogging: (sessionId: string) => invoke<void>("enable_request_logging", { sessionId }),

@@ -27,6 +27,7 @@ import { useOfferSshImport } from "../lib/sshImportable";
 import logoLight from "../assets/logo-light.svg";
 import { WhatsNewCard } from "./WhatsNew";
 import { HomeSummary } from "./HomeSummary";
+import { AutoConnectHint } from "./AutoConnectHint";
 import { GettingStarted } from "./GettingStarted";
 
 export function Welcome() {
@@ -52,6 +53,7 @@ export function Welcome() {
           </div>
         </div>
         <GettingStarted />
+        <AutoConnectHint />
         {profiles.length > 0 && <Overview />}
         <WhatsNewCard />
       </div>

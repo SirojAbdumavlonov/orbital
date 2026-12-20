@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 import { api, ApiError, asApiError } from "./api";
+import { anyAutoConnect, autoConnectFor, wantsAutoConnect } from "./autoConnect";
 import { runJob } from "./jobs";
 import { useSettings } from "./settings";
 import { useWatched, watchedChannel } from "./serverWatch";
@@ -224,7 +225,9 @@ async function visitOthers() {
   const w = useWatcherUpdates.getState();
   for (const id of Object.keys(useWatched.getState().byProfile)) if (!w.known[id]) w.seen(id, "unknown");
   const live = () => new Set(Object.values(useStore.getState().sessions).filter((s) => !s.lost).map((s) => s.profile.id));
-  const todo = needsVisit(useWatcherUpdates.getState().known, latest, live());
+  // A server's own choice (its settings) beats the default in Settings.
+  const fallback = useSettings.getState().backgroundVisits;
+  const todo = needsVisit(useWatcherUpdates.getState().known, latest, live()).filter((id) => wantsAutoConnect(autoConnectFor(id), fallback));
   if (!todo.length) return;
   const gate = await api.presenceStatus().then((p) => p.enabled).catch(() => false);
   for (const id of todo) {
@@ -285,7 +288,7 @@ export function useWatcherUpdateJobs() {
   useEffect(() => {
     if (!profilesLoaded) return;
     // After the open servers came back (they're updated on the way), the others.
-    const t = window.setTimeout(() => { if (useSettings.getState().backgroundVisits) void visitOthers(); }, 15000);
+    const t = window.setTimeout(() => { if (useSettings.getState().backgroundVisits || anyAutoConnect(Object.keys(useWatcherUpdates.getState().known))) void visitOthers(); }, 15000);
     return () => clearTimeout(t);
   }, [profilesLoaded]);
 }

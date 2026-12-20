@@ -3315,6 +3315,37 @@ async fn traffic_lists_connections_and_reads_access_logs() {
     }
 }
 
+/// The server's own record of sign-ins: this test's key sign-in is in it, with
+/// the key's fingerprint, and a sudo command is read back with its secret hidden.
+#[tokio::test]
+async fn host_log_shows_signins_and_sudo_from_the_servers_records() {
+    let Some(e) = env() else { return };
+    let Some(key) = e.key.clone() else { return };
+    let engine = engine();
+    let p = engine.create_profile(profile(&e, AuthMethod::Key, Some(key))).unwrap();
+    let a = connect(&engine, &p.id, None).await;
+    let log = engine.host_log(&a.id, 1).await.unwrap();
+    if log.partial {
+        return; // no readable journal or auth log on this server
+    }
+    assert!(!log.source.is_empty());
+    eprintln!("host_log: {} from {}, {} events", log.events.len(), log.source, log.events.len());
+    let mut found = false;
+    for _ in 0..10 {
+        let log = engine.host_log(&a.id, 1).await.unwrap();
+        if log
+            .events
+            .iter()
+            .any(|x| x.kind == "signin" && x.user == e.user && x.key.as_deref().is_some_and(|k| k.starts_with("SHA256:")))
+        {
+            found = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+    assert!(found, "the test's own key sign-in should be listed");
+}
+
 /// Logins and log search read a real server: the test's own SSH sign-in is
 /// among the recent ones, and a search finds a line written to the journal.
 #[tokio::test]

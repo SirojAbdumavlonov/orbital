@@ -77,7 +77,7 @@ fn routine(unit: &str) -> bool {
 }
 
 /// Days since 1970-01-01 of a civil date (Howard Hinnant's method).
-fn days(y: i64, m: i64, d: i64) -> i64 {
+pub(crate) fn days(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
     let yoe = y - era * 400;
@@ -87,7 +87,7 @@ fn days(y: i64, m: i64, d: i64) -> i64 {
 }
 
 /// `2026-12-14 10:00:01` (also with `T`) in the server's zone, `offset` seconds east of UTC.
-fn local_time(date: &str, time: &str, offset: i64) -> Option<i64> {
+pub(crate) fn local_time(date: &str, time: &str, offset: i64) -> Option<i64> {
     let mut d = date.splitn(3, '-').map(|x| x.parse::<i64>().ok());
     let (y, m, day) = (d.next()??, d.next()??, d.next()??);
     let mut c = time.get(..8)?.splitn(3, ':').map(|x| x.parse::<i64>().ok());
@@ -105,7 +105,7 @@ fn local_time(date: &str, time: &str, offset: i64) -> Option<i64> {
 }
 
 /// `+0530` → seconds east of UTC.
-fn zone(z: &str) -> i64 {
+pub(crate) fn zone(z: &str) -> i64 {
     let sign = if z.starts_with('-') { -1 } else { 1 };
     let n: i64 = z.trim_start_matches(['+', '-']).parse().unwrap_or(0);
     let n = n.clamp(0, 2400);
@@ -113,7 +113,7 @@ fn zone(z: &str) -> i64 {
 }
 
 /// `1765700000.123 host unit[1]: message` → (time, message).
-fn journal_line(line: &str) -> Option<(i64, &str)> {
+pub(crate) fn journal_line(line: &str) -> Option<(i64, &str)> {
     let (t, rest) = line.split_once(' ')?;
     let t = t.split('.').next()?.parse().ok()?;
     let msg = rest.split_once(": ")?.1;

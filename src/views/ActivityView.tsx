@@ -6,6 +6,7 @@ import { confirm } from "../components/ui";
 import { undoFor } from "../lib/undo";
 import { useStore } from "../store";
 import { useKept } from "../lib/kept";
+import { HostActivity } from "../components/HostActivity";
 import { activityBounds, ActivityWhen, WHEN_LABEL } from "../lib/activityRange";
 
 const CATS: (AuditCategory | "all")[] = ["all", "config", "file", "service", "docker", "command", "terminal", "connection", "security", "dns", "uptime", "notify", "agent"];
@@ -46,7 +47,24 @@ function ExportMenu({ onPick }: { onPick: (format: "csv" | "json") => void }) {
   );
 }
 
+/** On a server's Activity tab: Orbital's own log, or what the server itself recorded. */
 export function ActivityView({ profileId }: { profileId?: string }) {
+  const [source, setSource] = useKept<"orbital" | "server">(`${profileId ?? "all"}:activity:source`, "orbital");
+  if (!profileId) return <OrbitalActivity />;
+  return (
+    <div className="activity-split">
+      <div className="activity-source">
+        <div className="segmented" aria-label="Show activity from">
+          <button className={source === "orbital" ? "on" : ""} onClick={() => setSource("orbital")} title="What was done through Orbital">Orbital</button>
+          <button className={source === "server" ? "on" : ""} onClick={() => setSource("server")} title="Sign-ins, sudo and account changes from the server's own records, whoever made them">This server</button>
+        </div>
+      </div>
+      {source === "orbital" ? <OrbitalActivity profileId={profileId} /> : <HostActivity profileId={profileId} />}
+    </div>
+  );
+}
+
+function OrbitalActivity({ profileId }: { profileId?: string }) {
   const toast = useStore((x) => x.toast);
   const sessions = useStore((x) => x.sessions);
   const [events, setEvents] = useState<AuditEvent[]>([]);

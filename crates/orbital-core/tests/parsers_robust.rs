@@ -215,6 +215,15 @@ fn parsers_never_panic_on_odd_output() {
             }),
         ),
         ("logins::parse", Box::new(|s| drop(logins::parse(s)))),
+        (
+            "hostlog::parse",
+            Box::new(|s| {
+                drop(orbital_core::hostlog::parse(s));
+                drop(orbital_core::hostlog::parse(&format!(
+                    "@@now 1766180000 +0000\n@@journal\n{s}\n@@authlog\n{s}\n@@keys\n{s}"
+                )));
+            }),
+        ),
         ("filetools::parse_find", Box::new(|s| drop(filetools::parse_find(s)))),
         ("install::parse_plugins", Box::new(|s| drop(install::parse_plugins(s)))),
         ("metrics::parse_snapshot", Box::new(|s| drop(metrics::parse_snapshot(s)))),

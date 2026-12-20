@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { SavedPlace, useStore } from "../store";
 import type { TermLaunch } from "./api";
+import { autoConnectFor, placesToReopen } from "./autoConnect";
 import { useSettings } from "./settings";
 
 // Reopen the servers that were open when Orbital closed (Settings → Starting
@@ -79,8 +80,10 @@ export function useSessionRestore(profilesLoaded: boolean) {
     };
     void (async () => {
       const saved = readSaved();
-      if (saved && saved.places.length && useSettings.getState().restoreSession) {
-        const skipped = await useStore.getState().restoreSessions(saved.places, saved.active);
+      // Each server's own choice (its settings) beats the default in Settings.
+      const reopen = saved ? placesToReopen(saved.places, autoConnectFor, useSettings.getState().restoreSession) : [];
+      if (saved && reopen.length) {
+        const skipped = await useStore.getState().restoreSessions(reopen, saved.active);
         if (skipped.length) {
           useStore.getState().toast({
             kind: "info",

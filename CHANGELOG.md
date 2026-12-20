@@ -4,6 +4,13 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **Home opens on Groups**: new installs show servers under their group names by default; "All" is one click away. A choice you already made is kept.
+- **All 256 colours for a server's label**: the label colour row in the server form ends with "More…", which opens the full 256-colour palette (16 base colours, the 6×6×6 colour cube and 24 greys). The six quick colours stay.
+- **Home no longer jumps when Compare servers closes**: the page header stays where it is instead of sliding to the middle of the window.
+- **See what happened on the server itself**: a server's Activity tab has a new "This server" view next to "Orbital". It lists sign-ins (with the key each one used, named from the server's authorized keys, and flagged when no account allows that key now), failed sign-ins grouped by address, sudo and su commands, new users and password changes, administrator-group changes, crontab edits and changed authorized_keys files, up to 14 days back. It reads the server's own journal or auth log, so it shows what nobody did through Orbital. Passwords and tokens in sudo commands are hidden, and a sign-in from an address that was guessing passwords is marked "Look".
+- **Choose which servers connect at launch**: each server's settings (Edit server) have a "Connect when Orbital starts" switch. It opens that server by itself at launch and lets Orbital visit it quietly to keep its alert script current; the switches in Settings → Starting Orbital are now just the default for servers that haven't chosen.
+- **Nothing connects by itself on a first start**: a new install begins with auto connect off and shows a one-time hint on Home saying where to turn it on. Closing the hint ends it. Existing installs keep their settings.
+
 ## 3.5.0 (2026-12-18)
 
 - **Order your servers**: drag a server onto another one in its group, in the sidebar or on Home → Groups, to put it there. A line shows where it will land. The order is kept on this computer and both places follow it; a short click still opens the server, and dragging a sidebar row far to the side still opens it in its own window.

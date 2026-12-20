@@ -1,6 +1,9 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { CheckCircle2, ChevronDown, FolderOpen, Loader2, PlugZap, ShieldQuestion } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { autoConnectFor, setAutoConnect, wantsAutoConnect } from "../lib/autoConnect";
+import { useSettings } from "../lib/settings";
+import { palette256 } from "../lib/palette";
 import { parseTags, useTags } from "../lib/tags";
 import { schemeFor, setSchemeFor } from "../lib/profileScheme";
 import { TERM_THEME_NAMES, themeLabel, type TermThemeName } from "../lib/termThemes";
@@ -63,6 +66,10 @@ export function ProfileDialog() {
   const [f, setF] = useState<ProfileInput>(blank());
   const [tagText, setTagText] = useState("");
   const [scheme, setScheme] = useState<TermThemeName | "">("");
+  // Connect by itself at launch: this server's own choice, or null to follow Settings.
+  const [auto, setAuto] = useState<boolean | null>(null);
+  const [moreColours, setMoreColours] = useState(false);
+  const autoDefault = useSettings((x) => x.restoreSession);
   const [proxyKind, setProxyKind] = useState<"" | "socks5" | "http">("");
   const [proxyHost, setProxyHost] = useState("");
   const [proxyPort, setProxyPort] = useState("");
@@ -111,6 +118,7 @@ export function ProfileDialog() {
     setTaken(null);
     setTagText((existing ? useTags.getState().byProfile[existing.id] ?? [] : []).join(", "));
     setScheme((existing && schemeFor(existing.id)) || "");
+    setAuto(existing ? autoConnectFor(existing.id) : null);
     setProxyKind("");
     setProxyHost("");
     setProxyPort("");
@@ -219,6 +227,7 @@ export function ProfileDialog() {
       if (sudoPassword) await api.setSecret(p.id, "sudoPassword", sudoPassword);
       await useTags.getState().save(p.id, parseTags(tagText));
       setSchemeFor(p.id, scheme || null);
+      setAutoConnect(p.id, auto);
       if (ssh) {
         const wasProxy = existing ? !!(await api.profileProxies().catch(() => ({} as Record<string, unknown>)))[existing.id] : false;
         if (proxyKind) await api.setProfileProxy(p.id, { kind: proxyKind, host: proxyHost, port: Number(proxyPort) });
@@ -338,6 +347,7 @@ export function ProfileDialog() {
   const summary = advancedSummary(f, preset.port, profiles.find((p) => p.id === f.jumpProfileId)?.name ?? null);
   const groups = ["Servers", "File servers", "Cloud storage"] as const;
   return (
+    <>
     <Modal
       title={existing ? "Edit server" : "Add server"}
       subtitle="Passwords, passphrases and keys are saved encrypted on this computer, and only Orbital can read them."
@@ -565,6 +575,16 @@ export function ProfileDialog() {
           </label>
         )}
       </div>
+      <label className="field field-switch">
+        <span>Connect when Orbital starts</span>
+        <input
+          type="checkbox"
+          className="switch"
+          checked={wantsAutoConnect(auto, autoDefault)}
+          onChange={(e) => setAuto(e.target.checked === autoDefault ? null : e.target.checked)}
+        />
+        <span className="hint">Opens this server by itself at launch, on the tab and folder you left it on, and lets Orbital visit it quietly to keep its alert script current. A server that needs a password or a new host key waits for you. {autoDefault ? "Off here, it stays closed until you open it." : "Servers are closed at launch unless you turn this on."}</span>
+      </label>
       <div className="grid2">
         <label className="field">
           <span>Group</span>
@@ -581,6 +601,10 @@ export function ProfileDialog() {
                 style={{ width: 20, height: 20, borderRadius: "50%", background: c, border: f.color === c ? "2px solid var(--ink)" : "2px solid transparent" }}
               />
             ))}
+            {f.color && !COLORS.includes(f.color) && (
+              <button aria-label={`Colour ${f.color}`} onClick={() => set("color", null)} title="Click to clear" style={{ width: 20, height: 20, borderRadius: "50%", background: f.color, border: "2px solid var(--ink)" }} />
+            )}
+            <button className="btn small" onClick={() => setMoreColours(true)} title="All 256 colours">More…</button>
           </div>
         </div>
       </div>
@@ -600,6 +624,26 @@ export function ProfileDialog() {
         </div>
       )}
     </Modal>
+    {moreColours && (
+      <Modal title="Label colour" subtitle="Pick any of 256 colours." onClose={() => setMoreColours(false)}>
+        <div style={{ display: "grid", gap: 8 }}>
+          {[[0, 16, 16], [16, 232, 36], [232, 256, 24]].map(([from, to, cols]) => (
+            <div key={from} style={{ display: "grid", gridTemplateColumns: `repeat(${cols}, 1fr)`, gap: 2 }}>
+              {palette256().slice(from, to).map((c) => (
+                <button
+                  key={c}
+                  aria-label={`Colour ${c}`}
+                  title={c}
+                  onClick={() => { set("color", c); setMoreColours(false); }}
+                  style={{ aspectRatio: "1", borderRadius: 3, background: c, border: f.color === c ? "2px solid var(--ink)" : "1px solid var(--line-soft)", padding: 0 }}
+                />
+              ))}
+            </div>
+          ))}
+        </div>
+      </Modal>
+    )}
+    </>
   );
 }
 

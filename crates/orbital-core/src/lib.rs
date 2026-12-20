@@ -41,6 +41,7 @@ pub mod firewall;
 pub mod foldercompare;
 pub mod harden;
 pub mod history;
+pub mod hostlog;
 pub mod images;
 pub mod install;
 pub mod kernel;

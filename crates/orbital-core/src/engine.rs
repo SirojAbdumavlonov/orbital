@@ -3464,6 +3464,14 @@ impl Engine {
         Ok(crate::logins::parse(&o.stdout))
     }
 
+    /// What happened on the server whether or not Orbital did it: sign-ins,
+    /// sudo, account changes (read-only; the server's own records).
+    pub async fn host_log(&self, sid: &str, hours: u32) -> Result<crate::hostlog::HostLog> {
+        let s = self.session(sid).await?;
+        let (o, _) = s.exec_inspect(&crate::hostlog::script(hours)).await?;
+        Ok(crate::hostlog::parse(&o.stdout))
+    }
+
     /// Requests from the web servers' access logs and the open TCP connections (read-only).
     pub async fn traffic(&self, sid: &str) -> Result<crate::traffic::TrafficReport> {
         let s = self.session(sid).await?;

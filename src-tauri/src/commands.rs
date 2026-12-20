@@ -441,6 +441,11 @@ pub async fn server_events(engine: Eng<'_>, session_id: String, hours: u32) -> R
 }
 
 #[tauri::command]
+pub async fn host_log(engine: Eng<'_>, session_id: String, hours: u32) -> R<orbital_core::hostlog::HostLog> {
+    engine.host_log(&session_id, hours).await
+}
+
+#[tauri::command]
 pub async fn logins(engine: Eng<'_>, session_id: String) -> R<orbital_core::logins::LoginsReport> {
     engine.logins(&session_id).await
 }

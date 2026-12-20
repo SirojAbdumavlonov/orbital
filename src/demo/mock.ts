@@ -1361,6 +1361,28 @@ export function install() {
           ],
         };
       }
+      case "host_log": {
+        await new Promise((r) => setTimeout(r, 400));
+        const now = Math.floor(Date.now() / 1000);
+        const fp = (u: string, c: string) => demoUserKeys.find((k) => k.user === u && k.comment === c)?.fingerprint ?? null;
+        const e = (ago: number, kind: string, user: string, address: string, title: string, detail = "", key: string | null = null, bad = false) => ({ t: now - ago, kind, bad, user, address, title, detail, key });
+        return {
+          source: "journal", partial: false,
+          events: [
+            e(300, "signin", "deploy", "198.51.100.41", "deploy signed in with a key", "from 198.51.100.41", fp("deploy", "ci-runner")),
+            e(1500, "sudo", "deploy", "", "deploy ran as root: /usr/bin/systemctl restart shop-api", "unknown in /srv/shop"),
+            e(3600, "signin", "deploy", "203.0.113.5", "deploy signed in with a key", "from 203.0.113.5", fp("deploy", "alex@laptop")),
+            e(5400, "failed", "", "203.0.113.99", "37 failed sign-ins from 203.0.113.99", "tried: root, admin, ubuntu, oracle, test and 4 more"),
+            e(9000, "signin", "deploy", "192.0.2.77", "deploy signed in with a key", "from 192.0.2.77", "SHA256:UnknownKeyNotInAuthorizedKeysXXXXXXXXXXXXXX", true),
+            e(9100, "keys", "deploy", "", "Keys of deploy changed", "/home/deploy/.ssh/authorized_keys was written"),
+            e(20000, "account", "mallory", "", "User mallory added", "name=mallory, UID=1002, GID=1002, home=/home/mallory, shell=/bin/bash"),
+            e(19990, "account", "mallory", "", "mallory added to the sudo group", "gives administrator rights", null, true),
+            e(30000, "sudo", "anna", "", "anna tried sudo: /bin/cat /etc/shadow", "pts/1 in /home/anna", null, true),
+            e(50000, "cron", "deploy", "", "Crontab of deploy changed"),
+            e(70000, "su", "anna", "", "anna switched to root with su"),
+          ],
+        };
+      }
       case "logins": return {
         now: [{ user: "deploy", tty: "pts/0", from: "203.0.113.5", when: "2026-11-25 09:12" }],
         recent: [

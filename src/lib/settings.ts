@@ -2,6 +2,7 @@ import { TERM_TEXT, TERM_THEME_NAMES, TermText, TermThemeName } from "./termThem
 import { useEffect, useState } from "react";
 import { Clock, setClock } from "./timeFormat";
 import { create } from "zustand";
+import { isFreshInstall, setHintState } from "./autoConnect";
 import type { FilesStart } from "./startFolder";
 
 export type ThemePref = "system" | "light" | "dark";
@@ -152,7 +153,7 @@ const DEFAULTS: Settings = {
   terminalCopyOnSelect: false,
   confirmClose: true,
   confirmTabClose: false,
-  homeByGroup: false,
+  homeByGroup: true,
   backgroundVisits: true,
   keepRunning: true,
   autoLockMinutes: 0,
@@ -255,6 +256,15 @@ const KEY = "orbital.settings";
 function load(): Settings {
   try {
     const v = JSON.parse(localStorage.getItem(KEY) ?? "{}");
+    // A first start connects to nothing by itself (a hint on Home says how to
+    // turn it on). Anyone with Orbital data already keeps what they had.
+    let first: Partial<Settings> = {};
+    if (isFreshInstall(Object.keys(localStorage))) {
+      first = { restoreSession: false, backgroundVisits: false };
+      setHintState("show");
+      // Saved now: the next start isn't a first one, and must find these.
+      localStorage.setItem(KEY, JSON.stringify({ ...v, ...first }));
+    }
     // 2 s was the old default and is saved with everyone's preferences: move to
     // the gentler 5 s once. Choosing 2 s again afterwards stays.
     if (localStorage.getItem("orbital.gentlePolling") !== "1") {
@@ -264,7 +274,7 @@ function load(): Settings {
         localStorage.setItem(KEY, JSON.stringify(v));
       }
     }
-    return { ...DEFAULTS, ...v, thresholds: { ...DEFAULT_THRESHOLDS, ...(v.thresholds ?? {}) } };
+    return { ...DEFAULTS, ...first, ...v, thresholds: { ...DEFAULT_THRESHOLDS, ...(v.thresholds ?? {}) } };
   } catch {
     return DEFAULTS;
   }
