@@ -327,6 +327,9 @@ export function SettingsView() {
           <Row title="Record every new terminal" hint="Off unless you turn it on; each terminal also has its own record button. Saves what a terminal shows (never what you type) to a recording on this computer, to replay later under Terminal recordings. Passwords you type aren't shown by the server, so they aren't recorded; anything a command prints is.">
             <input type="checkbox" className="switch" checked={st.recordTerminals} onChange={(e) => st.set({ recordTerminals: e.target.checked })} />
           </Row>
+          <Row title="Hide secrets in recordings" hint="While recording, passwords, tokens, keys and private key blocks that show on screen are saved as [hidden]. It catches the usual shapes (password=…, tokens, Authorization headers, cloud keys, logins in addresses), not everything: a secret in an unusual form can still be recorded.">
+            <input type="checkbox" className="switch" checked={st.hideSecretsInRecordings} onChange={(e) => st.set({ hideSecretsInRecordings: e.target.checked })} />
+          </Row>
           <Row title="Open as root when sudo is set up" hint="New terminals start a root shell (sudo -i) on servers whose settings allow sudo, typing a saved sudo password for you. The other kind is one click away in the Terminal tab.">
             <input type="checkbox" className="switch" checked={st.terminalAsRoot} onChange={(e) => st.set({ terminalAsRoot: e.target.checked })} />
           </Row>

@@ -23,6 +23,8 @@ export interface Context {
 const PLAIN = /^[\x20-\x7e]+$/;
 /** A prompt for something secret: never guess there, even if it echoes. */
 const SECRET = /(pass(word|phrase)|password for|pin|passcode|token|secret|otp|verification code)[^\n]*[:?]\s*$/i;
+/** Words that mean a chunk of output may be asking for something secret. */
+const SECRET_WORD = /pass|token|secret|pin|otp|code/i;
 /** A shell prompt ($ # % ❯ at the end); `>` is left out (read -p prompts use it). */
 const PROMPT = /[$#%❯]\s*$/;
 const enc = new TextEncoder();
@@ -59,12 +61,7 @@ export class Typeahead {
   /** Output from the server. Returns what to write to the screen. */
   received(data: Uint8Array): Uint8Array {
     if (!this.pending) {
-      if (this.expect && data.length && data[0] === this.expect.charCodeAt(0)) {
-        this.echo = true;
-        this.shell = true;
-        this.expect = "";
-      }
-      return data;
+      return this.expect && data.length ? this.proof(data) : data;
     }
     const p = this.pending;
     let k = 0;
@@ -86,6 +83,30 @@ export class Typeahead {
     const out = new Uint8Array(undo.length + data.length - k);
     out.set(undo);
     out.set(data.subarray(k), undo.length);
+    return out;
+  }
+
+  /**
+   * Is this the echo of keys already sent? It may arrive behind other bytes (the
+   * answer to a Backspace, a redrawn prompt). The keys still on their way are
+   * drawn at once: otherwise someone typing faster than the round trip would
+   * wait for the server on every key for the rest of the line.
+   */
+  private proof(data: Uint8Array): Uint8Array {
+    const tail = String.fromCharCode(...data.subarray(Math.max(0, data.length - 64)));
+    let k = Math.min(this.expect.length, tail.length);
+    while (k > 0 && !tail.endsWith(this.expect.slice(0, k))) k--;
+    if (!k && data[0] !== this.expect.charCodeAt(0)) return data;
+    const rest = k ? this.expect.slice(k) : "";
+    this.echo = true;
+    this.shell = true;
+    this.expect = "";
+    if (!rest || SECRET_WORD.test(tail)) return data;
+    this.pending = rest;
+    const more = enc.encode(rest);
+    const out = new Uint8Array(data.length + more.length);
+    out.set(data);
+    out.set(more, data.length);
     return out;
   }
 

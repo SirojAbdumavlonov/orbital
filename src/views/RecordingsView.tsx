@@ -118,6 +118,7 @@ function Player({ cast, onDone }: { cast: Cast; onDone?: () => void }) {
 export function RecordingsView() {
   const toast = useStore((x) => x.toast);
   const record = useSettings((s) => s.recordTerminals);
+  const hideSecrets = useSettings((s) => s.hideSecretsInRecordings);
   const setSettings = useSettings((s) => s.set);
   const [list, setList] = useState<RecordingInfo[] | null>(null);
   const [sel, setSel] = useKept<string | null>("recordings:sel", null);
@@ -158,6 +159,12 @@ export function RecordingsView() {
           <input type="checkbox" checked={record} onChange={(e) => setSettings({ recordTerminals: e.target.checked })} />
           <span>Record new terminals</span>
         </label>
+        {record && (
+          <label className="check" style={{ alignItems: "center" }} title="Passwords, tokens and keys that show on screen are saved as [hidden]. Applies to what is recorded from now on.">
+            <input type="checkbox" checked={hideSecrets} onChange={(e) => setSettings({ hideSecretsInRecordings: e.target.checked })} />
+            <span>Hide secrets</span>
+          </label>
+        )}
         <span className="faint" style={{ fontSize: 12 }}>Output only, never keystrokes; saved on this computer.</span>
         <span className="spacer" />
         <button className="icon-btn" aria-label="Refresh" onClick={() => void load()}><RefreshCw size={14} /></button>

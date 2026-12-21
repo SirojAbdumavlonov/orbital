@@ -72,6 +72,7 @@ pub mod secaudit;
 pub mod secrets;
 pub mod services;
 pub mod sftp;
+pub mod sftpuser;
 pub mod shell;
 pub mod snippets;
 pub mod sqlconsole;

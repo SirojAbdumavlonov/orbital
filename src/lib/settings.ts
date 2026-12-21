@@ -60,6 +60,8 @@ export interface Settings {
   filesStartPath: string;
   /** New terminals are recorded (output only) to a .cast file on this computer. */
   recordTerminals: boolean;
+  /** Recordings replace passwords, tokens and keys that show on screen with [hidden]. */
+  hideSecretsInRecordings: boolean;
   /** Notify when a connected server needs attention (and when it's fine again). */
   healthAlerts: boolean;
   /** When disk, memory and load count as a warning or an alarm. */
@@ -139,6 +141,7 @@ const DEFAULTS: Settings = {
   filesStart: "home",
   filesStartPath: "",
   recordTerminals: false,
+  hideSecretsInRecordings: true,
   healthAlerts: true,
   thresholds: DEFAULT_THRESHOLDS,
   motion: "system",

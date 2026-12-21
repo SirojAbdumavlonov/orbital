@@ -6,6 +6,29 @@ const bytes = (s: string) => new TextEncoder().encode(s);
 const text = (b: Uint8Array) => new TextDecoder().decode(b);
 
 describe("local echo", () => {
+  it("catches up after a Backspace when keys are typed faster than the server answers", () => {
+    const t = new Typeahead();
+    t.typed("l", at());
+    t.received(bytes("l"));
+    t.typed("\x7f", at("user@web:~$ l"));
+    // Three keys before the server has answered anything.
+    expect(t.typed("c", at("user@web:~$ l"))).toBe("");
+    expect(t.typed("d", at("user@web:~$ l"))).toBe("");
+    expect(t.typed(" ", at("user@web:~$ l"))).toBe("");
+    // The Backspace's answer and the first echo arrive together.
+    expect(text(t.received(bytes("\b\x1b[Kc")))).toBe("\b\x1b[Kcd ");
+    expect(t.typed("x", at("user@web:~$ cd "))).toBe("x");
+    expect(text(t.received(bytes("d x")))).toBe("");
+    expect(t.waiting).toBe("");
+  });
+
+  it("doesn't draw the rest of what was typed when the output mentions a password", () => {
+    const t = new Typeahead();
+    for (const c of "ab") t.typed(c, at("Enter something "));
+    expect(text(t.received(bytes("password a")))).toBe("password a");
+    expect(t.waiting).toBe("");
+  });
+
   it("waits for the shell to echo once, then draws keys at once and skips their echo", () => {
     const t = new Typeahead();
     expect(t.typed("l", at())).toBe("");

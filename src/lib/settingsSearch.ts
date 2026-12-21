@@ -54,6 +54,7 @@ export const SETTINGS: SettingEntry[] = [
   { section: "Terminal", title: "Colour what commands print", words: "syntax highlight output errors warnings logs ip address url" },
   { section: "Terminal", title: "Your own highlight words", words: "colour colors rules keywords errors patterns share export import" },
   { section: "Terminal", title: "Record every new terminal", words: "recording asciinema playback" },
+  { section: "Terminal", title: "Hide secrets in recordings", words: "recording redact password token key mask privacy" },
   { section: "Terminal", title: "Open as root when sudo is set up", words: "admin administrator" },
   { section: "Terminal", title: "Font size", words: "text bigger smaller zoom" },
   { section: "Terminal", title: "Cursor", words: "caret shape block bar underline" },

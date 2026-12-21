@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 vi.mock("./settings", () => ({ useSettings: Object.assign(() => 1, { getState: () => ({}) }) }));
-const { zoomKey, nextUiZoom, nextFont } = await import("./zoom");
+const { zoomKey, nextUiZoom, nextFont, wheelSteps } = await import("./zoom");
 
 const k = (key: string, code: string, mods: Partial<KeyboardEvent> = {}) => ({ key, code, metaKey: false, ctrlKey: false, altKey: false, ...mods });
 
@@ -23,4 +23,11 @@ it("steps the sizes within limits", () => {
   expect(nextFont(13, "in")).toBe(14);
   expect(nextFont(8, "out")).toBe(8);
   expect(nextFont(20, "reset")).toBe(13);
+});
+
+it("turns wheel movement into whole zoom steps, keeping what is left over", () => {
+  // Scrolling up (negative deltaY) zooms in; small movements add up.
+  expect(wheelSteps(0, -20)).toEqual({ steps: 0, carry: 20 });
+  expect(wheelSteps(20, -50)).toEqual({ steps: 1, carry: 10 });
+  expect(wheelSteps(0, 130)).toEqual({ steps: -2, carry: -10 });
 });

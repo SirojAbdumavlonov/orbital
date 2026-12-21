@@ -12,6 +12,7 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
@@ -30,11 +31,20 @@ pub fn dir() -> Result<&'static Path> {
         .ok_or_else(|| Error::Other("recordings aren't set up in this build".into()))
 }
 
+static HIDE_SECRETS: AtomicBool = AtomicBool::new(false);
+
+/// Settings → "Hide secrets in recordings": while on, passwords, tokens and
+/// keys that show on screen are replaced by `[hidden]` before they are written.
+pub fn set_hide_secrets(on: bool) {
+    HIDE_SECRETS.store(on, Ordering::Relaxed);
+}
+
 pub struct Recorder {
     pub name: String,
     pub path: PathBuf,
     started: Instant,
     inner: Mutex<(BufWriter<std::fs::File>, Vec<u8>)>,
+    hider: Mutex<Redactor>,
 }
 
 impl Recorder {
@@ -72,6 +82,7 @@ impl Recorder {
             path,
             started: Instant::now(),
             inner: Mutex::new((w, Vec::new())),
+            hider: Mutex::new(Redactor::default()),
         }))
     }
 
@@ -93,13 +104,109 @@ impl Recorder {
             let done = std::mem::replace(&mut g.1, rest);
             String::from_utf8_lossy(&done).into_owned()
         };
-        if !text.is_empty() {
-            self.event("o", &text);
+        if text.is_empty() {
+            return;
+        }
+        let mut h = self.hider.lock().unwrap_or_else(|p| p.into_inner());
+        let out = if HIDE_SECRETS.load(Ordering::Relaxed) {
+            h.feed(&text)
+        } else {
+            // Switched off: whatever was held back goes out (hidden) first.
+            let mut held = h.finish();
+            held.push_str(&text);
+            held
+        };
+        drop(h);
+        if !out.is_empty() {
+            self.event("o", &out);
+        }
+    }
+
+    /// The recording ends: a line still held back is written, hidden.
+    pub fn close(&self) {
+        let held = self.hider.lock().unwrap_or_else(|p| p.into_inner()).finish();
+        if !held.is_empty() {
+            self.event("o", &held);
         }
     }
 
     pub fn resize(&self, cols: u32, rows: u32) {
         self.event("r", &format!("{cols}x{rows}"));
+    }
+}
+
+const HIDDEN: &str = "[hidden]";
+
+static KEYED: Lazy<Regex> = Lazy::new(|| {
+    // `password: x`, `token=x`, `Authorization: Bearer x`, `--password x`
+    Regex::new(
+        r#"(?i)([A-Za-z0-9_-]*(?:pass(?:word|wd)?|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|authorization)\b\s*[:=]\s*(?:bearer\s+|basic\s+)?|--pass(?:word)?[= ]\s*)(["']?)([^\s"']{4,})"#,
+    )
+    .unwrap()
+});
+static FORMATS: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(
+        r"AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
+    )
+    .unwrap()
+});
+static URL_LOGIN: Lazy<Regex> = Lazy::new(|| Regex::new(r"(://[^/\s:@]+:)([^/\s@]+)(@)").unwrap());
+static MAYBE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?i)pass|secret|token|key|auth|bearer|BEGIN|://[^/\s]*:|eyJ|sk-|gh[pousr]_|xox").unwrap());
+
+/// Hides secrets in terminal output before it is recorded. A finished line is
+/// checked whole; a line still being typed is written at once unless it
+/// already looks like it holds one (then it waits for its end). Private key
+/// blocks are dropped. Colours and everything else stay as they are.
+#[derive(Default)]
+pub struct Redactor {
+    held: String,
+    in_key: bool,
+}
+
+impl Redactor {
+    pub fn feed(&mut self, text: &str) -> String {
+        self.held.push_str(text);
+        let mut out = String::new();
+        while let Some(i) = self.held.find('\n') {
+            let line: String = self.held.drain(..=i).collect();
+            out.push_str(&self.line(&line));
+        }
+        // The rest of the line is shown now unless it may be holding a secret.
+        if !self.held.is_empty() && !self.in_key && !MAYBE.is_match(&self.held) {
+            out.push_str(&std::mem::take(&mut self.held));
+        }
+        out
+    }
+
+    /// Everything still held, hidden as far as it can be told.
+    pub fn finish(&mut self) -> String {
+        let rest = std::mem::take(&mut self.held);
+        if rest.is_empty() {
+            return rest;
+        }
+        let was = self.in_key;
+        let out = self.line(&rest);
+        self.in_key = was && self.in_key;
+        out
+    }
+
+    fn line(&mut self, line: &str) -> String {
+        if self.in_key {
+            if line.contains("-----END") {
+                self.in_key = false;
+            }
+            return format!("{HIDDEN}\r\n");
+        }
+        if line.contains("-----BEGIN") && line.contains("PRIVATE KEY") {
+            self.in_key = !line.contains("-----END");
+            return format!("{HIDDEN}\r\n");
+        }
+        let a = KEYED.replace_all(line, |c: &regex::Captures| format!("{}{}{HIDDEN}", &c[1], &c[2]));
+        let b = FORMATS.replace_all(&a, HIDDEN);
+        URL_LOGIN
+            .replace_all(&b, |c: &regex::Captures| format!("{}{HIDDEN}{}", &c[1], &c[3]))
+            .into_owned()
     }
 }
 
@@ -176,7 +283,10 @@ impl Tap {
     }
 
     pub fn stop(&self) -> Option<String> {
-        self.state().recorder.take().map(|r| r.name.clone())
+        self.state().recorder.take().map(|r| {
+            r.close();
+            r.name.clone()
+        })
     }
 }
 
@@ -263,6 +373,47 @@ pub fn list(dir: &Path) -> Vec<RecordingInfo> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn secrets_are_hidden_when_a_line_ends() {
+        let mut r = Redactor::default();
+        let out = r.feed("export API_TOKEN=abcd1234efgh\r\nAuthorization: Bearer abc.def.ghi-jklmno\r\nls -la\r\n");
+        assert!(!out.contains("abcd1234efgh"), "{out}");
+        assert!(!out.contains("abc.def.ghi-jklmno"), "{out}");
+        assert!(out.contains("API_TOKEN=[hidden]"), "{out}");
+        assert!(out.contains("ls -la"));
+        let out = r.feed("curl https://deploy:s3cretPass@example.com/x\r\n--password hunter22\r\n");
+        assert!(!out.contains("s3cretPass") && !out.contains("hunter22"), "{out}");
+        assert!(out.contains("https://deploy:[hidden]@example.com"), "{out}");
+    }
+
+    #[test]
+    fn a_secret_typed_across_chunks_is_held_until_its_line_ends() {
+        let mut r = Redactor::default();
+        assert_eq!(r.feed("echo hello"), "echo hello");
+        assert_eq!(r.feed("\r\npassword=hun"), "\r\n");
+        assert_eq!(r.feed("ter2222"), "");
+        let out = r.feed("\r\n");
+        assert!(out.contains("password=[hidden]") && !out.contains("hunter2222"), "{out}");
+    }
+
+    #[test]
+    fn known_token_formats_and_key_blocks_are_hidden() {
+        let mut r = Redactor::default();
+        let out = r.feed("id AKIAABCDEFGHIJKLMNOP and ghp_abcdefghijklmnopqrstuvwxyz\r\n");
+        assert!(!out.contains("AKIAABCDEFGHIJKLMNOP") && !out.contains("ghp_abcdef"), "{out}");
+        let out = r.feed("-----BEGIN OPENSSH PRIVATE KEY-----\r\nb3BlbnNzaC1rZXk\r\n-----END OPENSSH PRIVATE KEY-----\r\nafter\r\n");
+        assert!(!out.contains("b3BlbnNzaC1rZXk") && out.contains("after"), "{out}");
+    }
+
+    #[test]
+    fn ordinary_output_and_colours_pass_through_unchanged() {
+        let mut r = Redactor::default();
+        let s = "\x1b[32mactive (running)\x1b[0m since Mon\r\nPassword: ";
+        let mut out = r.feed(s);
+        out.push_str(&r.finish());
+        assert_eq!(out, s);
+    }
     use super::*;
 
     #[test]

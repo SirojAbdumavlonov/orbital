@@ -35,6 +35,7 @@ import { useRememberFolders } from "./lib/startFolder";
 import { ContextMenuHost } from "./components/ContextMenu";
 import { isMainWindow, start as windowStart } from "./lib/windows";
 import { useZoom } from "./lib/zoom";
+import { useHideSecretsSync } from "./lib/recordingSync";
 import { useFleetUpdates } from "./lib/fleet";
 import { useSessionRestore } from "./lib/restore";
 import { watchStrayErrors } from "./lib/strayErrors";
@@ -342,6 +343,7 @@ export default function App() {
   const termFull = termFullOn && !onGlobalPage && onTerminalTab;
   usePanelResizing();
   useZoom();
+  useHideSecretsSync();
   useGlide();
   useRowKeys();
   useExitFade();
@@ -356,6 +358,7 @@ export default function App() {
     void loadProfiles().then(() => {
       if (windowStart.attach) void useStore.getState().attachSession(windowStart.attach, windowStart.tab);
       else if (windowStart.connect) void useStore.getState().connect(windowStart.connect);
+      else if (windowStart.page) useStore.getState().setGlobalView(windowStart.page);
     });
     const keys = (e: KeyboardEvent) => {
       // Ctrl shortcuts (Windows) mean something in a shell; the terminal keeps them.

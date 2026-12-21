@@ -274,6 +274,7 @@ const demoSudo = [
 let statsState = { available: true, enabled: null as boolean | null, details: false, name: "" };
 
 let agentOn = false;
+let demoSftp: string[] = [];
 let agentLevels: Record<string, string> = {};
 let agentWaiting: any[] = [];
 let agentCh: any = null;
@@ -1151,6 +1152,8 @@ export function install() {
         if (args.attach) q.set("attach", args.attach);
         if (args.connect) q.set("connect", args.connect);
         if (args.tab) q.set("tab", args.tab);
+        if (args.page) q.set("page", args.page);
+        if (![...q.keys()].length) q.set("window", "1");
         window.open(`${location.pathname}?${q}`, "_blank");
         return null;
       }
@@ -2209,6 +2212,17 @@ export function install() {
         return "t1";
       }
       case "terminal_record": return null;
+      case "set_hide_secrets": return null;
+      case "sftp_state": return { includesDropins: true, enabled: demoSftp.length > 0, users: [...demoSftp], passwordLogin: true };
+      case "create_sftp_user": {
+        if (demoSftp.includes(args.name)) throw { kind: "InvalidInput", message: "An account with that name already exists. Pick another name; Orbital won't turn an existing account into an SFTP-only one." };
+        demoSftp.push(args.name);
+        return { includesDropins: true, enabled: true, users: [...demoSftp], passwordLogin: true };
+      }
+      case "remove_sftp_user": {
+        demoSftp = demoSftp.filter((n) => n !== args.name);
+        return { includesDropins: true, enabled: demoSftp.length > 0, users: [...demoSftp], passwordLogin: true };
+      }
       case "terminal_write": {
         // A far-away server: the echo comes back 250 ms later (local echo hides it).
         const d: string = args.data;

@@ -885,4 +885,84 @@ impl Engine {
             .check()?;
         Ok(())
     }
+
+    // ---------- SFTP-only accounts (Users tab) ----------
+
+    pub async fn sftp_state(&self, sid: &str) -> Result<crate::sftpuser::SftpState> {
+        let s = self.session(sid).await?;
+        let (o, _) = s.exec_inspect(&crate::sftpuser::state_script()).await?;
+        Ok(crate::sftpuser::parse_state(&o.stdout))
+    }
+
+    /// Makes an account that can use SFTP in its own folder and nothing else. A password
+    /// goes to chpasswd over stdin; sshd's config is checked, and the account taken back
+    /// out again when sshd refuses it or doesn't apply the rule to it.
+    pub async fn create_sftp_user(
+        &self,
+        sid: &str,
+        name: &str,
+        password: Option<String>,
+        key: Option<String>,
+    ) -> Result<crate::sftpuser::SftpState> {
+        const ACTION: &str = "sftpuser.create";
+        let s = self.session(sid).await?;
+        let password = password.filter(|p| !p.is_empty()).map(zeroize::Zeroizing::new);
+        let key = key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty());
+        let prepared = crate::sftpuser::create_script(name, key.as_deref(), password.is_some()).and_then(|script| {
+            let stdin = match &password {
+                Some(p) => Some(zeroize::Zeroizing::new(crate::users::password_input(name, p)?)),
+                None => None,
+            };
+            Ok((script, stdin))
+        });
+        let (script, stdin) = prepared.map_err(|e| self.refused(&s, ACTION, name, e))?;
+        let sent = s.privileged_command(&script);
+        let o = match s
+            .exec_privileged_with(&script, stdin.as_ref().map(|v| v.as_slice()), APPLY_TIMEOUT)
+            .await
+        {
+            Ok(o) => o,
+            Err(e) => {
+                self.record_error(&s, Category::Security, ACTION, name, Some(sent), &e);
+                return Err(e);
+            }
+        };
+        self.record_exec(&s, Category::Security, ACTION, name, &sent, &o);
+        if !o.ok() {
+            return Err(match crate::sftpuser::explain(&o.stdout, o.exit_code) {
+                Some(why) => Error::InvalidInput(why),
+                None => Error::Remote {
+                    code: o.exit_code,
+                    stderr: format!("{}{}", o.stdout.trim(), o.stderr.trim()),
+                },
+            });
+        }
+        self.sftp_state(sid).await
+    }
+
+    /// Removes one of Orbital's SFTP-only accounts; its files stay unless `delete_files`.
+    pub async fn remove_sftp_user(&self, sid: &str, name: &str, delete_files: bool) -> Result<crate::sftpuser::SftpState> {
+        const ACTION: &str = "sftpuser.remove";
+        let s = self.session(sid).await?;
+        let script = crate::sftpuser::remove_script(name, delete_files).map_err(|e| self.refused(&s, ACTION, name, e))?;
+        let sent = s.privileged_command(&script);
+        let o = match s.exec_privileged_with(&script, None, APPLY_TIMEOUT).await {
+            Ok(o) => o,
+            Err(e) => {
+                self.record_error(&s, Category::Security, ACTION, name, Some(sent), &e);
+                return Err(e);
+            }
+        };
+        self.record_exec(&s, Category::Security, ACTION, name, &sent, &o);
+        if !o.ok() {
+            return Err(match crate::sftpuser::explain(&o.stdout, o.exit_code) {
+                Some(why) => Error::InvalidInput(why),
+                None => Error::Remote {
+                    code: o.exit_code,
+                    stderr: format!("{}{}", o.stdout.trim(), o.stderr.trim()),
+                },
+            });
+        }
+        self.sftp_state(sid).await
+    }
 }

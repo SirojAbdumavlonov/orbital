@@ -1,11 +1,13 @@
 import { openContextMenu } from "../components/ContextMenu";
+import { openServerWindow } from "../lib/windows";
+import { TermLayoutsMenu } from "../components/TermLayoutsMenu";
 import { copySelection, copyText, handleClipboardKey, pasteInto, termOs } from "../lib/termClipboard";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal } from "@xterm/xterm";
-import { Columns2, CornerDownLeft, Layers, Maximize2, Minimize2, Plus, Radio, Rows2, ShieldAlert, Sparkles, Square, SquareTerminal, User, Video, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { AppWindow, Columns2, CornerDownLeft, Layers, Maximize2, Minimize2, Plus, Radio, Rows2, ShieldAlert, Sparkles, Square, SquareTerminal, User, Video, X } from "lucide-react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, asApiError, TmuxSession } from "../lib/api";
 import { relativeTime } from "../lib/format";
 import { RecentRecordings } from "../components/RecentRecordings";
@@ -40,7 +42,9 @@ export function TerminalView({ s }: { s: SessionState }) {
   const layout = prune(s.termLayout, s.terminals.map((t) => t.key));
   const shown = layout ? keysOf(layout) : s.activeTerminal ? [s.activeTerminal] : [];
   const focus = s.activeTerminal && shown.includes(s.activeTerminal) ? s.activeTerminal : shown[0] ?? null;
-  const rects = place(layout);
+  const layoutKey = layout ? JSON.stringify(layout) : "";
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const rects = useMemo(() => place(layout), [layoutKey]);
   const setLayout = (l: Layout | null, active?: string) => patch(sid, { termLayout: l, ...(active ? { activeTerminal: active } : {}) });
   const splitWith = (dir: "row" | "column") => {
     if (!focus) return;
@@ -55,6 +59,14 @@ export function TerminalView({ s }: { s: SessionState }) {
   };
   const hostRef = useRef<HTMLDivElement>(null);
   const { drag, over, ghostRef, startDrag, justDragged, resizeFrom } = useDockDrag(hostRef, rects, focus, layout, (l, k) => setLayout(l, k));
+  // Stable for the panes (they are memoised: a drag re-renders this view, not every terminal).
+  const startRef = useRef(startDrag);
+  startRef.current = startDrag;
+  const headDown = useCallback((e: React.PointerEvent, key: string, title: string) => startRef.current(e, key, title), []);
+  const focusPane = useCallback((key: string) => {
+    const cur = useStore.getState().sessions[sid];
+    if (cur && key !== cur.activeTerminal) useStore.getState().patch(sid, { activeTerminal: key });
+  }, [sid]);
   const full = useTermFull((x) => x.on);
   const setFull = useTermFull((x) => x.set);
   const limit = useRemote(() => api.terminalLimit(sid), [sid]).data ?? DEFAULT_TERMINALS;
@@ -88,9 +100,9 @@ export function TerminalView({ s }: { s: SessionState }) {
     <div className="term-wrap">
       <div className="term-tabs" data-tauri-drag-region>
         <span className="term-tabs-start">
-          <button className="icon-btn" aria-label="New terminal" title={atLimit ? fullTitle : canRoot ? `New terminal as ${asRoot ? "root" : user}` : "New terminal"} disabled={atLimit} onClick={() => openTerminal(sid, null)}><Plus size={14} /></button>
+          <button className="icon-btn" aria-label="New terminal" title={atLimit ? fullTitle : canRoot ? `New terminal as ${asRoot ? "root" : user}` : "New terminal"} disabled={atLimit} onClick={() => openTerminal(sid, null, undefined, undefined, undefined, true)}><Plus size={14} /></button>
           {canRoot && (
-            <button className="icon-btn" aria-label={`New terminal as ${asRoot ? user : "root"}`} title={atLimit ? fullTitle : `New terminal as ${asRoot ? user : "root"}`} disabled={atLimit} onClick={() => openTerminal(sid, null, !asRoot)}>
+            <button className="icon-btn" aria-label={`New terminal as ${asRoot ? user : "root"}`} title={atLimit ? fullTitle : `New terminal as ${asRoot ? user : "root"}`} disabled={atLimit} onClick={() => openTerminal(sid, null, !asRoot, undefined, undefined, true)}>
               {asRoot ? <User size={14} /> : <ShieldAlert size={14} />}
             </button>
           )}
@@ -98,7 +110,10 @@ export function TerminalView({ s }: { s: SessionState }) {
         </span>
         <div className="term-tab-list" role="tablist" data-tauri-drag-region>
         {s.terminals.map((t) => (
-          <div key={t.key} role="tab" aria-selected={t.key === focus} data-term={t.key} className={`term-tab ${t.key === focus ? "on" : shown.includes(t.key) ? "on second" : ""} ${drag?.key === t.key ? "dragging" : ""}`} onPointerDown={(e) => startDrag(e, t.key, t.title)} onClick={() => { if (justDragged()) return; if (shown.includes(t.key)) patch(sid, { activeTerminal: t.key }); else patch(sid, { activeTerminal: t.key, termLayout: null }); }} onDoubleClick={() => setRenaming(t.key)} title={`${t.cwd ?? "home"} · double-click to rename · drag onto the terminal to place it`}>
+          <div key={t.key} role="tab" aria-selected={t.key === focus} data-term={t.key} className={`term-tab ${t.key === focus ? "on" : shown.includes(t.key) ? "on second" : ""} ${drag?.key === t.key ? "dragging" : ""}`} onPointerDown={(e) => startDrag(e, t.key, t.title)} onClick={() => { if (justDragged()) return; if (shown.includes(t.key)) patch(sid, { activeTerminal: t.key }); else patch(sid, layout && focus ? { activeTerminal: t.key, termLayout: dock(layout, t.key, focus, "center") } : { activeTerminal: t.key, termLayout: null }); }} onContextMenu={(e) => openContextMenu(e, [
+            { label: "Open in new window", icon: AppWindow, run: () => void openServerWindow(sid, "terminal", s.profile.name).catch((err) => useStore.getState().toast({ kind: "error", title: "Couldn't open a window", body: asApiError(err).message })) },
+            { label: "Rename", icon: User, run: () => setRenaming(t.key) },
+          ])} onDoubleClick={() => setRenaming(t.key)} title={`${t.cwd ?? "home"} · double-click to rename · drag onto the terminal to place it`}>
             {t.root ? <span className="root-mark" title="Runs as root">#</span> : <SquareTerminal size={13} />}
             {renaming === t.key ? (
               <input
@@ -128,6 +143,7 @@ export function TerminalView({ s }: { s: SessionState }) {
               <button className="icon-btn" aria-label="Split one above the other" title="Show two terminals, one above the other (or drag a tab onto the terminal)" onClick={() => splitWith("column")}><Rows2 size={14} /></button>
             </>
           )}
+          <TermLayoutsMenu s={s} layout={layout} limit={limit} />
           <BroadcastMenu />
           <button className="icon-btn" aria-label={full ? "Leave full screen" : "Full screen"} title={`${full ? "Leave full screen" : "Full screen: only the terminal"} (${isMac ? "⇧⌘Enter" : "Ctrl+Shift+Enter"})`} onClick={() => setFull(!full)}>{full ? <Minimize2 size={14} /> : <Maximize2 size={14} />}</button>
           <button className="icon-btn" aria-label="Terminal recordings" title="Terminal recordings" onClick={() => useStore.getState().setGlobalView("recordings")}><Video size={14} /></button>
@@ -146,8 +162,8 @@ export function TerminalView({ s }: { s: SessionState }) {
               visible={s.tab === "terminal" && on}
               rect={layout && on ? rects.panes.get(t.key) : undefined}
               focused={t.key === focus}
-              onFocus={() => { if (t.key !== s.activeTerminal) patch(sid, { activeTerminal: t.key }); }}
-              onHeadDown={(e) => startDrag(e, t.key, t.title)}
+              onFocus={focusPane}
+              onHeadDown={headDown}
             />
           );
         })}
@@ -178,6 +194,11 @@ interface DropTarget { target: string; edge: Edge; rect: Rect }
  * pane's title bar, drag over a terminal and drop near an edge to put it there, or in the middle
  * to swap. Dividers resize. The drop preview is state; the ghost label follows the pointer directly.
  */
+/** How long a pane's size must stay the same before its terminal is refitted. */
+const REFIT_MS = 70;
+/** Fires when a drag ends: every terminal refits at once. */
+const FIT_NOW = "orbital:term-fit";
+
 function useDockDrag(
   hostRef: React.RefObject<HTMLDivElement>,
   rects: ReturnType<typeof place>,
@@ -251,9 +272,19 @@ function useDockDrag(
       const ratio = d.dir === "row"
         ? (ev.clientX - host.left - d.box.x * host.width) / (d.box.w * host.width)
         : (ev.clientY - host.top - d.box.y * host.height) / (d.box.h * host.height);
-      ap(setRatio(l, d.path, ratio));
+      // One layout change per frame, however fast the pointer reports.
+      pending = setRatio(l, d.path, ratio);
+      if (!raf) raf = requestAnimationFrame(() => { raf = 0; if (pending) ap(pending); });
     };
-    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
+    let raf = 0;
+    let pending: Layout | null = null;
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      cancelAnimationFrame(raf);
+      if (pending) latest.current.apply(pending);
+      requestAnimationFrame(() => requestAnimationFrame(() => window.dispatchEvent(new Event(FIT_NOW))));
+    };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
   };
@@ -369,12 +400,13 @@ function cursorText(term: Terminal): { before: string; after: string } {
 /** The line ends like a shell prompt ($, #, %, >, ❯), so a command can be typed. */
 const atPrompt = (before: string) => /[$#%>❯]\s*$/.test(before);
 
-function TerminalPane({ sid, tab, visible, label, rect, focused, onFocus, onHeadDown }: { sid: string; tab: TermTab; visible: boolean; label: string; rect?: Rect; focused: boolean; onFocus: () => void; onHeadDown: (e: React.PointerEvent) => void }) {
+const TerminalPane = memo(function TerminalPane({ sid, tab, visible, label, rect, focused, onFocus, onHeadDown }: { sid: string; tab: TermTab; visible: boolean; label: string; rect?: Rect; focused: boolean; onFocus: (key: string) => void; onHeadDown: (e: React.PointerEvent, key: string, title: string) => void }) {
   const paneId = `${sid}:${tab.key}`;
   const broadcasting = useBroadcast((b) => b.on && b.targets.includes(paneId));
   const others = useBroadcast((b) => b.targets.length - 1);
   const host = useRef<HTMLDivElement>(null);
   const fitRef = useRef<FitAddon>();
+  const gpuRef = useRef<{ refresh(): void; dispose(): void }>();
   const termRef = useRef<Terminal>();
   const tidRef = useRef<string>();
   const [recording, setRecording] = useState(false);
@@ -510,6 +542,7 @@ function TerminalPane({ sid, tab, visible, label, rect, focused, onFocus, onHead
     // smooth at the display's frame rate. Without WebGL, or if the GPU context is
     // lost, xterm falls back to its DOM renderer.
     const gpu = attachGpuRenderer(term);
+    gpuRef.current = gpu;
     try { fit.fit(); } catch { /* hidden */ }
     // The atlas of drawn letters must use the real font: redraw once it has loaded.
     void document.fonts?.ready.then(() => { if (!disposed) { gpu.refresh(); try { fit.fit(); } catch { /* hidden */ } } });
@@ -534,6 +567,8 @@ function TerminalPane({ sid, tab, visible, label, rect, focused, onFocus, onHead
         tidRef.current = tid;
         setRecording(recordThis);
         registerTerminal({ id: paneId, tid, label });
+        // A saved layout's start command is typed as if you had, once the shell is up.
+        if (tab.startCmd) send(`${tab.startCmd}\r`);
         term.focus();
       })
       .catch((e) => {
@@ -588,13 +623,20 @@ function TerminalPane({ sid, tab, visible, label, rect, focused, onFocus, onHead
       ahead.reset();
       if (tidRef.current) void api.terminalResize(tidRef.current, cols, rows);
     });
-    const ro = new ResizeObserver(() => {
-      if (!disposed && host.current && host.current.offsetWidth > 0) try { fit.fit(); } catch { /* ignore */ }
-    });
+    // Refit once the box has stopped changing: while a divider or the window is
+    // dragged the letters stay put instead of being redrawn at every step (the
+    // renderer blanks for a frame on each resize, which looked like flicker).
+    let refitTimer = 0;
+    const refit = () => { if (!disposed && host.current && host.current.offsetWidth > 0) try { fit.fit(); } catch { /* ignore */ } };
+    const ro = new ResizeObserver(() => { clearTimeout(refitTimer); refitTimer = window.setTimeout(refit, REFIT_MS); });
     ro.observe(host.current!);
+    const fitNow = () => { clearTimeout(refitTimer); refit(); };
+    window.addEventListener(FIT_NOW, fitNow);
 
     return () => {
       disposed = true;
+      clearTimeout(refitTimer);
+      window.removeEventListener(FIT_NOW, fitNow);
       ro.disconnect();
       input.dispose();
       parsed.dispose();
@@ -615,6 +657,8 @@ function TerminalPane({ sid, tab, visible, label, rect, focused, onFocus, onHead
     if (visible) {
       requestAnimationFrame(() => {
         try { fitRef.current?.fit(); } catch { /* ignore */ }
+        // A hidden pane's GPU letters can be dropped by the webview; draw them afresh.
+        gpuRef.current?.refresh();
         termRef.current?.focus();
       });
     }
@@ -626,10 +670,10 @@ function TerminalPane({ sid, tab, visible, label, rect, focused, onFocus, onHead
     <div
       className={`term-pane ${rect ? "laid" : ""} ${rect && focused ? "focused" : ""} ${broadcasting ? "broadcasting" : ""}`}
       style={{ visibility: visible ? "visible" : "hidden", ...(rect ? { inset: "auto", left: `${rect.x * 100}%`, top: `${rect.y * 100}%`, width: `${rect.w * 100}%`, height: `${rect.h * 100}%` } : {}) }}
-      onPointerDownCapture={onFocus}
+      onPointerDownCapture={() => onFocus(tab.key)}
     >
       {(rect || broadcasting) && (
-        <div className="term-pane-head" onPointerDown={rect ? onHeadDown : undefined} title={rect ? "Drag to move this terminal" : undefined}>
+        <div className="term-pane-head" onPointerDown={rect ? (e) => onHeadDown(e, tab.key, tab.title) : undefined} title={rect ? "Drag to move this terminal" : undefined}>
           <span className="mono">{label}</span>
           {broadcasting && <span className="term-broadcast-tag"><Radio size={11} /> typing also goes to {others} other terminal{others === 1 ? "" : "s"}</span>}
         </div>
@@ -667,7 +711,7 @@ function TerminalPane({ sid, tab, visible, label, rect, focused, onFocus, onHead
       )}
     </div>
   );
-}
+});
 
 /** "Type in several": choose terminals (any server) that get the same keys; clearly marked while on. */
 function BroadcastMenu() {

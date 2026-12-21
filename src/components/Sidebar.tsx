@@ -10,7 +10,7 @@ import { isMac, KEYS } from "../lib/platform";
 import { useResolvedTheme, useSettings } from "../lib/settings";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { asApiError, Profile } from "../lib/api";
-import { openProfileWindow, openServerWindow } from "../lib/windows";
+import { openBlankWindow, openPageWindow, openProfileWindow, openServerWindow, PAGES, type GlobalPage } from "../lib/windows";
 import { Point, useTearOff } from "../lib/tearOff";
 import { applyOrder, useServerOrder } from "../lib/serverOrder";
 import { openContextMenu, TearGhost } from "./ContextMenu";
@@ -170,34 +170,39 @@ export function Sidebar() {
           </Animated>
         ))}
       </div>
-      <div className="sidebar-foot">
+      <div className="sidebar-foot" onContextMenu={(e) => {
+        const b = (e.target as Element).closest<HTMLElement>("[data-page]");
+        const page = b?.dataset.page;
+        if (!page || !(PAGES as readonly string[]).includes(page)) return;
+        openContextMenu(e, [{ label: "Open in new window", icon: AppWindow, run: () => void openPageWindow(page as GlobalPage, b!.dataset.pageName ?? "Orbital").catch((err) => useStore.getState().toast({ kind: "error", title: "Couldn't open a window", body: asApiError(err).message })) }]);
+      }}>
         <JobsMenu />
-        <button title={rail ? "Changes" : undefined} className={`nav-item ${globalView === "changes" ? "on" : ""}`} onClick={() => setGlobalView("changes")}>
+        <button title={rail ? "Changes" : undefined} className={`nav-item ${globalView === "changes" ? "on" : ""}`} data-page="changes" data-page-name="Changes" onClick={() => setGlobalView("changes")}>
           <Sparkles size={15} /> Changes
         </button>
-        <button title={rail ? "Domains" : undefined} className={`nav-item ${globalView === "domains" ? "on" : ""}`} onClick={() => setGlobalView("domains")}>
+        <button title={rail ? "Domains" : undefined} className={`nav-item ${globalView === "domains" ? "on" : ""}`} data-page="domains" data-page-name="Domains" onClick={() => setGlobalView("domains")}>
           <Globe size={15} /> Domains
         </button>
-        <button title={rail ? "Activity log" : undefined} className={`nav-item ${globalView === "activity" ? "on" : ""}`} onClick={() => setGlobalView("activity")}>
+        <button title={rail ? "Activity log" : undefined} className={`nav-item ${globalView === "activity" ? "on" : ""}`} data-page="activity" data-page-name="Activity log" onClick={() => setGlobalView("activity")}>
           <Activity size={15} /> Activity log
         </button>
-        <button title={rail ? "Snippets" : undefined} className={`nav-item ${globalView === "snippets" ? "on" : ""}`} onClick={() => setGlobalView("snippets")}>
+        <button title={rail ? "Snippets" : undefined} className={`nav-item ${globalView === "snippets" ? "on" : ""}`} data-page="snippets" data-page-name="Snippets" onClick={() => setGlobalView("snippets")}>
           <SquareCode size={15} /> Snippets
         </button>
-        <button title={rail ? "Security" : undefined} className={`nav-item ${globalView === "knownHosts" ? "on" : ""}`} onClick={() => setGlobalView("knownHosts")}>
+        <button title={rail ? "Security" : undefined} className={`nav-item ${globalView === "knownHosts" ? "on" : ""}`} data-page="knownHosts" data-page-name="Security" onClick={() => setGlobalView("knownHosts")}>
           <KeyRound size={15} /> Security
         </button>
-        <button title={rail ? "Settings" : undefined} className={`nav-item ${globalView === "settings" ? "on" : ""}`} onClick={() => setGlobalView("settings")}>
+        <button title={rail ? "Settings" : undefined} className={`nav-item ${globalView === "settings" ? "on" : ""}`} data-page="settings" data-page-name="Settings" onClick={() => setGlobalView("settings")}>
           <Settings size={15} /> Settings
         </button>
-        <button title={rail ? "Handbook" : undefined} className={`nav-item ${globalView === "handbook" ? "on" : ""}`} onClick={() => setGlobalView("handbook")}>
+        <button title={rail ? "Handbook" : undefined} className={`nav-item ${globalView === "handbook" ? "on" : ""}`} data-page="handbook" data-page-name="Handbook" onClick={() => setGlobalView("handbook")}>
             <BookOpen size={15} /> Handbook
         </button>
         <div className="nav-pair">
-          <button title={rail ? "Help" : undefined} className={`nav-item ${globalView === "help" ? "on" : ""}`} onClick={() => setGlobalView("help")}>
+          <button title={rail ? "Help" : undefined} className={`nav-item ${globalView === "help" ? "on" : ""}`} data-page="help" data-page-name="Help" onClick={() => setGlobalView("help")}>
             <LifeBuoy size={15} /> Help
           </button>
-          <button title={rail ? "Feedback" : undefined} className={`nav-item ${globalView === "feedback" ? "on" : ""}`} onClick={() => setGlobalView("feedback")}>
+          <button title={rail ? "Feedback" : undefined} className={`nav-item ${globalView === "feedback" ? "on" : ""}`} data-page="feedback" data-page-name="Feedback" onClick={() => setGlobalView("feedback")}>
             <MessageSquare size={15} /> Feedback
           </button>
         </div>
@@ -256,6 +261,9 @@ function AddMenu() {
         <div className="menu flip add-menu" role="menu">
           <button role="menuitem" className="menu-item" onClick={pick(() => setEditing("new"))}>
             <Plus size={14} /><span className="menu-name">Add server…</span><span className="state">{KEYS.newServer}</span>
+          </button>
+          <button role="menuitem" className="menu-item" onClick={pick(() => void openBlankWindow().catch((err) => useStore.getState().toast({ kind: "error", title: "Couldn't open a window", body: asApiError(err).message })))}>
+            <AppWindow size={14} /><span className="menu-name">New window<small>Another Orbital window, like a browser's</small></span>
           </button>
           {offerImport && (
             <button role="menuitem" className="menu-item" onClick={pick(() => setImportingSsh(true))}>

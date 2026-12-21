@@ -1,4 +1,4 @@
-import type { Layout } from "./lib/termLayout";
+import { dock, keysOf, prune, type Layout } from "./lib/termLayout";
 import { canRetryPassword } from "./lib/connectHelp";
 import { preloadEditor } from "./lib/editorLoader";
 import type { TermLaunch } from "./lib/api";
@@ -39,6 +39,8 @@ export interface TermTab {
   root: boolean;
   /** What it runs: a shell (default), a tmux session or a container's shell. */
   launch?: TermLaunch;
+  /** Typed into the shell once it is open (from a saved layout). */
+  startCmd?: string;
 }
 
 export interface SessionState {
@@ -151,7 +153,7 @@ interface State {
   setTab(sessionId: string, tab: Tab): void;
   patch(sessionId: string, p: Partial<SessionState> | ((s: SessionState) => Partial<SessionState>)): void;
   /** Open a shell. `asRoot` defaults to the "terminals as root" setting when this server has sudo. */
-  openTerminal(sessionId: string, cwd?: string | null, asRoot?: boolean, launch?: TermLaunch): void;
+  openTerminal(sessionId: string, cwd?: string | null, asRoot?: boolean, launch?: TermLaunch, startCmd?: string, background?: boolean): void;
   closeTerminal(sessionId: string, key: string): void;
   pushMetrics(sessionId: string, m: Metrics): void;
   detectTools(sessionId: string): Promise<void>;
@@ -440,7 +442,7 @@ export const useStore = create<State>((set, get) => ({
     });
   },
 
-  openTerminal(sessionId, cwd = null, asRoot, launch) {
+  openTerminal(sessionId, cwd = null, asRoot, launch, startCmd, background) {
     const n = ++termSeq;
     const key = `t${n}`;
     const sess = get().sessions[sessionId];
@@ -453,11 +455,16 @@ export const useStore = create<State>((set, get) => ({
     const where = cwd ? cwd.split("/").filter(Boolean).pop() ?? "/" : null;
     const title =
       run.kind === "tmux" ? `tmux ${run.session}` : run.kind === "container" ? run.id : where ?? (root || sess.profile.username === "root" ? "root" : "shell");
-    get().patch(sessionId, (s) => ({
-      terminals: [...s.terminals, { key, title, cwd, root: root || s.profile.username === "root", launch: run }],
-      activeTerminal: key,
-      tab: "terminal",
-    }));
+    get().patch(sessionId, (s) => {
+      const terminals = [...s.terminals, { key, title, cwd, root: root || s.profile.username === "root", launch: run, ...(startCmd ? { startCmd } : {}) }];
+      // Several terminals on screen: the new one takes the place of the one you are in, the rest stay as they are.
+      const layout = prune(s.termLayout, s.terminals.map((t) => t.key));
+      if (layout && s.activeTerminal && keysOf(layout).includes(s.activeTerminal)) {
+        return { terminals, termLayout: dock(layout, key, s.activeTerminal, "center"), activeTerminal: key, ...(background ? {} : { tab: "terminal" as const }) };
+      }
+      // From the Terminal tab's own + buttons the new terminal opens beside the one you are in: you stay where you are.
+      return { terminals, ...(background && s.activeTerminal ? {} : { activeTerminal: key, tab: "terminal" as const }) };
+    });
   },
 
   closeTerminal(sessionId, key) {

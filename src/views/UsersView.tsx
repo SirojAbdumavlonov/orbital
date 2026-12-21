@@ -1,5 +1,6 @@
 import { PaneClose } from "../components/PaneClose";
-import { KeyRound, Lock, LockOpen, Plus, RefreshCw, Search, ShieldCheck, Trash2, UserPlus } from "lucide-react";
+import { CrashGuard } from "../components/CrashGuard";
+import { FolderLock, KeyRound, Lock, LockOpen, Plus, RefreshCw, Search, ShieldCheck, Trash2, UserPlus } from "lucide-react";
 import { useMemo, useState } from "react";
 import { confirm, DrawerClose, Modal, StateDot, Rows, Skeleton } from "../components/ui";
 import { api, asApiError, NewUser, UserAccount, UserChange, UsersReport } from "../lib/api";
@@ -7,6 +8,7 @@ import { useRemote, withSafetyOverride } from "../lib/remote";
 import { SessionState, useStore } from "../store";
 import { useKept } from "../lib/kept";
 import { LocalKeyPicker } from "../components/LocalKeyPicker";
+import { SftpUserDialog } from "../components/SftpUserDialog";
 
 /** Groups people are usually added to, with what they grant. */
 const COMMON_GROUPS: Record<string, string> = {
@@ -181,6 +183,7 @@ export function UsersView({ s }: { s: SessionState }) {
   const [showSystem, setShowSystem] = useState(false);
   const [sel, setSel] = useKept<string | null>(`${s.info.id}:users:sel`, null);
   const [adding, setAdding] = useState(false);
+  const [sftpOnly, setSftpOnly] = useState(false);
   const [groups, setGroups] = useState<string[] | null>(null);
   const [pwFor, setPwFor] = useState(false);
   const [newPw, setNewPw] = useState("");
@@ -232,6 +235,7 @@ export function UsersView({ s }: { s: SessionState }) {
         <div className="search"><Search size={14} /><input className="input" placeholder="Find a user or group" value={q} onChange={(e) => setQ(e.target.value)} /></div>
         <label className="check" style={{ alignItems: "center" }}><input type="checkbox" checked={showSystem} onChange={(e) => setShowSystem(e.target.checked)} /><span>Show system accounts</span></label>
         <span className="spacer" />
+        {r && <button className="btn" title="An account that can only upload and download files, with no shell" onClick={() => setSftpOnly(true)}><FolderLock size={13} /> SFTP-only user</button>}
         {r && <button className="btn primary" onClick={() => setAdding(true)}><UserPlus size={13} /> Add user</button>}
         <button className="icon-btn" aria-label="Refresh" onClick={reload}><RefreshCw size={14} className={loading ? "spin" : ""} /></button>
       </div>
@@ -326,6 +330,7 @@ export function UsersView({ s }: { s: SessionState }) {
           </aside>
         </div>
       )}
+      {sftpOnly && <CrashGuard name="SFTP-only user" layer onDismiss={() => setSftpOnly(false)}><SftpUserDialog s={s} onClose={() => { setSftpOnly(false); void reload(); }} /></CrashGuard>}
       {adding && r && <AddUserDialog s={s} report={r} onClose={() => setAdding(false)} onDone={setData} />}
     </div>
   );

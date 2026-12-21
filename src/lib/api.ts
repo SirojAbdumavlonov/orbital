@@ -1429,6 +1429,9 @@ export interface CleanupItem {
 // ---------- terminals: what they run ----------
 
 /** A login shell, a tmux session (created or reattached by name), or a shell inside a Docker container. */
+/** SFTP-only accounts on a server (Users tab). */
+export interface SftpState { includesDropins: boolean; enabled: boolean; users: string[]; passwordLogin: boolean | null }
+
 export type TermLaunch = { kind: "shell" } | { kind: "tmux"; session: string } | { kind: "container"; id: string };
 
 export interface TmuxSession {
@@ -1738,6 +1741,9 @@ export const api = {
   processUsage: (sessionId: string) => invoke<ProcessReport>("process_usage", { sessionId }),
   listUsers: (sessionId: string) => invoke<UsersReport>("list_users", { sessionId }),
   /** The password, when given, goes to chpasswd over stdin on the server. */
+  sftpState: (sessionId: string) => invoke<SftpState>("sftp_state", { sessionId }),
+  createSftpUser: (sessionId: string, name: string, password: string | null, key: string | null) => invoke<SftpState>("create_sftp_user", { sessionId, name, password, key }),
+  removeSftpUser: (sessionId: string, name: string, deleteFiles: boolean) => invoke<SftpState>("remove_sftp_user", { sessionId, name, deleteFiles }),
   createUser: (sessionId: string, user: NewUser, password: string | null) => invoke<UsersReport>("create_user", { sessionId, user, password }),
   changeUser: (sessionId: string, name: string, change: UserChange, password: string | null = null, force = false) =>
     invoke<UsersReport>("change_user", { sessionId, name, change, password, force }),
@@ -1828,6 +1834,7 @@ export const api = {
     return invoke<string>("open_terminal", { sessionId, cols, rows, cwd, asRoot, launch, record, onEvent: ch });
   },
   /** Start or stop recording an open terminal (output only). */
+  setHideSecrets: (on: boolean) => invoke<void>("set_hide_secrets", { on }),
   terminalRecord: (terminalId: string, on: boolean) => invoke<void>("terminal_record", { terminalId, on }),
   /** tmux sessions on the server, to reattach (root's for root terminals). */
   terminalLimit: (sessionId: string) => invoke<number>("terminal_limit", { sessionId }),
@@ -1907,8 +1914,8 @@ export const api = {
   /** An open session's details (for a second window on the same server). */
   sessionInfo: (sessionId: string) => invoke<SessionInfo>("session_info", { sessionId }),
   /** Another Orbital window: on an open server (`attach`), connecting to a saved one (`connect`), or empty. */
-  openWindow: (w: { attach?: string | null; connect?: string | null; tab?: string | null; title?: string; at?: { x: number; y: number } | null }) =>
-    invoke<void>("open_window", { attach: w.attach ?? null, connect: w.connect ?? null, tab: w.tab ?? null, title: w.title ?? null, x: w.at?.x ?? null, y: w.at?.y ?? null }),
+  openWindow: (w: { attach?: string | null; connect?: string | null; tab?: string | null; page?: string | null; title?: string; at?: { x: number; y: number } | null }) =>
+    invoke<void>("open_window", { attach: w.attach ?? null, connect: w.connect ?? null, tab: w.tab ?? null, page: w.page ?? null, title: w.title ?? null, x: w.at?.x ?? null, y: w.at?.y ?? null }),
   notifyChannels: () => invoke<NotifyChannel[]>("notify_channels"),
   saveNotifyChannel: (id: string | null, input: NotifyChannelInput) => invoke<NotifyChannel>("save_notify_channel", { id, input }),
   deleteNotifyChannel: (id: string) => invoke<void>("delete_notify_channel", { id }),

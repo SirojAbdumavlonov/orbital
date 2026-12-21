@@ -32,6 +32,16 @@ export function nextFont(size: number, k: ZoomKey, base = 13): number {
   return Math.min(FONT.max, Math.max(FONT.min, size + (k === "in" ? 1 : -1)));
 }
 
+/** Scroll distance (pixels) that counts as one zoom step. */
+export const WHEEL_STEP = 60;
+
+/** Wheel movement adds up until it is a whole step: how many steps (up = in) and what is left over. Pure; tested. */
+export function wheelSteps(carry: number, deltaY: number): { steps: number; carry: number } {
+  const total = carry - deltaY;
+  const steps = Math.trunc(total / WHEEL_STEP);
+  return { steps, carry: total - steps * WHEEL_STEP };
+}
+
 /** Applies the interface zoom: the webview's own zoom in the app, CSS zoom in a plain browser (the demo). */
 export async function applyUiZoom(z: number) {
   try {
@@ -70,9 +80,49 @@ export function useZoom() {
       }
       showZoom(what);
     };
+    // ⌘ (Ctrl) + scroll, or a pinch on the trackpad (which arrives as Ctrl + wheel), zooms the text of the terminal or editor under the pointer.
+    let carry = 0;
+    const wheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const t = e.target as Element | null;
+      const where = typeof t?.closest === "function" ? (t.closest(".xterm") ? "terminal" : t.closest(".monaco-editor") ? "editor" : null) : null;
+      if (!where) return;
+      e.preventDefault();
+      const r = wheelSteps(carry, e.deltaY);
+      carry = r.carry;
+      if (!r.steps) return;
+      const st = useSettings.getState();
+      const k: ZoomKey = r.steps > 0 ? "in" : "out";
+      let size = where === "terminal" ? st.terminalFontSize : st.editorFontSize;
+      for (let i = 0; i < Math.abs(r.steps); i++) size = nextFont(size, k);
+      st.set(where === "terminal" ? { terminalFontSize: size } : { editorFontSize: size });
+      showZoom(`${where === "terminal" ? "Terminal" : "Editor"} text ${size} pt`);
+    };
+    // Safari-style pinch (the app's webview on a Mac): the scale since the pinch began.
+    let pinchBase = 1;
+    const pinchStart = () => { pinchBase = 1; };
+    const pinch = (e: Event) => {
+      const t = e.target as Element | null;
+      if (!t?.closest?.(".xterm")) return;
+      e.preventDefault();
+      const scale = (e as unknown as { scale: number }).scale;
+      const st = useSettings.getState();
+      if (scale / pinchBase > 1.12) { pinchBase = scale; st.set({ terminalFontSize: nextFont(st.terminalFontSize, "in") }); }
+      else if (scale / pinchBase < 0.89) { pinchBase = scale; st.set({ terminalFontSize: nextFont(st.terminalFontSize, "out") }); }
+      else return;
+      showZoom(`Terminal text ${useSettings.getState().terminalFontSize} pt`);
+    };
     // Capture: before the terminal or the editor sees the keys.
     window.addEventListener("keydown", on, true);
-    return () => window.removeEventListener("keydown", on, true);
+    window.addEventListener("wheel", wheel, { capture: true, passive: false });
+    window.addEventListener("gesturestart", pinchStart as EventListener, true);
+    window.addEventListener("gesturechange", pinch, true);
+    return () => {
+      window.removeEventListener("keydown", on, true);
+      window.removeEventListener("wheel", wheel, true);
+      window.removeEventListener("gesturestart", pinchStart as EventListener, true);
+      window.removeEventListener("gesturechange", pinch, true);
+    };
   }, []);
 }
 

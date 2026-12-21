@@ -3558,6 +3558,55 @@ async fn terminal_recording_writes_a_cast_file() {
     engine.disconnect(&s.id).await.unwrap();
 }
 
+/// Typing is not slowed by Orbital: each key's echo comes back through the
+/// engine in a few milliseconds over a local connection, so what a person
+/// feels on a real server is the network and nothing of ours.
+#[tokio::test]
+async fn typed_keys_echo_back_without_delay() {
+    let Some(e) = env() else { return };
+    let Some(input) = key_profile(&e) else { return };
+    let engine = engine();
+    let p = engine.create_profile(input).unwrap();
+    let s = connect(&engine, &p.id, None).await;
+    let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
+    let h = heard.clone();
+    let tid = engine
+        .open_terminal(&s.id, 100, 30, Some("/tmp".into()), false, Default::default(), move |ev| {
+            if let orbital_core::terminal::TermEvent::Data(d) = ev {
+                h.lock().unwrap().extend_from_slice(&d);
+            }
+        })
+        .await
+        .unwrap();
+    // Let the shell print its prompt.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let mut times = Vec::new();
+    for i in 0..40u8 {
+        let ch = b'a' + (i % 26);
+        let before = heard.lock().unwrap().len();
+        let t0 = std::time::Instant::now();
+        engine.terminal_write(&tid, &[ch]).await.unwrap();
+        loop {
+            if heard.lock().unwrap().len() > before {
+                break;
+            }
+            if t0.elapsed() > Duration::from_secs(3) {
+                panic!("no echo for key {i}");
+            }
+            tokio::time::sleep(Duration::from_micros(200)).await;
+        }
+        times.push(t0.elapsed().as_secs_f64() * 1000.0);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    engine.terminal_close(&tid).await.unwrap();
+    engine.disconnect(&s.id).await.unwrap();
+    times.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let median = times[times.len() / 2];
+    let worst = times[times.len() - 1];
+    eprintln!("echo latency over localhost: median {median:.2} ms, worst {worst:.2} ms");
+    assert!(median < 30.0, "median echo took {median:.1} ms");
+}
+
 /// A connection holds a limited number of terminals, leaving room for the
 /// rest; recording can be switched on and off while one runs; a dry run of
 /// chosen updates refuses bad names.
@@ -5218,5 +5267,89 @@ async fn agent_access_looks_asks_and_is_audited() {
         .run_command(&s.id, &format!("rm -f {file} {file}.orbital-bak-* {link} {mark}"), true)
         .await
         .unwrap();
+    engine.disconnect(&s.id).await.unwrap();
+}
+
+/// An SFTP-only account is created, confined to its own folder (SFTP works, a command doesn't),
+/// and removed again with its files kept. Needs root through sudo and a password-enabled sshd on a
+/// disposable machine: ORBITAL_IT_USERS=1.
+#[tokio::test]
+async fn sftp_only_user_is_created_confined_and_removed() {
+    let Some(e) = env() else { return };
+    if std::env::var("ORBITAL_IT_USERS").is_err() || std::env::var("ORBITAL_IT_NO_PASSWORD").is_ok() {
+        eprintln!("skipped: set ORBITAL_IT_USERS=1 on a disposable machine");
+        return;
+    }
+    let engine = engine();
+    let s = sudo_session(&engine, &e).await;
+    let name = format!("sftp{}", std::process::id() % 100_000);
+    let secret = "Tr1cky-sftp pass!";
+
+    assert!(engine.create_sftp_user(&s.id, "root", Some(secret.into()), None).await.is_err());
+    assert!(
+        engine.create_sftp_user(&s.id, &name, None, None).await.is_err(),
+        "needs a way to sign in"
+    );
+    let st = engine.create_sftp_user(&s.id, &name, Some(secret.into()), None).await.unwrap();
+    assert!(st.enabled && st.users.contains(&name), "{st:?}");
+    // Creating it again is refused and changes nothing.
+    assert!(engine.create_sftp_user(&s.id, &name, Some(secret.into()), None).await.is_err());
+
+    let perms = engine
+        .run_command(
+            &s.id,
+            &format!("stat -c '%a %U' /srv/sftp/{name} /srv/sftp/{name}/files; getent passwd {name} | cut -d: -f7"),
+            true,
+        )
+        .await
+        .unwrap();
+    let words: Vec<&str> = perms.stdout.split_whitespace().collect();
+    assert_eq!(&words[..4], ["755", "root", "750", name.as_str()], "{}", perms.stdout);
+    assert!(words[4].ends_with("nologin"), "{}", perms.stdout);
+
+    // Signing in as it: files work inside its own folder, and nothing else does.
+    let other = Env {
+        host: e.host.clone(),
+        port: e.port,
+        user: name.clone(),
+        pass: secret.into(),
+        key: None,
+    };
+    let p = engine.create_profile(profile(&other, AuthMethod::Password, None)).unwrap();
+    // The server's key is already trusted from the first session, so this connects at once.
+    let t = engine
+        .connect(
+            &p.id,
+            ConnectOptions {
+                secret: Some(secret.into()),
+                remember: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("the SFTP-only account signs in");
+    let root = engine.list_dir(&t.id, "/").await.unwrap();
+    assert!(root.iter().any(|f| f.name == "files"), "{root:?}");
+    assert!(engine
+        .run_command(&t.id, "id", false)
+        .await
+        .map(|o| !o.stdout.contains("uid="))
+        .unwrap_or(true));
+    engine.disconnect(&t.id).await.unwrap();
+
+    let st = engine.remove_sftp_user(&s.id, &name, false).await.unwrap();
+    assert!(!st.users.contains(&name), "{st:?}");
+    let left = engine
+        .run_command(
+            &s.id,
+            &format!("test -d /srv/sftp/{name}/files && echo kept; id {name} 2>&1 | head -c 40"),
+            true,
+        )
+        .await
+        .unwrap();
+    assert!(left.stdout.contains("kept") && !left.stdout.contains("uid="), "{}", left.stdout);
+    engine.run_command(&s.id, &format!("rm -rf /srv/sftp/{name}"), true).await.unwrap();
+    // A normal account is never removed by this.
+    assert!(engine.remove_sftp_user(&s.id, "root", false).await.is_err());
     engine.disconnect(&s.id).await.unwrap();
 }

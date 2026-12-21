@@ -4,6 +4,17 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **Split terminals stay split**: with several terminals on screen, opening a new one or picking another tab swaps it into the pane you're in, and the others stay where they are. With a single terminal, the + buttons add one without switching to it.
+- **Faster typing after corrections**: typed keys keep appearing at once after a Backspace or Tab, even when you type faster than the server answers.
+- **Terminals as rounded cards**: when several terminals share the screen, each one is a rounded card with a gap between them, and the one you're typing in has an amber outline.
+- **Save terminal layouts**: the grid button on the Terminal tab saves the arrangement you dragged together (which terminal sits where, their sizes, folders, root or not) under a name, and opens it again on any server in one click. Each terminal can also have a command that is typed when it opens, such as `tail -f` on a log.
+- **Hide secrets in recordings**: next to "Record new terminals" (and in Settings → Terminal) a switch, on by default, saves passwords, tokens, Authorization headers, cloud keys, logins in addresses and private key blocks as `[hidden]`. It catches the usual shapes, not everything.
+- **SFTP-only users**: Users → "SFTP-only user" makes an account that can upload and download files in its own folder and nothing else (no shell, no forwarding), with a password, an SSH key or both. Orbital checks sshd's configuration and takes everything back if sshd refuses it or doesn't apply the rule. Connect to it from Orbital as an SFTP server. Removing the account keeps its files.
+- **Smoother terminals while you move them**: dragging a divider or resizing the window no longer redraws the letters at every step (they used to flicker and vanish for a moment); the terminal refits once when the movement stops, and dragging panes no longer redraws every terminal.
+- **Zoom the terminal with the scroll wheel or a pinch**: ⌘ (Ctrl) + scroll, or a pinch on the trackpad, changes the text size of the terminal or editor under the pointer. ⌘+ ⌘− ⌘0 still work.
+- **Open any page in its own window**: right-click Settings, Activity log or any other page in the sidebar, or a terminal tab, and choose "Open in new window". "New window" in the sidebar's + menu opens another empty Orbital window.
+- **Terminal text no longer scrambles after switching terminals**: going back to a terminal you left could show garbled letters until the next command. The terminal now redraws its letters when it is shown again.
+
 ## 3.7.0 (2026-12-21)
 
 - **Drag terminals into place**: drag a terminal's tab, or the title bar of a pane, onto the terminal area: near the left, right, top or bottom edge it docks there (with a preview), in the middle it swaps places. Layouts can nest, and the lines between panes can be dragged to resize. The two split buttons still work.

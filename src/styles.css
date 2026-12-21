@@ -2283,8 +2283,14 @@ body.file-dragging { user-select: none; cursor: grabbing; }
 .activity-source { padding: 10px 14px 0; }
 
 /* Terminal layout: panes dragged into place, dividers, drop preview, full screen. */
-.term-pane.laid { box-sizing: border-box; border: 1px solid var(--slate-4); }
-.term-pane.laid.focused { border-color: var(--amber-soft); box-shadow: inset 0 0 0 1px var(--amber-soft); }
+/* Panes are rounded cards on the frame colour: the transparent border is the gap between them. */
+.term-host:has(.term-pane.laid) { background: var(--frame); border-radius: 0 0 14px 14px; }
+.term-pane.laid {
+  box-sizing: border-box; border: 5px solid transparent; background: var(--term-bg); background-clip: padding-box;
+  border-radius: 16px; overflow: hidden; padding: 12px 8px 6px 14px;
+  box-shadow: inset 0 0 0 1px var(--slate-4);
+}
+.term-pane.laid.focused { box-shadow: inset 0 0 0 1px var(--amber-soft), inset 0 0 0 2px var(--amber-soft); }
 .term-pane.laid .term-pane-head { cursor: grab; user-select: none; touch-action: none; }
 .term-tab[data-term] { cursor: grab; touch-action: none; user-select: none; }
 .term-tab.dragging { opacity: 0.5; }

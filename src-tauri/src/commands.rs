@@ -758,6 +758,32 @@ pub async fn list_users(engine: Eng<'_>, session_id: String) -> R<UsersReport> {
 }
 
 #[tauri::command]
+pub async fn sftp_state(engine: Eng<'_>, session_id: String) -> R<orbital_core::sftpuser::SftpState> {
+    engine.sftp_state(&session_id).await
+}
+
+#[tauri::command]
+pub async fn create_sftp_user(
+    engine: Eng<'_>,
+    session_id: String,
+    name: String,
+    password: Option<String>,
+    key: Option<String>,
+) -> R<orbital_core::sftpuser::SftpState> {
+    engine.create_sftp_user(&session_id, &name, password, key).await
+}
+
+#[tauri::command]
+pub async fn remove_sftp_user(
+    engine: Eng<'_>,
+    session_id: String,
+    name: String,
+    delete_files: bool,
+) -> R<orbital_core::sftpuser::SftpState> {
+    engine.remove_sftp_user(&session_id, &name, delete_files).await
+}
+
+#[tauri::command]
 pub async fn create_user(engine: Eng<'_>, session_id: String, user: NewUser, password: Option<String>) -> R<UsersReport> {
     engine.create_user(&session_id, user, password).await
 }
@@ -1267,6 +1293,12 @@ pub async fn terminal_record(engine: Eng<'_>, terminal_id: String, on: bool) -> 
     engine.set_recording(&terminal_id, on).await
 }
 
+/// Settings → hide passwords and tokens from what recordings save (for every terminal, at once).
+#[tauri::command]
+pub fn set_hide_secrets(on: bool) {
+    orbital_core::recording::set_hide_secrets(on);
+}
+
 #[tauri::command]
 pub async fn terminal_write(engine: Eng<'_>, terminal_id: String, data: String) -> R<()> {
     engine.terminal_write(&terminal_id, data.as_bytes()).await
@@ -1614,7 +1646,7 @@ pub async fn session_info(engine: Eng<'_>, session_id: String) -> R<SessionInfo>
 
 /// Which window a new one starts as: an open server (`attach`, a session id),
 /// a saved server to connect to (`connect`, a profile id), and optionally on a tab.
-fn window_query(attach: Option<&str>, connect: Option<&str>, tab: Option<&str>) -> Result<String, Error> {
+fn window_query(attach: Option<&str>, connect: Option<&str>, tab: Option<&str>, page: Option<&str>) -> Result<String, Error> {
     let id_ok = |v: &str| !v.is_empty() && v.len() <= 64 && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
     let tab_ok = |v: &str| !v.is_empty() && v.len() <= 64 && v.chars().all(|c| c.is_ascii_alphanumeric() || "-_:".contains(c));
     let mut q = Vec::new();
@@ -1622,6 +1654,7 @@ fn window_query(attach: Option<&str>, connect: Option<&str>, tab: Option<&str>) 
         ("attach", attach, id_ok as fn(&str) -> bool),
         ("connect", connect, id_ok),
         ("tab", tab, tab_ok),
+        ("page", page, tab_ok),
     ] {
         if let Some(v) = v {
             if !ok(v) {
@@ -1649,11 +1682,16 @@ pub fn open_window(
     attach: Option<String>,
     connect: Option<String>,
     tab: Option<String>,
+    page: Option<String>,
     title: Option<String>,
     x: Option<f64>,
     y: Option<f64>,
 ) -> R<()> {
-    let q = window_query(attach.as_deref(), connect.as_deref(), tab.as_deref())?;
+    let mut q = window_query(attach.as_deref(), connect.as_deref(), tab.as_deref(), page.as_deref())?;
+    // A window with nothing to show yet is a new, empty Orbital window.
+    if q.is_empty() {
+        q = "window=1".into();
+    }
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
     let label = format!("win-{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
     let url = if q.is_empty() {
@@ -1692,12 +1730,14 @@ mod window_tests {
     #[test]
     fn window_query_takes_only_ids_and_tab_names() {
         assert_eq!(
-            super::window_query(Some("a1b2-c3"), None, Some("tool:docker")).unwrap(),
+            super::window_query(Some("a1b2-c3"), None, Some("tool:docker"), None).unwrap(),
             "attach=a1b2-c3&tab=tool:docker"
         );
-        assert_eq!(super::window_query(None, None, None).unwrap(), "");
-        assert!(super::window_query(Some("x&connect=y"), None, None).is_err());
-        assert!(super::window_query(None, None, Some("files#<script>")).is_err());
+        assert_eq!(super::window_query(None, None, None, None).unwrap(), "");
+        assert!(super::window_query(Some("x&connect=y"), None, None, None).is_err());
+        assert!(super::window_query(None, None, Some("files#<script>"), None).is_err());
+        assert_eq!(super::window_query(None, None, None, Some("settings")).unwrap(), "page=settings");
+        assert!(super::window_query(None, None, None, Some("a&b")).is_err());
     }
 
     #[test]
