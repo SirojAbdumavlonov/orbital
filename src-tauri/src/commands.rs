@@ -1676,6 +1676,8 @@ fn window_position(x: Option<f64>, y: Option<f64>) -> Option<(f64, f64)> {
 
 /// Opens another Orbital window, on a server (and tab) or empty. Windows share
 /// the engine: an attached window uses the same connection.
+// The arguments are the UI's call: one for each thing a window can open with.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub fn open_window(
     app: tauri::AppHandle,
