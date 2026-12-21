@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 3.8.0 (2026-12-21)
+
 - **Split terminals stay split**: with several terminals on screen, opening a new one or picking another tab swaps it into the pane you're in, and the others stay where they are. With a single terminal, the + buttons add one without switching to it.
 - **Faster typing after corrections**: typed keys keep appearing at once after a Backspace or Tab, even when you type faster than the server answers.
 - **Terminals as rounded cards**: when several terminals share the screen, each one is a rounded card with a gap between them, and the one you're typing in has an amber outline.
