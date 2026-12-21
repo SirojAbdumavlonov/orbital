@@ -4,8 +4,9 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
-## 3.8.0 (2026-12-21)
-
+- **Groups inside groups**: server groups now nest like folders (for example orbital → development → environment). Create them from the sidebar's +, drag a server onto a group to move it, and right-click a group to add one inside it, rename, move or delete it. Deleting a group keeps its servers.
+- **Completion at the cursor**: the terminal now lists what can come next as you type: commands, subcommands, options, files under a path and lines from your history, each with a short note. ↓ chooses and Tab types it; until you press ↓, Tab works as in any shell. Turn it off in Settings → Terminal.
+- **The connected dot is whole again**: in the narrow sidebar the green dot on a server was cut in half.
 - **Split terminals stay split**: with several terminals on screen, opening a new one or picking another tab swaps it into the pane you're in, and the others stay where they are. With a single terminal, the + buttons add one without switching to it.
 - **Faster typing after corrections**: typed keys keep appearing at once after a Backspace or Tab, even when you type faster than the server answers.
 - **Terminals as rounded cards**: when several terminals share the screen, each one is a rounded card with a gap between them, and the one you're typing in has an amber outline.

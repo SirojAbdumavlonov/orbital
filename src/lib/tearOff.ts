@@ -71,6 +71,9 @@ export function useTearOff(
   const dropAt = (d: NonNullable<typeof drag.current>, e: { clientX: number; clientY: number }): Drop | null => {
     const group = d.el.dataset.orderGroup;
     if (!onReorder || !group) return null;
+    // A group's heading takes the item in.
+    const into = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>("[data-drop-group]");
+    if (into && `in:${into.dataset.dropGroup}` !== group) return { id: `group:${into.dataset.dropGroup}`, after: false };
     const t = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>("[data-order-group]");
     if (!t || t.dataset.orderGroup !== group || !t.dataset.tearId || t.dataset.tearId === d.id) return null;
     return { id: t.dataset.tearId, after: dropSide(t.getBoundingClientRect(), { x: e.clientX, y: e.clientY }, t.dataset.orderDir === "x" ? "x" : "y") };

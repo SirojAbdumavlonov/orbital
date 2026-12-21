@@ -48,6 +48,8 @@ export interface Settings {
   sshConfigPath: string;
   /** Suggest commands under the terminal (from the server's shell history and common next steps). */
   terminalSuggestions: boolean;
+  /** The completion list at the cursor. */
+  terminalPopup: boolean;
   /** Draw typed keys at once instead of waiting for the server's echo (local echo). */
   terminalLocalEcho: boolean;
   /** New terminals run in tmux, so they survive disconnects and can be reattached. */
@@ -135,6 +137,7 @@ const DEFAULTS: Settings = {
   autoUpdates: true,
   sshConfigPath: "",
   terminalSuggestions: true,
+  terminalPopup: true,
   terminalLocalEcho: true,
   terminalTmux: false,
   restoreSession: true,

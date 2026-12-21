@@ -369,6 +369,9 @@ export function SettingsView() {
           <Row title="Show typing at once" hint="What you type at a shell prompt appears immediately, without waiting for the server, so a distant server feels like a local one. The server's own echo then confirms it; if it differs, the server's version replaces it. Not used for passwords (they aren't echoed), in full-screen programs like vim or htop, or for keys other than plain characters.">
             <input type="checkbox" className="switch" checked={st.terminalLocalEcho} onChange={(e) => st.set({ terminalLocalEcho: e.target.checked })} />
           </Row>
+          <Row title="Completion list" hint="A small list at the cursor, as in a code editor: commands, subcommands, options, files under a path and lines from history. ↓ to choose, then Tab types it; until then Tab goes to the shell. Esc closes it for the line.">
+            <input type="checkbox" className="switch" checked={st.terminalPopup} onChange={(e) => st.set({ terminalPopup: e.target.checked })} />
+          </Row>
           <Row title="Suggest commands" hint="Under the terminal: commands from the server's shell history that start with what you typed, and common next steps (after nginx -t, reload nginx). → or a click types one; Enter is always yours. History lines that look like they hold a password are left out.">
             <input type="checkbox" className="switch" checked={st.terminalSuggestions} onChange={(e) => st.set({ terminalSuggestions: e.target.checked })} />
           </Row>

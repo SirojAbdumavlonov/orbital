@@ -19,6 +19,8 @@ import { codeFont, useAccentColor, useResolvedTheme, useSettings } from "../lib/
 import { SessionState, TermTab, useStore } from "../store";
 import { LineTracker, suggest } from "../lib/suggest";
 import { keySender, Typeahead } from "../lib/typeahead";
+import { complete, pathQuery, type Completion } from "../lib/complete";
+import { TermCompletions, type CompletionMenu } from "../components/TermCompletions";
 import { OutputHighlighter, type OutColors } from "../lib/outputHighlight";
 import { useTerminalScheme } from "../lib/profileScheme";
 import { okToCloseTab } from "../lib/closeGuard";
@@ -443,6 +445,16 @@ const TerminalPane = memo(function TerminalPane({ sid, tab, visible, label, rect
   const suggestOn = useSettings((x) => x.terminalSuggestions);
   const suggestOnRef = useRef(suggestOn);
   suggestOnRef.current = suggestOn;
+  const popupOn = useSettings((x) => x.terminalPopup);
+  const popupOnRef = useRef(popupOn);
+  popupOnRef.current = popupOn;
+  const [menu, setMenuState] = useState<CompletionMenu | null>(null);
+  const menuRef = useRef<CompletionMenu | null>(null);
+  const setMenu = (m: CompletionMenu | null) => { menuRef.current = m; setMenuState(m); };
+  /** The line on which Esc closed the list: it stays closed until the next one. */
+  const dismissed = useRef(false);
+  /** Folders already listed for path completion, forgotten at each Enter. */
+  const folders = useRef(new Map<string, { name: string; folder: boolean }[]>());
   const [sugg, setSugg] = useState<string[]>([]);
   const suggRef = useRef<string[]>([]);
   const tracker = useRef(new LineTracker());
@@ -482,6 +494,64 @@ const TerminalPane = memo(function TerminalPane({ sid, tab, visible, label, rect
       setSugg(next);
     }
   };
+
+  /** The list at the cursor, under the same rules: only for a line the shell echoed. */
+  const refreshMenu = useRef(() => {});
+  refreshMenu.current = () => {
+    const term = termRef.current;
+    const pane = host.current?.parentElement;
+    const t = tracker.current;
+    const off = () => { if (menuRef.current) setMenu(null); };
+    if (!t.line) dismissed.current = false;
+    if (!term || !pane || !popupOnRef.current || dismissed.current || term.buffer.active.type !== "normal" || !t.known || !t.line) return off();
+    const { before, after } = cursorText(term);
+    if (after.trim() || !before.endsWith(t.line)) return off();
+    const path = pathQuery(t.line);
+    if (path && !folders.current.has(path.dir)) {
+      folders.current.set(path.dir, []);
+      void api.listDir(sid, path.dir).then((list) => {
+        folders.current.set(path.dir, list.map((e) => ({ name: e.name, folder: e.kind === "dir" })));
+        refreshMenu.current();
+      }).catch(() => {});
+    }
+    const items = complete(t.line, { session: typed.current, history: history.current }, path ? folders.current.get(path.dir) : []);
+    const screen = term.element?.querySelector(".xterm-screen")?.getBoundingClientRect();
+    if (!items.length || !screen) return off();
+    const box = pane.getBoundingClientRect();
+    const b = term.buffer.active;
+    const above = b.cursorY >= term.rows / 2;
+    const x = Math.max(4, Math.min(screen.left - box.left + b.cursorX * (screen.width / term.cols), box.width - 344));
+    const y = screen.top - box.top + (b.cursorY + (above ? 0 : 1)) * (screen.height / term.rows);
+    const old = menuRef.current;
+    const same = !!old && old.items.map((i) => i.label).join() === items.map((i) => i.label).join();
+    if (same && old.x === x && old.y === y) return;
+    setMenu({ items, x, y, above, index: same ? old.index : 0, entered: same && old.entered });
+  };
+
+  /** Type the rest of a completion at the cursor. Enter stays the user's. */
+  const pick = (c: Completion) => {
+    if (!tidRef.current) return;
+    sendRef.current(c.insert);
+    tracker.current.feed(c.insert);
+    setMenu(null);
+    termRef.current?.focus();
+  };
+
+  /** Keys the open list takes. True when it used the key. */
+  const menuKey = (e: KeyboardEvent) => {
+    const m = menuRef.current;
+    if (!m || e.type !== "keydown" || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return false;
+    if (e.key === "Escape") { dismissed.current = true; setMenu(null); }
+    else if (e.key === "ArrowDown") setMenu({ ...m, entered: true, index: m.entered ? (m.index + 1) % m.items.length : 0 });
+    else if (e.key === "ArrowUp" && m.entered) setMenu(m.index ? { ...m, index: m.index - 1 } : { ...m, entered: false });
+    else if (e.key === "Tab" && m.entered) pick(m.items[m.index]);
+    else if (e.key === "ArrowRight" && (m.entered || !suggRef.current.length)) pick(m.items[m.entered ? m.index : 0]);
+    else return false;
+    e.preventDefault();
+    return true;
+  };
+  const menuKeyRef = useRef(menuKey);
+  menuKeyRef.current = menuKey;
 
   /** Type the rest of a suggestion at the prompt. Enter stays the user's. */
   const accept = (cmd: string) => {
@@ -584,6 +654,7 @@ const TerminalPane = memo(function TerminalPane({ sid, tab, visible, label, rect
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         refresh.current();
+        refreshMenu.current();
         colorInput.current();
       });
     };
@@ -593,6 +664,7 @@ const TerminalPane = memo(function TerminalPane({ sid, tab, visible, label, rect
       const t = tracker.current;
       const shown = !!t.line && cursorText(term).before.endsWith(t.line);
       const done = t.feed(d);
+      if (d.includes("\r")) folders.current.clear();
       if (done && shown) typed.current = [...typed.current.filter((c) => c !== done), done].slice(-200);
       if (useSettings.getState().terminalLocalEcho) {
         const b = term.buffer.active;
@@ -612,6 +684,7 @@ const TerminalPane = memo(function TerminalPane({ sid, tab, visible, label, rect
     // → at the end of the line takes the first suggestion, as in fish.
     term.attachCustomKeyEventHandler((e) => {
       if (handleClipboardKey(term, e)) return false;
+      if (menuKeyRef.current(e)) return false;
       if (e.type === "keydown" && e.key === "ArrowRight" && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && suggRef.current.length > 0) {
         accept(suggRef.current[0]);
         return false;
@@ -665,6 +738,8 @@ const TerminalPane = memo(function TerminalPane({ sid, tab, visible, label, rect
   }, [visible]);
 
   useEffect(() => refresh.current(), [suggestOn]);
+  useEffect(() => refreshMenu.current(), [popupOn]);
+  useEffect(() => { if (!focused && menuRef.current) setMenu(null); }, [focused]);
 
   return (
     <div
@@ -692,6 +767,7 @@ const TerminalPane = memo(function TerminalPane({ sid, tab, visible, label, rect
           { label: "Paste", run: () => void pasteInto(term) },
         ]);
       }} />
+      {menu && visible && <TermCompletions menu={menu} onPick={pick} />}
       {suggestOn && (
         <div className="term-suggest" aria-label="Suggested commands">
           {sugg.length > 0 ? (

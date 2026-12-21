@@ -204,6 +204,9 @@ input, textarea, select, button { font: inherit; color: inherit; }
 /* In the strip a server is its tile. */
 .app.no-sidebar .sidebar .server { width: 34px; height: 34px; margin: 0 0 4px 7px; padding: 0; gap: 0; grid-template-columns: 34px; grid-template-rows: 34px; border-radius: 11px; }
 .app.no-sidebar .sidebar .server > :first-child { justify-self: center; align-self: center; }
+/* The status dot sits on the tile's corner, so the tile mustn't cut it off; what's beside the tile is taken away instead. */
+.app.no-sidebar .sidebar .server { overflow: visible; }
+.app.no-sidebar .sidebar .server > :nth-child(n + 2) { visibility: hidden; }
 .app.no-sidebar .sidebar .server.active { box-shadow: inset 0 0 0 1.5px var(--amber); }
 .app.no-sidebar > .sidebar::after { display: none; }
 .app.no-sidebar > .sidebar { clip-path: inset(0); }
@@ -239,6 +242,9 @@ input, textarea, select, button { font: inherit; color: inherit; }
 .sidebar-home { padding: 0 8px 4px; }
 .icon-btn:disabled { opacity: .35; cursor: default; }
 .sidebar-scroll { flex: 1; overflow-y: auto; padding: 0 8px 12px; }
+.app:not(.no-sidebar) .sidebar-scroll .group-name { padding-left: calc(8px + var(--depth, 0) * 14px); }
+.app:not(.no-sidebar) .sidebar .server { margin-left: calc(var(--depth, 0) * 14px); }
+button.group-name.drop-into { color: var(--ink); background: var(--amber-soft); border-radius: var(--radius-s); }
 .group-name { color: var(--ink-3); font-size: 12px; font-weight: 500; padding: 10px 8px 4px; }
 .sidebar-scroll > div:first-child > .group-name { padding-top: 0; }
 .server {
@@ -2305,3 +2311,13 @@ body.file-dragging { user-select: none; cursor: grabbing; }
 .app.term-full > .main { border-radius: 0; border: 0; }
 .app.term-full > .main .header { display: none; }
 .app.term-full .term-tabs { padding-left: calc(var(--lights-w) + 8px); }
+
+/* The terminal's completion list at the cursor. */
+.term-complete { position: absolute; z-index: 6; width: 340px; max-width: calc(100% - 8px); max-height: 46%; overflow-y: auto; padding: 4px; margin-top: 4px; background: var(--slate-2); border: 1px solid var(--slate-4); border-radius: 12px; box-shadow: 0 10px 28px var(--shadow); }
+.term-complete.above { transform: translateY(-100%); margin-top: -4px; }
+.term-complete button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 8px; border: 0; border-radius: 8px; background: none; color: var(--ink-2); font-size: 12px; text-align: left; cursor: pointer; }
+.term-complete button:hover, .term-complete button.on { background: var(--amber-soft); color: var(--ink); }
+.term-complete button svg { flex: none; color: var(--ink-3); }
+.term-complete button .mono { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.term-complete button small { margin-left: auto; color: var(--ink-3); white-space: nowrap; }
+.term-complete footer { padding: 3px 8px 1px; color: var(--ink-3); font-size: 11px; }

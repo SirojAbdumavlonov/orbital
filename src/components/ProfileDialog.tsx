@@ -10,6 +10,8 @@ import { api, ApiError, asApiError, AuthMethod, ConnectOpts, LocalKey, Profile, 
 import { ParsedAddress, parseAddress } from "../lib/connectHelp";
 import { accountChanged, advancedSummary, defaultSignIn } from "../lib/profileForm";
 import { useStore } from "../store";
+import { useGroupFolders } from "../lib/groupFolders";
+import { groupPath } from "../lib/groups";
 import { ColorGrid } from "./ColorGrid";
 import { ConnectProblem, connectProblem } from "./ConnectProblem";
 import { confirm, Modal } from "./ui";
@@ -62,6 +64,8 @@ type TestState = { step: "running" } | { step: "ok"; ms: number; via: string[] }
 
 export function ProfileDialog() {
   const { editing, setEditing, loadProfiles, toast, connect, profiles, profileSaved, setReconnectAsk, reconnect, sessions } = useStore();
+  const groupFolders = useGroupFolders((x) => x.folders);
+  const groupChoices = [...new Set([...groupFolders, ...profiles.map((p) => groupPath(p.groupName))])].filter(Boolean).sort();
   const existing = editing && editing !== "new" ? editing : null;
   const [f, setF] = useState<ProfileInput>(blank());
   const [tagText, setTagText] = useState("");
@@ -588,7 +592,9 @@ export function ProfileDialog() {
       <div className="grid2">
         <label className="field">
           <span>Group</span>
-          <input className="input" placeholder="Production" value={f.groupName ?? ""} onChange={(e) => set("groupName", e.target.value || null)} />
+          <input className="input" placeholder="Production" list="profile-groups" value={f.groupName ?? ""} onChange={(e) => set("groupName", e.target.value || null)} />
+          <datalist id="profile-groups">{groupChoices.map((g) => <option key={g} value={g} />)}</datalist>
+          <span className="hint">A / puts a group inside a group: orbital/development.</span>
         </label>
         <div className="field">
           <span>Label colour</span>

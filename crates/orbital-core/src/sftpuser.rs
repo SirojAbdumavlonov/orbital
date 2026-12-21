@@ -47,6 +47,19 @@ pub struct SftpState {
     pub password_login: Option<bool>,
 }
 
+/// The sshd serving this connection may have been started with its own config file
+/// (`sshd -f`). Then /etc/ssh is not what it reads: a rule written there would
+/// pass `sshd -T` and still confine nobody. Walks up from this shell to find out.
+const OTHER_CONFIG: &str = "p=$$; cfg=\n\
+while [ \"${p:-0}\" -gt 1 ]; do\n\
+  if [ \"$(cat /proc/$p/comm 2>/dev/null)\" = sshd ]; then\n\
+    a=$(tr '\\0' ' ' < /proc/$p/cmdline 2>/dev/null)\n\
+    case \"$a\" in *\" -f \"*) cfg=${a#* -f }; cfg=${cfg%% *};; esac\n\
+  fi\n\
+  p=$(awk '/^PPid:/{print $2}' /proc/$p/status 2>/dev/null)\n\
+done\n\
+case \"$cfg\" in ''|/etc/ssh/sshd_config) ;; *) echo @@otherconfig; exit 5;; esac\n";
+
 /// One read-only look: the Include line, our drop-in, the group's members and whether passwords are allowed.
 pub fn state_script() -> String {
     format!(
@@ -106,6 +119,7 @@ pub fn create_script(name: &str, key: Option<&str>, with_password: bool) -> Resu
     let pass_step = if with_password { "chpasswd\n" } else { "" };
     Ok(format!(
         "export LC_ALL=C\n\
+         {OTHER_CONFIG}\
          S=$(command -v sshd || echo /usr/sbin/sshd)\n\
          grep -Eiq '^[[:space:]]*Include[[:space:]]+.*sshd_config\\.d' /etc/ssh/sshd_config 2>/dev/null || {{ echo @@noinclude; exit 5; }}\n\
          command -v internal-sftp >/dev/null 2>&1 || [ -x /usr/lib/openssh/sftp-server ] || [ -x /usr/libexec/openssh/sftp-server ] || [ -x /usr/lib/ssh/sftp-server ] || {{ echo @@nosftp; exit 5; }}\n\
@@ -162,7 +176,9 @@ pub fn remove_script(name: &str, delete_files: bool) -> Result<String> {
 pub fn explain(out: &str, _code: i32) -> Option<String> {
     let has = |m: &str| out.contains(m);
     Some(
-        if has("@@noinclude") {
+        if has("@@otherconfig") {
+            "This server's SSH service runs from its own config file (sshd -f), not /etc/ssh/sshd_config, so a rule added there would confine nobody. Nothing was changed."
+        } else if has("@@noinclude") {
             "This server's sshd doesn't read /etc/ssh/sshd_config.d, so the SFTP-only rule couldn't be added. Nothing was changed."
         } else if has("@@nosftp") {
             "This server has no SFTP server for sshd (internal-sftp), so an SFTP-only account wouldn't work. Nothing was changed."

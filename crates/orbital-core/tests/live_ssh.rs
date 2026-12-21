@@ -5290,7 +5290,24 @@ async fn sftp_only_user_is_created_confined_and_removed() {
         engine.create_sftp_user(&s.id, &name, None, None).await.is_err(),
         "needs a way to sign in"
     );
-    let st = engine.create_sftp_user(&s.id, &name, Some(secret.into()), None).await.unwrap();
+    let st = match engine.create_sftp_user(&s.id, &name, Some(secret.into()), None).await {
+        Ok(st) => st,
+        // CI's test sshd runs from its own config file: there the only right answer is a refusal.
+        Err(e) if e.to_string().contains("its own config file") => {
+            let left = engine
+                .run_command(&s.id, &format!("id {name} 2>/dev/null || echo none"), false)
+                .await
+                .unwrap();
+            assert!(
+                left.stdout.contains("none"),
+                "a refused account must not be left behind: {}",
+                left.stdout
+            );
+            engine.disconnect(&s.id).await.unwrap();
+            return;
+        }
+        Err(e) => panic!("{e}"),
+    };
     assert!(st.enabled && st.users.contains(&name), "{st:?}");
     // Creating it again is refused and changes nothing.
     assert!(engine.create_sftp_user(&s.id, &name, Some(secret.into()), None).await.is_err());
