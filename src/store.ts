@@ -1,3 +1,4 @@
+import type { Layout } from "./lib/termLayout";
 import { canRetryPassword } from "./lib/connectHelp";
 import { preloadEditor } from "./lib/editorLoader";
 import type { TermLaunch } from "./lib/api";
@@ -51,8 +52,8 @@ export interface SessionState {
   activeFile: string | null;
   terminals: TermTab[];
   activeTerminal: string | null;
-  /** A second terminal shown beside (row) or under (column) the active one. */
-  termSplit?: { key: string; dir: "row" | "column" } | null;
+  /** Which terminals are on screen together and where (dragged into place); null shows only the active one. */
+  termLayout?: Layout | null;
   metrics: Metrics[]; // rolling history, newest last
   lost: boolean;
   /** Software found on the server; null until the first detection finishes. */

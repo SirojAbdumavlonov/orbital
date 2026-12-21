@@ -3,7 +3,6 @@ import { CheckCircle2, ChevronDown, FolderOpen, Loader2, PlugZap, ShieldQuestion
 import { useEffect, useRef, useState } from "react";
 import { autoConnectFor, setAutoConnect, wantsAutoConnect } from "../lib/autoConnect";
 import { useSettings } from "../lib/settings";
-import { palette256 } from "../lib/palette";
 import { parseTags, useTags } from "../lib/tags";
 import { schemeFor, setSchemeFor } from "../lib/profileScheme";
 import { TERM_THEME_NAMES, themeLabel, type TermThemeName } from "../lib/termThemes";
@@ -11,6 +10,7 @@ import { api, ApiError, asApiError, AuthMethod, ConnectOpts, LocalKey, Profile, 
 import { ParsedAddress, parseAddress } from "../lib/connectHelp";
 import { accountChanged, advancedSummary, defaultSignIn } from "../lib/profileForm";
 import { useStore } from "../store";
+import { ColorGrid } from "./ColorGrid";
 import { ConnectProblem, connectProblem } from "./ConnectProblem";
 import { confirm, Modal } from "./ui";
 
@@ -626,21 +626,7 @@ export function ProfileDialog() {
     </Modal>
     {moreColours && (
       <Modal title="Label colour" subtitle="Pick any of 256 colours." onClose={() => setMoreColours(false)}>
-        <div style={{ display: "grid", gap: 8 }}>
-          {[[0, 16, 16], [16, 232, 36], [232, 256, 24]].map(([from, to, cols]) => (
-            <div key={from} style={{ display: "grid", gridTemplateColumns: `repeat(${cols}, 1fr)`, gap: 2 }}>
-              {palette256().slice(from, to).map((c) => (
-                <button
-                  key={c}
-                  aria-label={`Colour ${c}`}
-                  title={c}
-                  onClick={() => { set("color", c); setMoreColours(false); }}
-                  style={{ aspectRatio: "1", borderRadius: 3, background: c, border: f.color === c ? "2px solid var(--ink)" : "1px solid var(--line-soft)", padding: 0 }}
-                />
-              ))}
-            </div>
-          ))}
-        </div>
+        <ColorGrid value={f.color} onPick={(c) => { set("color", c); setMoreColours(false); }} />
       </Modal>
     )}
     </>

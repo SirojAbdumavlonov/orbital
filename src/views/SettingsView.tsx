@@ -9,6 +9,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AI_NAMES, AiSetup } from "../components/AiSetup";
 import { AiSettings, api, asApiError } from "../lib/api";
 import { settingMatches, useSettingsSearch } from "../lib/settingsSearch";
+import { ColorGrid } from "../components/ColorGrid";
 import { confirm, Modal } from "../components/ui";
 import { NotifyChannels } from "../components/NotifyChannels";
 import { SharedCredentials } from "../components/SharedCredentials";
@@ -106,6 +107,7 @@ export function SettingsView() {
   const stats = useStats((x) => x.state);
   const resolved = useResolvedTheme();
   const { toast, setGlobalView } = useStore();
+  const [pickAccent, setPickAccent] = useState(false);
   const [version, setVersion] = useState("1.0.0");
   const [lockAvailable, setLockAvailable] = useState(false);
   useEffect(() => { api.presenceStatus().then((p) => setLockAvailable(p.available)).catch(() => {}); }, []);
@@ -264,6 +266,10 @@ export function SettingsView() {
               {ACCENTS.map((a) => (
                 <button key={a.id} role="radio" aria-checked={st.accent === a.id} aria-label={a.name} title={a.name} className={`swatch ${st.accent === a.id ? "on" : ""}`} style={{ background: resolved === "light" ? a.light : a.dark }} onClick={() => st.set({ accent: a.id })} />
               ))}
+              {st.accent === "custom" && (
+                <button role="radio" aria-checked aria-label={`Custom ${st.accentCustom}`} title={`Custom ${st.accentCustom}`} className="swatch on" style={{ background: st.accentCustom }} />
+              )}
+              <button className="btn small" onClick={() => setPickAccent(true)} title="All 256 colours">More…</button>
             </div>
           </Row>
 
@@ -524,6 +530,11 @@ export function SettingsView() {
       {aiSetup && (
         <Modal title="AI explanations" onClose={() => setAiSetup(false)} keepOnOutsideClick>
           <AiSetup onCancel={() => setAiSetup(false)} onSaved={(x) => { setAi(x); setModels(null); setAiSetup(false); toast({ kind: "success", title: `${AI_NAMES[x.provider]} is set up`, body: `Uses ${x.model}.` }); }} />
+        </Modal>
+      )}
+      {pickAccent && (
+        <Modal title="Accent colour" subtitle="Any of 256 colours. Orbital adjusts it a little where needed so text stays readable in both themes." onClose={() => setPickAccent(false)}>
+          <ColorGrid value={st.accent === "custom" ? st.accentCustom : null} onPick={(c) => { st.set({ accent: "custom", accentCustom: c }); setPickAccent(false); }} />
         </Modal>
       )}
     </div>

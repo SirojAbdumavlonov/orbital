@@ -1,3 +1,4 @@
+import { isTermFullKey, useTermFull } from "./lib/termFull";
 import { useDomainWatch } from "./lib/domainWatch";
 import { closing } from "./lib/closing";
 import { ShortcutSheet } from "./components/Shortcuts";
@@ -334,6 +335,11 @@ export default function App() {
   useEffect(() => { watchStrayErrors((title, body) => useStore.getState().toast({ kind: "error", title, body })); }, []);
   useApplyTheme();
   const sidebarHidden = useSettings((x) => x.sidebarHidden);
+  // Terminal full screen applies only while a server's terminal page is what's shown.
+  const termFullOn = useTermFull((x) => x.on);
+  const onGlobalPage = useStore((x) => !!x.globalView);
+  const onTerminalTab = useStore((x) => (x.active ? x.sessions[x.active]?.tab === "terminal" : false));
+  const termFull = termFullOn && !onGlobalPage && onTerminalTab;
   usePanelResizing();
   useZoom();
   useGlide();
@@ -373,8 +379,18 @@ export default function App() {
         setEditing("new");
       }
     };
+    // Terminal full screen is caught before the terminal sees the key, so it never types a newline.
+    const fullKey = (e: KeyboardEvent) => {
+      if (!isTermFullKey(e, isMac)) return;
+      const st = useStore.getState();
+      if (st.globalView || !st.active || st.sessions[st.active]?.tab !== "terminal") return;
+      e.preventDefault();
+      e.stopPropagation();
+      useTermFull.getState().set(!useTermFull.getState().on);
+    };
+    window.addEventListener("keydown", fullKey, true);
     window.addEventListener("keydown", keys);
-    return () => window.removeEventListener("keydown", keys);
+    return () => { window.removeEventListener("keydown", keys); window.removeEventListener("keydown", fullKey, true); };
   }, []);
 
   useEffect(() => { const key = globalView ? `page:${globalView}` : null; return () => { if (key) usePanes.getState().hide(key); }; }, [globalView]);
@@ -383,7 +399,7 @@ export default function App() {
   const showWorkspace = !globalView && active;
   return (
     <>
-    <div className={`app ${sidebarHidden ? "no-sidebar" : ""}`} data-tauri-drag-region>
+    <div className={`app ${sidebarHidden ? "no-sidebar" : ""} ${termFull ? "term-full" : ""}`} data-tauri-drag-region>
       <CrashGuard name="Sidebar" wrap={(m) => <aside className="sidebar crashed-side">{m}</aside>}><Sidebar /></CrashGuard>
       <CrashGuard name="Back and forward buttons" layer><NavButtons /></CrashGuard>
       <CrashGuard name="Lock screen" layer><AppLock locked={locked} /></CrashGuard>

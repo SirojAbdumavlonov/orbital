@@ -1,3 +1,4 @@
+import { deriveAccent, validColour } from "./accentColour";
 import { TERM_TEXT, TERM_THEME_NAMES, TermText, TermThemeName } from "./termThemes";
 import { useEffect, useState } from "react";
 import { Clock, setClock } from "./timeFormat";
@@ -17,7 +18,7 @@ export const ACCENTS = [
   { id: "rose", name: "Rose", dark: "#ff7a93", light: "#d9465f" },
   { id: "graphite", name: "Graphite", dark: "#c7cfdd", light: "#4a5670" },
 ] as const;
-export type Accent = (typeof ACCENTS)[number]["id"];
+export type Accent = (typeof ACCENTS)[number]["id"] | "custom";
 
 /** When disk and memory (% used) and load (per core) count as a warning or an alarm (Settings → Monitoring). */
 export interface Thresholds { diskWarn: number; diskBad: number; memWarn: number; memBad: number; loadWarn: number; loadBad: number }
@@ -26,6 +27,8 @@ export const DEFAULT_THRESHOLDS: Thresholds = { diskWarn: 85, diskBad: 95, memWa
 export interface Settings {
   theme: ThemePref;
   accent: Accent;
+  /** The colour picked from the 256-colour palette; used when `accent` is "custom". */
+  accentCustom: string;
   /** The whole interface's size (1 = 100 %), ⌘+ ⌘− ⌘0 outside the terminal and editor. */
   uiZoom: number;
   /** Comfortable (default) or compact rows, buttons and tabs: more on screen. */
@@ -117,6 +120,7 @@ export interface Settings {
 const DEFAULTS: Settings = {
   theme: "system",
   accent: "amber",
+  accentCustom: "#6ea8ff",
   uiZoom: 1,
   density: "comfortable",
   editorFontSize: 13,
@@ -233,7 +237,8 @@ export function parseSettingsFile(text: string): { values: Partial<Settings>; sk
       && (typeof v !== "number" || Number.isFinite(v))
       && (!choices || choices.includes(v))
       && (!range || ((v as number) >= range[0] && (v as number) <= range[1]))
-      && (key !== "accent" || ACCENTS.some((a) => a.id === v));
+      && (key !== "accent" || v === "custom" || ACCENTS.some((a) => a.id === v))
+      && (key !== "accentCustom" || validColour(v));
     if (fine) values[k] = v;
     else skipped++;
   }
@@ -319,6 +324,7 @@ export function useResolvedTheme(): "light" | "dark" {
 export function useApplyTheme() {
   const theme = useResolvedTheme();
   const accent = useSettings((s) => s.accent);
+  const custom = useSettings((s) => s.accentCustom);
   const density = useSettings((s) => s.density);
   const motion = useSettings((s) => s.motion);
   const addresses = useSettings((s) => s.sidebarAddresses);
@@ -337,6 +343,15 @@ export function useApplyTheme() {
     const apply = () => {
       root.dataset.theme = theme;
       root.dataset.accent = accent;
+      // A picked colour is set on <html> itself, which beats the stylesheet's per-theme values.
+      const vars = ["--amber", "--accent-text", "--amber-ink", "--amber-soft"];
+      if (accent === "custom" && validColour(custom)) {
+        const d = deriveAccent(custom, theme);
+        root.style.setProperty("--amber", d.amber);
+        root.style.setProperty("--accent-text", d.text);
+        root.style.setProperty("--amber-ink", d.ink);
+        root.style.setProperty("--amber-soft", d.soft);
+      } else vars.forEach((v) => root.style.removeProperty(v));
       root.dataset.density = density ?? "comfortable";
     };
     // A theme or accent change cross-fades instead of snapping (where the
@@ -345,13 +360,15 @@ export function useApplyTheme() {
     const start = (document as Document & { startViewTransition?: (f: () => void) => unknown }).startViewTransition;
     if (changed && start && !reducedMotion()) start.call(document, apply);
     else apply();
-  }, [theme, accent, density, motion, addresses, uiFont, code, clock, darkStyle]);
+  }, [theme, accent, custom, density, motion, addresses, uiFont, code, clock, darkStyle]);
 }
 
 /** The accent colour in effect, for places that need a value rather than a CSS variable (the terminal). */
 export function useAccentColor(): string {
   const theme = useResolvedTheme();
   const accent = useSettings((s) => s.accent);
+  const custom = useSettings((s) => s.accentCustom);
+  if (accent === "custom" && validColour(custom)) return deriveAccent(custom, theme).amber;
   const a = ACCENTS.find((x) => x.id === accent) ?? ACCENTS[0];
   return theme === "light" ? a.light : a.dark;
 }

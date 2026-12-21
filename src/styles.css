@@ -1314,10 +1314,6 @@ kbd { font-family: var(--mono); font-size: 11.5px; padding: 1px 6px; border: 1px
 
 /* Split terminals and typing into several */
 .term-tabs-end { flex: none; display: flex; align-items: center; gap: 2px; }
-.term-pane.area-left { right: 50%; border-right: 1px solid var(--slate-4); }
-.term-pane.area-right { left: 50%; }
-.term-pane.area-top { bottom: 50%; border-bottom: 1px solid var(--slate-4); }
-.term-pane.area-bottom { top: 50%; }
 .term-pane-head { display: flex; align-items: center; gap: 10px; font-size: 11px; color: var(--ink-3); padding: 0 0 4px; white-space: nowrap; overflow: hidden; }
 .term-pane.broadcasting { box-shadow: inset 0 3px 0 var(--amber); }
 .term-broadcast-tag { display: inline-flex; align-items: center; gap: 4px; color: var(--accent-text); }
@@ -2285,3 +2281,21 @@ body.file-dragging { user-select: none; cursor: grabbing; }
 .activity-split { display: flex; flex-direction: column; min-height: 0; flex: 1; }
 .activity-split > .view { flex: 1; min-height: 0; }
 .activity-source { padding: 10px 14px 0; }
+
+/* Terminal layout: panes dragged into place, dividers, drop preview, full screen. */
+.term-pane.laid { box-sizing: border-box; border: 1px solid var(--slate-4); }
+.term-pane.laid.focused { border-color: var(--amber-soft); box-shadow: inset 0 0 0 1px var(--amber-soft); }
+.term-pane.laid .term-pane-head { cursor: grab; user-select: none; touch-action: none; }
+.term-tab[data-term] { cursor: grab; touch-action: none; user-select: none; }
+.term-tab.dragging { opacity: 0.5; }
+.term-divider { position: absolute; z-index: 3; }
+.term-divider.row { width: 9px; margin-left: -4.5px; cursor: col-resize; }
+.term-divider.column { height: 9px; margin-top: -4.5px; cursor: row-resize; }
+.term-divider:hover, .term-divider:active { background: var(--amber-soft); }
+.term-drop { position: absolute; z-index: 4; pointer-events: none; background: var(--amber-soft); border: 2px solid var(--amber); border-radius: 6px; transition: all 80ms var(--ease-out); }
+.term-ghost { position: fixed; z-index: 60; pointer-events: none; padding: 3px 10px; border-radius: var(--radius-s); background: var(--slate-3); border: 1px solid var(--amber); color: var(--ink); font-size: 12px; box-shadow: 0 6px 20px var(--shadow); }
+.app.term-full { grid-template-columns: minmax(0, 1fr); padding: 0; gap: 0; }
+.app.term-full > .sidebar, .app.term-full > .float-nav { display: none; }
+.app.term-full > .main { border-radius: 0; border: 0; }
+.app.term-full > .main .header { display: none; }
+.app.term-full .term-tabs { padding-left: calc(var(--lights-w) + 8px); }

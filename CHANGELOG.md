@@ -4,6 +4,10 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **Drag terminals into place**: drag a terminal's tab, or the title bar of a pane, onto the terminal area: near the left, right, top or bottom edge it docks there (with a preview), in the middle it swaps places. Layouts can nest, and the lines between panes can be dragged to resize. The two split buttons still work.
+- **Terminal full screen**: a button on the terminal's tab bar, or ⇧⌘Enter (Ctrl+Shift+Enter on Windows and Linux), hides the sidebar and the server header so only the terminal and its tabs are left. Press it again to go back.
+- **Any of 256 colours as the accent**: Settings → Appearance → Accent colour ends with "More…", which opens the 256-colour palette. Orbital nudges the colour only as far as needed so text in it stays readable on every panel and under button text, in both themes. The seven named accents stay.
+
 ## 3.6.0 (2026-12-20)
 
 - **Home opens on Groups**: new installs show servers under their group names by default; "All" is one click away. A choice you already made is kept.
