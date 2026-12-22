@@ -1,6 +1,7 @@
 import { HistoryChart } from "../components/HistoryChart";
 import { RangePicker } from "../components/RangePicker";
 import { diskForecast, useRangeHistory } from "../lib/metricHistory";
+import { diskTotals } from "../lib/diskTotals";
 import { AlertTriangle, ArrowUp, CheckCircle2, File, Folder, FolderOpen, RefreshCw } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Bar, confirm, LiveNumber, Modal, Ring, Sparkline } from "../components/ui";
@@ -427,6 +428,19 @@ function MemoryDetails({ m }: { m: Metrics }) {
 
 const WEEK = { preset: "7d" } as const;
 
+/** The server's space over all its disks: how much there is, how much is taken and how much is left. */
+function DiskSpace({ disks }: { disks: Metrics["disks"] }) {
+  const t = diskTotals(disks);
+  if (!t.total) return null;
+  return (
+    <dl className="disk-total" title={`${t.disks === 1 ? "One disk" : `${t.disks} disks together`}. Used and free can add up to less than the total: Linux keeps some space back for the system.`}>
+      <div><dt>Total</dt><dd>{bytes(t.total)}</dd></div>
+      <div><dt>Used</dt><dd>{bytes(t.used)}</dd></div>
+      <div><dt>Free</dt><dd>{bytes(t.free)}</dd></div>
+    </dl>
+  );
+}
+
 /** Where the fullest disk is heading, at last week's pace (nothing when it isn't filling). */
 const DiskForecast = memo(function DiskForecast({ profileId }: { profileId: string }) {
   const week = useRangeHistory(profileId, 200, WEEK);
@@ -534,6 +548,7 @@ export function MonitorView({ s }: { s: SessionState }) {
 
       <section className="panel disk-panel">
         <h4>Disks</h4>
+        <DiskSpace disks={m.disks} />
         <ul className="disk-list">
           {m.disks.map((d) => {
             const g = growth[d.mount];
@@ -545,6 +560,7 @@ export function MonitorView({ s }: { s: SessionState }) {
                 <Ring value={d.usedPercent} tone={tone} />
                 <div>
                   <b className="mono">{d.mount}</b>
+                  <small>{bytes(d.usedBytes)} used of {bytes(d.totalBytes)}</small>
                   <small>{bytes(d.availableBytes)} free</small>
                   {grows && <small className={soon ? "warn-ink" : ""} title={g?.fullAt ? `Full around ${new Date(g.fullAt * 1000).toLocaleDateString()} at this pace` : "Over the last 7 days"}>{grows}</small>}
                 </div>

@@ -5,6 +5,7 @@ use crate::db::Database;
 use crate::error::{Error, Result};
 use crate::known_hosts::{self, HostKeyStatus};
 use crate::profiles::{AuthMethod, Profile, SudoMode};
+use crate::secondfactor::Answers;
 use crate::secrets::{secret_key, Secret, SecretKind, SecretStore};
 use crate::shell::quote;
 use russh::client::{self, Handle, KeyboardInteractiveAuthResponse};
@@ -32,6 +33,8 @@ pub struct ConnectOptions {
     pub secret: Option<String>,
     /// Secrets typed for other profiles on the route (jump hosts), by profile id.
     pub hop_secrets: HashMap<String, String>,
+    /// One-time codes typed for servers on the route, by profile id. Used once, never saved.
+    pub codes: HashMap<String, String>,
     /// Save typed secrets to the Keychain on successful login.
     pub remember: bool,
     pub timeout: Option<Duration>,
@@ -45,6 +48,7 @@ impl std::fmt::Debug for ConnectOptions {
             .field("accept_host", &self.accept_host)
             .field("secret", &self.secret.as_ref().map(|_| "<redacted>"))
             .field("hop_secrets", &self.hop_secrets.keys().collect::<Vec<_>>())
+            .field("codes", &self.codes.keys().collect::<Vec<_>>())
             .field("remember", &self.remember)
             .field("timeout", &self.timeout)
             .finish()
@@ -133,10 +137,28 @@ pub struct ClientHandler {
     port: u16,
     accept_fingerprint: Option<String>,
     rejection: Arc<Mutex<Option<Error>>>,
+    /// The user turned agent forwarding on for this server.
+    forward_agent: bool,
 }
 
 impl client::Handler for ClientHandler {
     type Error = russh::Error;
+
+    /// russh accepts these by default; a server Orbital didn't offer the agent to gets a refusal.
+    async fn server_channel_open_agent_forward(
+        &mut self,
+        channel: russh::Channel<client::Msg>,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> std::result::Result<(), Self::Error> {
+        if self.forward_agent {
+            reply.accept().await;
+            tokio::spawn(crate::agentforward::serve(channel));
+        } else {
+            reply.reject(russh::ChannelOpenFailure::AdministrativelyProhibited).await;
+        }
+        Ok(())
+    }
 
     async fn check_server_key(&mut self, key: &PublicKeyOrCertificate) -> std::result::Result<bool, Self::Error> {
         let key: PublicKey = match key {
@@ -195,6 +217,8 @@ pub struct SshSession {
     jump: Option<Box<SshSession>>,
     pub(crate) sftp: AsyncMutex<Option<Arc<russh_sftp::client::SftpSession>>>,
     pub connected_at: chrono::DateTime<chrono::Utc>,
+    /// Terminals on this connection offer this computer's SSH agent.
+    pub(crate) forward_agent: bool,
     /// See [`SshSession::terminal_limit`].
     pub(crate) terminal_limit: tokio::sync::OnceCell<usize>,
 }
@@ -249,6 +273,8 @@ impl SshSession {
         opts: &ConnectOptions,
         is_target: bool,
     ) -> Result<Self> {
+        // Only the server you connect to: never a jump host on the way there.
+        let forward_agent = is_target && crate::agentforward::get(&db, &profile.id).unwrap_or(false);
         match Self::open(db, secrets, &profile, via.as_ref(), opts, is_target).await {
             Ok((handle, sudo_password)) => Ok(Self {
                 id: uuid::Uuid::new_v4().to_string(),
@@ -258,6 +284,7 @@ impl SshSession {
                 jump: via.map(Box::new),
                 sftp: AsyncMutex::new(None),
                 connected_at: chrono::Utc::now(),
+                forward_agent,
                 terminal_limit: Default::default(),
             }),
             Err(e) => {
@@ -290,7 +317,10 @@ impl SshSession {
         let rejection = Arc::new(Mutex::new(None));
         // The handler verifies the key against the pin for *this* hop's
         // host:port, whether the bytes arrive over TCP or through a tunnel.
+        // Only the server you connect to: never a jump host on the way there.
+        let forward_agent = is_target && crate::agentforward::get(&db, &profile.id).unwrap_or(false);
         let handler = ClientHandler {
+            forward_agent,
             db,
             host: profile.host.clone(),
             port: profile.port,
@@ -399,6 +429,17 @@ impl SshSession {
         let typed: Option<Secret> = opts.typed_for(profile, is_target);
         let mut detail = AuthDetail::default();
 
+        let code: Option<Secret> = opts.codes.get(&profile.id).map(|c| Zeroizing::new(c.clone()));
+        let code = code.as_ref().map(|c| c.as_str());
+        // A question only the user can answer: stop, and be called again with the answer.
+        let ask = |question: String, rejected: bool| Error::CodeRequired {
+            question,
+            rejected,
+            user: user.clone(),
+            host: profile.host.clone(),
+            profile_id: profile.id.clone(),
+        };
+
         let (authed, used_secret_kind) = match profile.auth_method {
             AuthMethod::Password => {
                 let pw = match typed.clone() {
@@ -411,8 +452,18 @@ impl SshSession {
                 detail.refused(&r);
                 let mut ok = r.success();
                 if !ok {
-                    // The password was refused already: a server that hangs up now only confirms it.
-                    ok = keyboard_interactive(handle, &user, &pw, &mut detail).await.unwrap_or(false);
+                    // Accepted as a first step: only the second is left to answer.
+                    let first = (!detail.partial).then(|| pw.as_str());
+                    let answers = Answers { password: first, code };
+                    match keyboard_interactive(handle, &user, answers, &mut detail).await {
+                        Ok(Kbd::In) => ok = true,
+                        Ok(Kbd::Ask(question)) => return Err(ask(question, false)),
+                        Ok(Kbd::Refused {
+                            code_question: Some(question),
+                        }) => return Err(ask(question, true)),
+                        // The password was refused already: a server that hangs up now only confirms it.
+                        Ok(Kbd::Refused { code_question: None }) | Err(_) => {}
+                    }
                 }
                 (ok, Some(SecretKind::Password))
             }
@@ -450,6 +501,22 @@ impl SshSession {
                 Err((cause, why)) => return connecting::failed((Some(cause), why), &profile.host, profile.port, &profile.id),
             },
         };
+        let mut authed = authed;
+        // The key was accepted and the server wants a second step: its questions.
+        if !authed
+            && profile.auth_method != AuthMethod::Password
+            && detail.partial
+            && detail.accepts.iter().any(|m| m == "keyboard-interactive")
+        {
+            match keyboard_interactive(handle, &user, Answers { password: None, code }, &mut detail).await? {
+                Kbd::In => authed = true,
+                Kbd::Ask(question) => return Err(ask(question, false)),
+                Kbd::Refused {
+                    code_question: Some(question),
+                } => return Err(ask(question, true)),
+                Kbd::Refused { code_question: None } => {}
+            }
+        }
         if !authed {
             return Err(Error::AuthFailed {
                 user,
@@ -711,25 +778,50 @@ fn is_sudo_failure(stderr: &str) -> bool {
             || s.contains("may not run sudo"))
 }
 
-async fn keyboard_interactive(handle: &mut Handle<ClientHandler>, user: &str, pw: &str, detail: &mut AuthDetail) -> Result<bool> {
+async fn keyboard_interactive(
+    handle: &mut Handle<ClientHandler>,
+    user: &str,
+    mut answers: Answers<'_>,
+    detail: &mut AuthDetail,
+) -> Result<Kbd> {
     let mut resp = handle.authenticate_keyboard_interactive_start(user.to_string(), None).await?;
+    // The question the code answered, to ask it again if the server refuses.
+    let mut code_question = None;
     for _ in 0..5 {
         match resp {
-            KeyboardInteractiveAuthResponse::Success => return Ok(true),
+            KeyboardInteractiveAuthResponse::Success => return Ok(Kbd::In),
             KeyboardInteractiveAuthResponse::Failure {
                 remaining_methods,
                 partial_success,
             } => {
                 detail.add(&remaining_methods, partial_success);
-                return Ok(false);
+                return Ok(Kbd::Refused { code_question });
             }
             KeyboardInteractiveAuthResponse::InfoRequest { prompts, .. } => {
-                let answers = prompts.iter().map(|_| pw.to_string()).collect();
-                resp = handle.authenticate_keyboard_interactive_respond(answers).await?;
+                let questions: Vec<String> = prompts.into_iter().map(|p| p.prompt).collect();
+                let had_code = answers.code.is_some();
+                let replies = match answers.reply(&questions) {
+                    Ok(r) => r,
+                    Err(question) => return Ok(Kbd::Ask(question)),
+                };
+                if had_code && answers.code.is_none() {
+                    code_question = questions.last().map(|q| crate::secondfactor::clean_question(q));
+                }
+                resp = handle.authenticate_keyboard_interactive_respond(replies).await?;
             }
         }
     }
-    Ok(false)
+    Ok(Kbd::Refused { code_question })
+}
+
+enum Kbd {
+    In,
+    /// `code_question` is set when a typed code was among what got refused.
+    Refused {
+        code_question: Option<String>,
+    },
+    /// The user has to answer this.
+    Ask(String),
 }
 
 type AgentClient = russh::keys::agent::client::AgentClient<Box<dyn russh::keys::agent::client::AgentStream + Send + Unpin>>;
@@ -799,7 +891,13 @@ async fn agent_auth(
             detail.keys_tried += 1;
             match handle.authenticate_publickey_with(user.to_string(), key, hash, &mut agent).await {
                 Ok(r) if r.success() => return Ok(Ok(true)),
-                Ok(r) => detail.refused(&r),
+                Ok(r) => {
+                    detail.refused(&r);
+                    // This key was accepted: what's left is another step, not another key.
+                    if detail.partial {
+                        break;
+                    }
+                }
                 // The agent may refuse one key (a declined Touch ID) while the
                 // server still listens; one that hung up won't hear the rest.
                 Err(_) if handle.is_closed() => {

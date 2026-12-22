@@ -59,11 +59,17 @@ export function explainConnect(e: Pick<ApiError, "kind" | "message" | "data">, t
   const at = `${t.host}:${t.port}`;
   const help = (title: string, what: string, tries: string[], detail: string | null = null): ConnectHelp => ({ title, what, tries, detail });
 
+  if (e.kind === "CodeRequired") {
+    return help("The server asks for a one-time code", `${t.host} wants a second step to sign in. The address and the first step are fine.`, [
+      "Save the server and connect: Orbital asks for the code then.",
+    ]);
+  }
+
   if (e.kind === "AuthFailed" && t.protocol === "sftp") {
     const d: AuthDetail | undefined = e.data?.detail;
     const who = `${t.username}@${t.host}`;
     if (d?.partial) {
-      return help("The server wants a second step", `${t.host} accepted the first part of the sign-in and then asked for more, such as a one-time code. Orbital can't answer that yet.`, [
+      return help("The server wants a second step", `${t.host} accepted the first part of the sign-in and then asked for more. Orbital can answer a server's questions, such as a one-time code, but not this kind of second step.`, [
         "Use a different account for Orbital, with a key and no second step.",
         "Or ask the server's administrator for a sign-in without it for your address.",
       ]);

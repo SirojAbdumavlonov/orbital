@@ -179,6 +179,8 @@ export interface ConnectOpts {
   secret?: string;
   /** Secrets typed for jump hosts on the route, by profile id. */
   hopSecrets?: Record<string, string>;
+  /** One-time codes typed for servers on the route, by profile id. */
+  codes?: Record<string, string>;
   remember?: boolean;
 }
 
@@ -190,6 +192,7 @@ export interface PresenceStatus {
 export interface ApiError {
   kind:
     | "Ssh" | "Sftp" | "ConnectFailed" | "AuthFailed" | "UnknownHostKey" | "HostKeyMismatch" | "CredentialsRequired"
+    | "CodeRequired"
     | "PresenceRequired" | "Secret" | "Db" | "InvalidInput" | "NotFound" | "Remote" | "PermissionDenied" | "Conflict"
     | "ValidationFailed" | "PreflightFailed" | "NotConnected" | "Io" | "Cancelled" | "Other";
   message: string;
@@ -1563,6 +1566,9 @@ export const api = {
   setProfileTags: (id: string, tags: string[]) => invoke<string[]>("set_profile_tags", { id, tags }),
   profileProxies: () => invoke<Record<string, ProxyConfig>>("profile_proxies"),
   setProfileProxy: (id: string, proxy: ProxyConfig | null) => invoke<ProxyConfig | null>("set_profile_proxy", { id, proxy }),
+  agentForwards: () => invoke<string[]>("agent_forwards"),
+  setAgentForward: (id: string, on: boolean) => invoke<void>("set_agent_forward", { id, on }),
+  duplicateProfile: (id: string) => invoke<Profile>("duplicate_profile", { id }),
   credentials: () => invoke<SharedCredential[]>("credentials"),
   saveCredential: (input: SharedCredentialInput) => invoke<SharedCredential>("save_credential", { input }),
   deleteCredential: (id: string) => invoke<void>("delete_credential", { id }),

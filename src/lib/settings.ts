@@ -50,6 +50,8 @@ export interface Settings {
   terminalSuggestions: boolean;
   /** The completion list at the cursor. */
   terminalPopup: boolean;
+  /** Programs on the server may copy to this computer's clipboard (OSC 52). */
+  terminalOsc52: boolean;
   /** Draw typed keys at once instead of waiting for the server's echo (local echo). */
   terminalLocalEcho: boolean;
   /** New terminals run in tmux, so they survive disconnects and can be reattached. */
@@ -138,6 +140,7 @@ const DEFAULTS: Settings = {
   sshConfigPath: "",
   terminalSuggestions: true,
   terminalPopup: true,
+  terminalOsc52: true,
   terminalLocalEcho: true,
   terminalTmux: false,
   restoreSession: true,

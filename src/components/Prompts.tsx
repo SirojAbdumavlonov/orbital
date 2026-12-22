@@ -13,7 +13,7 @@ export function Prompts() {
   useEffect(() => setSecret(""), [prompt]);
   if (!prompt) return null;
   const profile = profiles.find((p) => p.id === prompt.profileId);
-  const jumpFor = prompt.type === "credentials" && prompt.forProfileId !== prompt.profileId ? profiles.find((p) => p.id === prompt.forProfileId) : null;
+  const jumpFor = (prompt.type === "credentials" || prompt.type === "code") && prompt.forProfileId !== prompt.profileId ? profiles.find((p) => p.id === prompt.forProfileId) : null;
   const close = () => setPrompt(null);
 
   if (prompt.type === "hostkey") {
@@ -108,6 +108,32 @@ export function Prompts() {
         }
       >
         <ConnectProblem help={help} />
+      </Modal>
+    );
+  }
+
+  if (prompt.type === "code") {
+    const send = () => {
+      if (secret.trim()) void connect(prompt.profileId, { ...prompt.opts, codes: { ...prompt.opts?.codes, [prompt.forProfileId]: secret.trim() } });
+    };
+    return (
+      <Modal
+        title={`One more step for ${prompt.user}@${prompt.host}`}
+        subtitle={jumpFor ? `${jumpFor.name} — jump host for ${profile?.name ?? "this server"}` : profile?.name}
+        onClose={close}
+        footer={
+          <>
+            <button className="btn" onClick={close}>Cancel</button>
+            <button className="btn primary" disabled={!secret.trim()} onClick={send}>Connect</button>
+          </>
+        }
+      >
+        {prompt.error && <div className="alert">{prompt.error}</div>}
+        <label className="field">
+          <span className="mono" data-no-i18n>{prompt.question}</span>
+          <input className="input mono" autoFocus autoComplete="one-time-code" spellCheck={false} value={secret} onChange={(e) => setSecret(e.target.value)} onKeyDown={(e) => e.key === "Enter" && send()} />
+          <span className="hint">Asked by the server. Usually the code from your authenticator app. Orbital doesn't save it.</span>
+        </label>
       </Modal>
     );
   }

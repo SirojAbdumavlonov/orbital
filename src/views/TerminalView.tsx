@@ -19,6 +19,7 @@ import { codeFont, useAccentColor, useResolvedTheme, useSettings } from "../lib/
 import { SessionState, TermTab, useStore } from "../store";
 import { LineTracker, suggest } from "../lib/suggest";
 import { keySender, Typeahead } from "../lib/typeahead";
+import { copiedPreview, parseOsc52 } from "../lib/osc52";
 import { complete, pathQuery, type Completion } from "../lib/complete";
 import { TermCompletions, type CompletionMenu } from "../components/TermCompletions";
 import { OutputHighlighter, type OutColors } from "../lib/outputHighlight";
@@ -618,6 +619,12 @@ export const TerminalPane = memo(function TerminalPane({ sid, tab, visible, labe
     const copySel = term.onSelectionChange(() => {
       const text = term.getSelection();
       if (text && useSettings.getState().terminalCopyOnSelect) void copyText(text);
+    });
+    // A program on the server (tmux, vim) may copy to this computer's clipboard (OSC 52).
+    term.parser.registerOscHandler(52, (data) => {
+      const text = useSettings.getState().terminalOsc52 ? parseOsc52(data) : null;
+      if (text) void copyText(text).then((ok) => ok && toast({ kind: "info", title: "Copied from the server", body: copiedPreview(text) }));
+      return true;
     });
     term.open(host.current!);
     termRef.current = term;

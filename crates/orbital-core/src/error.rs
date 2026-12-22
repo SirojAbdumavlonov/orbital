@@ -47,6 +47,16 @@ pub enum Error {
         expected: String,
         actual: String,
     },
+    #[error("{host} asks for a one-time code to sign in {user}")]
+    CodeRequired {
+        /// The server's own question.
+        question: String,
+        /// A code was typed and the sign-in was still refused.
+        rejected: bool,
+        user: String,
+        host: String,
+        profile_id: String,
+    },
     #[error("{what} required for {user}@{host}")]
     CredentialsRequired {
         what: String,
@@ -99,6 +109,7 @@ impl Error {
             Error::AuthFailed { .. } => "AuthFailed",
             Error::UnknownHostKey { .. } => "UnknownHostKey",
             Error::HostKeyMismatch { .. } => "HostKeyMismatch",
+            Error::CodeRequired { .. } => "CodeRequired",
             Error::CredentialsRequired { .. } => "CredentialsRequired",
             Error::PresenceRequired(_) => "PresenceRequired",
             Error::Secret(_) => "Secret",
@@ -136,6 +147,13 @@ impl Error {
             } => {
                 json!({ "host": host, "port": port, "expected": expected, "actual": actual })
             }
+            Error::CodeRequired {
+                question,
+                rejected,
+                user,
+                host,
+                profile_id,
+            } => json!({ "question": question, "rejected": rejected, "user": user, "host": host, "profileId": profile_id }),
             Error::CredentialsRequired {
                 what,
                 user,

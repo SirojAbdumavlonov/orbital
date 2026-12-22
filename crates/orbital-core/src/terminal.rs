@@ -416,6 +416,10 @@ impl SshSession {
         };
         ch.request_pty(true, "xterm-256color", cols.max(1), rows.max(1), 0, 0, &[]).await?;
         ch.set_env(true, "COLORTERM", "truecolor").await.ok();
+        if self.forward_agent {
+            // No reply asked for: a server that forbids it just has no agent in the shell.
+            ch.agent_forward(false).await.ok();
+        }
         match launch_command(cwd.as_deref(), root_mode, launch)? {
             Some(cmd) => ch.exec(true, cmd).await?,
             None => ch.request_shell(true).await?,

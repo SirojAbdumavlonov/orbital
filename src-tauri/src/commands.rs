@@ -96,6 +96,21 @@ pub fn set_profile_proxy(engine: Eng, id: String, proxy: Option<orbital_core::pr
 }
 
 #[tauri::command]
+pub fn agent_forwards(engine: Eng) -> R<Vec<String>> {
+    engine.agent_forwards()
+}
+
+#[tauri::command]
+pub fn set_agent_forward(engine: Eng, id: String, on: bool) -> R<()> {
+    engine.set_agent_forward(&id, on)
+}
+
+#[tauri::command]
+pub fn duplicate_profile(engine: Eng, id: String) -> R<orbital_core::profiles::Profile> {
+    engine.duplicate_profile(&id)
+}
+
+#[tauri::command]
 pub fn credentials(engine: Eng) -> R<Vec<orbital_core::credentials::Credential>> {
     engine.credentials()
 }
@@ -197,6 +212,8 @@ pub struct ConnectArgs {
     secret: Option<String>,
     /// Secrets typed for jump hosts, by profile id.
     hop_secrets: Option<HashMap<String, String>>,
+    /// One-time codes typed for servers on the route, by profile id.
+    codes: Option<HashMap<String, String>>,
     remember: Option<bool>,
 }
 
@@ -211,6 +228,7 @@ pub async fn connect(engine: Eng<'_>, profile_id: String, opts: Option<ConnectAr
                 accept_host: o.accept_host.zip(o.accept_port),
                 secret: o.secret,
                 hop_secrets: o.hop_secrets.unwrap_or_default(),
+                codes: o.codes.unwrap_or_default(),
                 remember: o.remember.unwrap_or(false),
                 timeout: None,
             },
@@ -235,6 +253,7 @@ pub async fn test_connection(
                 accept_fingerprint: o.accept_fingerprint,
                 accept_host: o.accept_host.zip(o.accept_port),
                 secret: o.secret,
+                codes: o.codes.unwrap_or_default(),
                 ..Default::default()
             },
         )

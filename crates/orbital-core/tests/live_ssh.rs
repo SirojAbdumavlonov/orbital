@@ -5370,3 +5370,95 @@ async fn sftp_only_user_is_created_confined_and_removed() {
     assert!(engine.remove_sftp_user(&s.id, "root", false).await.is_err());
     engine.disconnect(&s.id).await.unwrap();
 }
+
+/// What a terminal prints for a command, up to the marker typed after it.
+#[cfg(unix)]
+async fn run_in_terminal(engine: &Engine, sid: &str, command: &str) -> String {
+    let out = Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
+    let sink = out.clone();
+    let tid = engine
+        .open_terminal(sid, 200, 40, None, false, Default::default(), move |ev| {
+            if let orbital_core::terminal::TermEvent::Data(b) = ev {
+                sink.lock().unwrap().extend_from_slice(&b);
+            }
+        })
+        .await
+        .unwrap();
+    // The marker is split so the echo of the typed line doesn't match it.
+    engine
+        .terminal_write(&tid, format!("{command}; echo done-''marker\n").as_bytes())
+        .await
+        .unwrap();
+    let mut text = String::new();
+    for _ in 0..100 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        text = String::from_utf8_lossy(&out.lock().unwrap()).into_owned();
+        if text.contains("done-marker") {
+            break;
+        }
+    }
+    let _ = engine.terminal_close(&tid).await;
+    text
+}
+
+/// Off by default the server sees no agent; turned on, `ssh-add -l` there lists this computer's key.
+#[cfg(unix)]
+#[tokio::test]
+async fn agent_is_forwarded_only_to_servers_that_were_picked() {
+    let Some(env) = env() else { return };
+    use std::process::Command;
+    let dir = tempfile::tempdir().unwrap();
+    let key = dir.path().join("forwarded");
+    let sock = dir.path().join("agent.sock");
+    let ok = Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-C", "orbital-forward-test", "-f"])
+        .arg(&key)
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok, "ssh-keygen");
+    let mut agent = Command::new("ssh-agent").arg("-D").arg("-a").arg(&sock).spawn().unwrap();
+    for _ in 0..50 {
+        if sock.exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let added = Command::new("ssh-add")
+        .arg(&key)
+        .env("SSH_AUTH_SOCK", &sock)
+        .status()
+        .unwrap()
+        .success();
+    assert!(added, "ssh-add");
+    let previous = std::env::var_os("SSH_AUTH_SOCK");
+    std::env::set_var("SSH_AUTH_SOCK", &sock);
+
+    let engine = engine();
+    let (auth, secret) = match &env.key {
+        Some(_) => (AuthMethod::Key, None),
+        None => (AuthMethod::Password, Some(env.pass.clone())),
+    };
+    let p = engine.create_profile(profile(&env, auth, env.key.clone())).unwrap();
+    let first = connect(&engine, &p.id, secret.clone()).await;
+    let without = run_in_terminal(&engine, &first.id, "ssh-add -l").await;
+    engine.disconnect(&first.id).await.unwrap();
+
+    engine.set_agent_forward(&p.id, true).unwrap();
+    let opts = ConnectOptions {
+        secret,
+        ..Default::default()
+    };
+    let second = engine.connect(&p.id, opts).await.unwrap();
+    let with = run_in_terminal(&engine, &second.id, "ssh-add -l").await;
+    engine.disconnect(&second.id).await.unwrap();
+
+    match previous {
+        Some(v) => std::env::set_var("SSH_AUTH_SOCK", v),
+        None => std::env::remove_var("SSH_AUTH_SOCK"),
+    }
+    let _ = agent.kill();
+    let _ = agent.wait();
+    assert!(!without.contains("orbital-forward-test"), "{without}");
+    assert!(with.contains("orbital-forward-test"), "{with}");
+}

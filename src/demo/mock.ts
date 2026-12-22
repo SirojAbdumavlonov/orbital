@@ -1033,6 +1033,7 @@ let demoRecordings = [{ name: "20261126T081500-1a2b3c4d.cast", title: "deploy@20
 const SQL_TABLES = { columns: ["id", "email", "plan", "created_at", "last_login"], rows: [["1", "anna@example.com", "pro", "2026-01-14 09:12:00", "2026-11-25 18:02:11"], ["2", "ben@example.com", "free", "2026-02-02 11:40:00", null], ["3", "carla@example.com", "team", "2026-03-19 16:05:00", "2026-11-26 07:44:50"], ["4", "dev+test@example.com", "free", "2026-06-30 08:00:00", "2026-07-01 08:01:02"]] };
 
 let demoLocked = false;
+const demoForwards = new Set<string>();
 const demoProxies: Record<string, { kind: string; host: string; port: number }> = {};
 const demoCreds: { id: string; name: string; username: string; authMethod: string; keyPath: string | null; servers: string[]; hasSecret: boolean }[] = [
   { id: "c1", name: "Deploy account", username: "deploy", authMethod: "password", keyPath: null, servers: ["p1", "p3"], hasSecret: true },
@@ -1064,6 +1065,14 @@ export function install() {
         return found;
       }
       case "profile_proxies": return demoProxies;
+      case "agent_forwards": return [...demoForwards];
+      case "set_agent_forward": { if (args.on) demoForwards.add(args.id); else demoForwards.delete(args.id); return null; }
+      case "duplicate_profile": {
+        const old = profiles.find((x) => x.id === args.id)!;
+        const copy = { ...old, id: `p${100 + profiles.length}`, name: `${old.name} copy`, createdAt: new Date().toISOString(), lastConnectedAt: null };
+        profiles.push(copy);
+        return { ...copy };
+      }
       case "set_profile_proxy": { if (args.proxy) demoProxies[args.id] = args.proxy; else delete demoProxies[args.id]; return args.proxy ?? null; }
       case "credentials": return demoCreds;
       case "credential_links": return Object.fromEntries(demoCreds.flatMap((c) => c.servers.map((s) => [s, c.id])));
@@ -1131,6 +1140,9 @@ export function install() {
           throw { kind: "UnknownHostKey", message: "unknown", data: { host: "staging.example.dev", port: 2222, algorithm: "ssh-ed25519", fingerprint: "SHA256:kq3W0dF7vYV1oR6nZQh2xJmUe8pT5cB4sLaGi9NwEo0" } };
         trusted.add(args.profileId);
         const p = profiles.find((x) => x.id === args.profileId)!;
+        // `orbital.demo2fa`: servers ask for a one-time code; 123456 is the right one.
+        if (p.protocol === "sftp" && localStorage.getItem("orbital.demo2fa") && args.opts?.codes?.[p.id] !== "123456")
+          throw { kind: "CodeRequired", message: "a one-time code is needed", data: { question: "Verification code:", rejected: !!args.opts?.codes?.[p.id], user: p.username, host: p.host, profileId: p.id } };
         // A new id for each connection, like the real app (the first one stays "s-<profile>").
         const n = (connCount[p.id] = (connCount[p.id] ?? 0) + 1);
         const sid = n === 1 ? "s-" + p.id : `s-${p.id}-${n}`;

@@ -282,6 +282,12 @@ const MIGRATIONS: &[&str] = &[
         credential_id TEXT NOT NULL REFERENCES credentials(id) ON DELETE CASCADE
     );
     "#,
+    // v17: the servers this computer's SSH agent is forwarded to (opted in one by one).
+    r#"
+    CREATE TABLE IF NOT EXISTS profile_agent_forward (
+        profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE
+    );
+    "#,
 ];
 
 impl Database {

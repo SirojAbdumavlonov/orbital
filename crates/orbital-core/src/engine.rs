@@ -553,6 +553,66 @@ impl Engine {
         Ok(saved)
     }
 
+    /// The servers this computer's SSH agent is forwarded to.
+    pub fn agent_forwards(&self) -> Result<Vec<String>> {
+        crate::agentforward::all(&self.db)
+    }
+
+    /// Turns agent forwarding on or off for a server; it applies from the next connection.
+    pub fn set_agent_forward(&self, id: &str, on: bool) -> Result<()> {
+        if crate::agentforward::get(&self.db, id)? == on {
+            return Ok(());
+        }
+        crate::agentforward::set(&self.db, id, on)?;
+        self.record(
+            None,
+            NewEvent {
+                category: Some(Category::Security),
+                action: if on {
+                    "profile.agent_forward".into()
+                } else {
+                    "profile.agent_forward.remove".into()
+                },
+                profile_id: Some(id.into()),
+                ..Default::default()
+            },
+        );
+        Ok(())
+    }
+
+    /// A copy of a server's settings, tags, proxy and shared credential under a new name. Saved
+    /// passwords and passphrases are not copied (the copy asks), nor is agent forwarding.
+    pub fn duplicate_profile(&self, id: &str) -> Result<Profile> {
+        let old = profiles::get(&self.db, id)?;
+        let taken: Vec<String> = profiles::list(&self.db)?.into_iter().map(|p| p.name).collect();
+        let copy = self.create_profile(ProfileInput {
+            name: profiles::copy_name(&old.name, &taken),
+            host: old.host,
+            port: Some(old.port),
+            username: old.username,
+            auth_method: old.auth_method,
+            key_path: old.key_path,
+            sudo_mode: Some(old.sudo_mode),
+            group_name: old.group_name,
+            color: old.color,
+            initial_path: old.initial_path,
+            jump_profile_id: old.jump_profile_id,
+            protocol: old.protocol,
+            region: old.region,
+            path_style: old.path_style,
+        })?;
+        if let Some(tags) = crate::profile_tags::all(&self.db)?.remove(id) {
+            crate::profile_tags::set(&self.db, &copy.id, &tags)?;
+        }
+        if let Some(proxy) = crate::proxy::get(&self.db, id)? {
+            crate::proxy::set(&self.db, &copy.id, Some(&proxy))?;
+        }
+        if let Some(shared) = crate::credentials::links(&self.db)?.get(id) {
+            crate::credentials::link(&self.db, &copy.id, Some(shared))?;
+        }
+        Ok(copy)
+    }
+
     // ---------- shared credentials ----------
 
     /// The saved credentials, each with the servers that use it.

@@ -66,6 +66,7 @@ export const SETTINGS: SettingEntry[] = [
   { section: "Terminal", title: "Ask before closing a tab", words: "close tab confirm warn terminal tool" },
   { section: "Terminal", title: "Open terminals in tmux", words: "keep running session reconnect" },
   { section: "Terminal", title: "Show typing at once", words: "lag latency slow echo ping" },
+  { section: "Terminal", title: "Copy from the server", words: "osc 52 clipboard tmux vim yank" },
   { section: "Terminal", title: "Completion list", words: "autocomplete popup intellisense tab path" },
   { section: "Terminal", title: "Suggest commands", words: "autocomplete history completion" },
   { section: "Security", title: "Lock when idle", words: "auto lock screen idle timeout inactivity touch id password away" },

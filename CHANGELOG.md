@@ -4,6 +4,14 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **One-time codes (2FA)**: you can now sign in to servers that ask for a code from your authenticator app, after a password or a key, jump hosts included. Orbital shows the server's question and never saves the code.
+
+- **Duplicate a server**: right-click a server → Duplicate to start a new one from its settings, tags, proxy and shared credential. Saved passwords aren't copied.
+- **Copy from the server**: programs such as tmux and vim can now put text on your computer's clipboard, and a note shows what was copied. They can't read your clipboard. Turn it off in Settings → Terminal.
+- **SSH agent forwarding**: turn on “Forward my SSH agent” in a server's settings to use your keys there, for example to pull from a private repository. It is off unless you choose it, and only for that server.
+
+- **Disk space at a glance**: Monitor now shows the server's total, used and free space over all its disks, and each disk says how much of its size is used.
+
 ## 3.10.0 (2026-12-22)
 
 - **Workspaces**: keep terminals from several servers together. Make one from Workspaces in the sidebar, add terminals on any server, split them by dragging, and open it later: its servers connect and the terminals come back arranged as you left them. It keeps running while you look at something else.

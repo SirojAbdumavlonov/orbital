@@ -74,6 +74,8 @@ export function ProfileDialog() {
   const [auto, setAuto] = useState<boolean | null>(null);
   const [moreColours, setMoreColours] = useState(false);
   const autoDefault = useSettings((x) => x.restoreSession);
+  const [forwardAgent, setForwardAgent] = useState(false);
+  const [forwardWas, setForwardWas] = useState(false);
   const [proxyKind, setProxyKind] = useState<"" | "socks5" | "http">("");
   const [proxyHost, setProxyHost] = useState("");
   const [proxyPort, setProxyPort] = useState("");
@@ -126,6 +128,8 @@ export function ProfileDialog() {
     setProxyKind("");
     setProxyHost("");
     setProxyPort("");
+    setForwardAgent(false);
+    setForwardWas(false);
     setCredentialId("");
     setCredentialWas("");
     api.credentials().then(setCredentials).catch(() => {});
@@ -137,6 +141,10 @@ export function ProfileDialog() {
           setProxyHost(p.host);
           setProxyPort(String(p.port));
         }
+      }).catch(() => {});
+      api.agentForwards().then((l) => {
+        setForwardAgent(l.includes(existing.id));
+        setForwardWas(l.includes(existing.id));
       }).catch(() => {});
       api.credentialLinks().then((m) => {
         setCredentialId(m[existing.id] ?? "");
@@ -236,6 +244,7 @@ export function ProfileDialog() {
         const wasProxy = existing ? !!(await api.profileProxies().catch(() => ({} as Record<string, unknown>)))[existing.id] : false;
         if (proxyKind) await api.setProfileProxy(p.id, { kind: proxyKind, host: proxyHost, port: Number(proxyPort) });
         else if (wasProxy) await api.setProfileProxy(p.id, null);
+        if (forwardAgent !== forwardWas) await api.setAgentForward(p.id, forwardAgent);
         // After the secrets above: the credential's own sign-in is the one that stays.
         if (credentialId !== credentialWas || (credentialId && !existing)) await api.useCredential(p.id, credentialId || null);
       }
@@ -243,7 +252,7 @@ export function ProfileDialog() {
       close();
       // A connected server keeps its old settings until it reconnects.
       const live = Object.values(sessions).find((x) => x.profile.id === p.id && !x.lost);
-      const needs = profileSaved(existing, p, !!password || !!sudoPassword) === "reconnect";
+      const needs = profileSaved(existing, p, !!password || !!sudoPassword) === "reconnect" || (ssh && forwardAgent !== forwardWas);
       if (live && needs) {
         if (andConnect) reconnect(live.info.id);
         else setReconnectAsk(live.info.id);
@@ -549,6 +558,13 @@ export function ProfileDialog() {
           <input className="input mono" placeholder="1080" inputMode="numeric" disabled={!proxyKind} value={proxyPort} onChange={(e) => setProxyPort(e.target.value.replace(/\D/g, ""))} aria-label="Proxy port" />
         </div>
         <span className="hint">For networks that only let SSH out through a proxy. Without a sign-in for the proxy itself; the server's own host key and sign-in are checked as always.</span>
+      </div>
+      <div className="field">
+        <label className="check">
+          <input type="checkbox" className="switch" checked={forwardAgent} onChange={(e) => setForwardAgent(e.target.checked)} />
+          Forward my SSH agent
+        </label>
+        {forwardAgent && <span className="hint">Terminals here can use your SSH keys, for example to git pull from a private repository. The keys stay on this computer, but anyone with administrator rights on this server can use them while a terminal is open. Turn it on only for servers you trust.</span>}
       </div>
       {credentials.length > 0 && (
         <label className="field">

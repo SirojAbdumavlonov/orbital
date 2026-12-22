@@ -172,6 +172,15 @@ fn from_row(r: &Row) -> rusqlite::Result<Profile> {
     })
 }
 
+/// "web copy", then "web copy 2", … : the first name no server has yet.
+pub fn copy_name(name: &str, taken: &[String]) -> String {
+    let base = format!("{name} copy");
+    (1..)
+        .map(|n| if n == 1 { base.clone() } else { format!("{base} {n}") })
+        .find(|n| !taken.contains(n))
+        .unwrap_or(base)
+}
+
 pub fn list(db: &Database) -> Result<Vec<Profile>> {
     let conn = db.conn();
     let mut st = conn.prepare("SELECT * FROM profiles ORDER BY COALESCE(group_name, ''), name COLLATE NOCASE")?;
@@ -392,6 +401,13 @@ pub fn touch(db: &Database, id: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copy_gets_the_first_free_name() {
+        let taken = ["web".to_string(), "web copy".to_string()];
+        assert_eq!(super::copy_name("db", &taken), "db copy");
+        assert_eq!(super::copy_name("web", &taken), "web copy 2");
+    }
 
     fn input() -> ProfileInput {
         ProfileInput {

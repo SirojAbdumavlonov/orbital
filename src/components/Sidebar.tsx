@@ -8,11 +8,11 @@ import { OPEN_COMMANDS } from "../lib/commands";
 import { useOfferSshImport } from "../lib/sshImportable";
 import { Animated } from "./ui";
 import { JobsMenu } from "./JobsMenu";
-import { Activity, AppWindow, BookOpen, FolderInput, FolderPlus, Trash2, SquareCode, ChevronDown, ChevronLeft, ChevronRight, FileInput, Globe, Home, KeyRound, LifeBuoy, Loader2, MessageSquare, Moon, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Search, Settings, Sparkles, SquareTerminal, Sun, Unplug } from "lucide-react";
+import { Activity, AppWindow, BookOpen, FolderInput, FolderPlus, Trash2, SquareCode, ChevronDown, Copy, ChevronLeft, ChevronRight, FileInput, Globe, Home, KeyRound, LifeBuoy, Loader2, MessageSquare, Moon, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Search, Settings, Sparkles, SquareTerminal, Sun, Unplug } from "lucide-react";
 import { isMac, KEYS } from "../lib/platform";
 import { useResolvedTheme, useSettings } from "../lib/settings";
 import { useEffect, useMemo, useRef, useState, Fragment, type CSSProperties } from "react";
-import { asApiError } from "../lib/api";
+import { api, asApiError } from "../lib/api";
 import { openBlankWindow, openPageWindow, openProfileWindow, openServerWindow, PAGES, type GlobalPage } from "../lib/windows";
 import { Point, useTearOff } from "../lib/tearOff";
 import { applyOrder, useServerOrder } from "../lib/serverOrder";
@@ -85,6 +85,18 @@ export function Sidebar() {
     void navigator.clipboard?.writeText(value).catch(() => {});
     useStore.getState().toast({ kind: "success", title: `${what} copied`, body: value });
   };
+  // A copy of the server's settings, opened to be changed. Passwords stay with the original.
+  const duplicate = async (id: string) => {
+    const { toast, loadProfiles } = useStore.getState();
+    try {
+      const copy = await api.duplicateProfile(id);
+      await loadProfiles();
+      setEditing(copy);
+      toast({ kind: "success", title: `“${copy.name}” added`, body: "Saved passwords and agent forwarding aren't copied." });
+    } catch (e) {
+      toast({ kind: "error", title: "Couldn't duplicate the server", body: asApiError(e).message });
+    }
+  };
   const serverMenu = (e: React.MouseEvent, p: (typeof profiles)[number]) => {
     const sid = live[p.id];
     const cmd = sshCommand(p, profiles);
@@ -96,6 +108,7 @@ export function Sidebar() {
       ...(p.username ? [{ label: "Copy username", icon: SquareTerminal, run: () => copyValue("Username", p.username) }] : []),
       ...(cmd ? [{ label: "Copy ssh command", icon: SquareTerminal, run: () => { void navigator.clipboard?.writeText(cmd).catch(() => {}); useStore.getState().toast({ kind: "success", title: "ssh command copied", body: cmd }); } }] : []),
       { label: "Edit…", icon: Pencil, run: () => setEditing(p) },
+      { label: "Duplicate", icon: Copy, run: () => void duplicate(p.id) },
       { label: "Move to group…", icon: FolderInput, run: () => setAsk({ kind: "move", id: p.id, name: p.name, current: groupPath(p.groupName) }) },
       ...(sid ? ["separator" as const, { label: "Disconnect", icon: Unplug, danger: true, run: () => disconnect(sid) }] : []),
     ]);

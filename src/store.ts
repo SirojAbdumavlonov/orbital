@@ -92,6 +92,8 @@ export type Prompt =
   | { type: "mismatch"; profileId: string; host: string; port: number; expected: string; actual: string }
   // `forProfileId` is the hop that needs the secret: the server itself or one of its jump hosts.
   | { type: "credentials"; profileId: string; forProfileId: string; what: string; user: string; host: string; error?: string; opts?: ConnectOpts }
+  // The server's own question (a one-time code); the answer is used once and never saved.
+  | { type: "code"; profileId: string; forProfileId: string; question: string; user: string; host: string; error?: string; opts?: ConnectOpts }
   // Nothing more to ask: what went wrong with `forProfileId` (the server or a jump host) and what to try.
   | { type: "failed"; profileId: string; forProfileId: string; error: ApiError };
 
@@ -600,7 +602,7 @@ setNotConnectedHandler((sid) => {
 /** Tries for a quiet reconnect: at once, then after 3 and 10 seconds (a Mac waking up may need a moment for its network). */
 const QUIET_RETRY_MS = [0, 3000, 10000];
 /** Connection answers that need the user, so a quiet reconnect stops and the Reconnect prompt asks. */
-const NEEDS_USER = ["UnknownHostKey", "HostKeyMismatch", "CredentialsRequired", "AuthFailed", "PresenceRequired"];
+const NEEDS_USER = ["UnknownHostKey", "HostKeyMismatch", "CredentialsRequired", "CodeRequired", "AuthFailed", "PresenceRequired"];
 
 /** A freshly connected server's state: Files in its home folder. */
 function newSession(info: SessionInfo, profile: Profile): SessionState {
@@ -680,7 +682,7 @@ useStore.subscribe((st, prev) => {
 function handleConnectError(profileId: string, e: ApiError, opts?: ConnectOpts) {
   const { setPrompt, toast } = useStore.getState();
   // Keep typed secrets for the retry; a fingerprint confirmation is single-use.
-  const carried: ConnectOpts = { secret: opts?.secret, hopSecrets: opts?.hopSecrets, remember: opts?.remember };
+  const carried: ConnectOpts = { secret: opts?.secret, hopSecrets: opts?.hopSecrets, codes: opts?.codes, remember: opts?.remember };
   switch (e.kind) {
     case "UnknownHostKey":
       setPrompt({ type: "hostkey", profileId, ...e.data, opts: carried });
@@ -688,6 +690,15 @@ function handleConnectError(profileId: string, e: ApiError, opts?: ConnectOpts) 
     case "HostKeyMismatch":
       setPrompt({ type: "mismatch", profileId, ...e.data });
       break;
+    case "CodeRequired": {
+      // A refused or missing code is never sent again.
+      const id: string = e.data.profileId ?? profileId;
+      const codes = { ...carried.codes };
+      delete codes[id];
+      setPrompt({ type: "code", profileId, forProfileId: id, question: e.data.question, user: e.data.user, host: e.data.host, opts: { ...carried, codes },
+        error: e.data.rejected ? "The server didn't accept that. A code works once, so wait for a new one; if it keeps failing, check the password too." : undefined });
+      break;
+    }
     case "CredentialsRequired":
       setPrompt({ type: "credentials", profileId, forProfileId: e.data.profileId ?? profileId, what: e.data.what, user: e.data.user, host: e.data.host, opts: carried,
         error: e.data.rejected ? "That passphrase doesn't open this key. Try again." : undefined });

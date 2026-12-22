@@ -5,6 +5,7 @@
 
 pub mod agent;
 pub mod agent_access;
+pub mod agentforward;
 pub mod apps;
 pub mod audit;
 pub mod autodeploy;
@@ -69,6 +70,7 @@ pub mod proxy;
 pub mod recording;
 pub mod routes;
 pub mod secaudit;
+pub mod secondfactor;
 pub mod secrets;
 pub mod services;
 pub mod sftp;
