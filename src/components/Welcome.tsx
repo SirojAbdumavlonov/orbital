@@ -1,5 +1,5 @@
 import { ServerAvatar } from "./ServerAvatar";
-import { Bell, BellOff, FileInput, Loader2, NotebookPen, Plus, FileText, Wallet } from "lucide-react";
+import { Bell, BellOff, FileInput, FolderPlus, Loader2, NotebookPen, Plus, FileText, Trash2, UserPlus, Wallet } from "lucide-react";
 import { useEffect, useState } from "react";
 import { isSsh, SessionState, useStore } from "../store";
 import { Profile } from "../lib/api";
@@ -13,7 +13,9 @@ import { CostsDialog } from "./Costs";
 import { certText, updatesText, useFleet } from "../lib/fleet";
 import { noteName, useNotes } from "../lib/notes";
 import { Animated, Sparkline } from "./ui";
-import { groupProfiles } from "../lib/groups";
+import { groupTree, type GroupNode } from "../lib/groups";
+import { deleteGroup, moveServer, useGroupFolders } from "../lib/groupFolders";
+import { HomeGroupDialog } from "./HomeGroupDialog";
 import { applyOrder, useServerOrder } from "../lib/serverOrder";
 import { TearOff, useTearOff } from "../lib/tearOff";
 import { TearGhost } from "./ContextMenu";
@@ -33,6 +35,8 @@ import { GettingStarted } from "./GettingStarted";
 export function Welcome() {
   const offerImport = useOfferSshImport();
   const { profiles, setEditing, setImportingSsh } = useStore();
+  const [newGroup, setNewGroup] = useState(false);
+  const folders = useGroupFolders((x) => x.folders);
   return (
     <div className="welcome drag" data-tauri-drag-region>
       <div className={`welcome-inner ${profiles.length ? "with-overview" : ""}`} style={{ WebkitAppRegion: "no-drag" } as any}>
@@ -49,6 +53,7 @@ export function Welcome() {
           )}
           <div className="welcome-actions">
             <button className="btn primary" onClick={() => setEditing("new")}><Plus size={14} /> Add server</button>
+            {profiles.length > 0 && <button className="btn" onClick={() => setNewGroup(true)}><FolderPlus size={14} /> New group</button>}
             {offerImport && <button className="btn" onClick={() => setImportingSsh(true)}><FileInput size={14} /> Import from ~/.ssh/config</button>}
           </div>
         </div>
@@ -56,6 +61,7 @@ export function Welcome() {
         <AutoConnectHint />
         {profiles.length > 0 && <Overview />}
         <WhatsNewCard />
+        {newGroup && <HomeGroupDialog paths={groupPaths(groupTree(profiles, folders))} onClose={() => { setNewGroup(false); useSettings.getState().set({ homeByGroup: true }); }} />}
       </div>
     </div>
   );
@@ -76,17 +82,22 @@ function Overview() {
   const chosenTags = useTags((x) => x.chosen);
   const order = useServerOrder((x) => x.order);
   const list = withTags([...profiles], tagsBy, chosenTags).sort((a, b) => Number(!!live[b.id]) - Number(!!live[a.id]) || when(b) - when(a) || a.name.localeCompare(b.name));
-  const grouped = groupProfiles(applyOrder(list, order));
-  // Drag a tile onto another one in its group to put it there; the sidebar follows the same order.
+  const folders = useGroupFolders((x) => x.folders);
+  const tree = groupTree(applyOrder(list, order), folders);
+  const sections = flatten(tree);
+  /** The group being filled or added inside: its path, and which of the two. */
+  const [asked, setAsked] = useState<{ path: string; inside: boolean } | null>(null);
+  // Drag a tile onto another one in its group to put it there, or onto another group to move it.
   const reorder = useTearOff(".overview", null, "y", (id, over, after) => {
-    const g = grouped.find(([, members]) => members.some((p) => p.id === id));
-    if (g) useServerOrder.getState().move(g[1].map((p) => p.id), id, over, after);
+    if (over.startsWith("group:")) return void moveServer(id, over.slice(6));
+    const g = sections.find(({ node }) => node.servers.some((p) => p.id === id));
+    if (g) useServerOrder.getState().move(g.node.servers.map((p) => p.id), id, over, after);
   });
   return (
     <div className="overview">
       <div className="overview-head">
         <span className="faint overview-title">Your servers · {Object.keys(live).length} of {profiles.length} connected</span>
-        {profiles.some((p) => p.groupName?.trim()) && (
+        {(folders.length > 0 || profiles.some((p) => p.groupName?.trim())) && (
           <div className="segmented" role="group" aria-label="How servers are listed">
             <button className={!byGroup ? "on" : ""} title="One list, connected servers first" onClick={() => setPref({ homeByGroup: false })}>All</button>
             <button className={byGroup ? "on" : ""} title="Servers under their group names, as in the sidebar" onClick={() => setPref({ homeByGroup: true })}>Groups</button>
@@ -99,12 +110,27 @@ function Overview() {
       <TagFilter />
       <HomeSummary list={list} live={live} />
       {byGroup ? (
-        grouped.map(([name, members]) => (
-          <section key={name} className="overview-group">
-            <h4 className="overview-group-name">{name} <span className="faint">{members.filter((p) => live[p.id]).length}/{members.length}</span></h4>
+        sections.map(({ node, depth }) => (
+          <section
+            key={node.path || "none"}
+            className={`overview-group ${reorder.ghost?.over?.id === `group:${node.path}` ? "drop-into" : ""}`}
+            style={{ marginLeft: depth * 18 }}
+            data-drop-group={node.path}
+          >
+            <h4 className="overview-group-name">
+              {node.name} <span className="faint">{node.servers.filter((p) => live[p.id]).length}/{node.servers.length}</span>
+              {node.path && (
+                <span className="group-tools">
+                  <button className="icon-btn" aria-label={`Choose servers in ${node.name}`} title="Choose its servers" onClick={() => setAsked({ path: node.path, inside: false })}><UserPlus size={13} /></button>
+                  <button className="icon-btn" aria-label={`New group inside ${node.name}`} title="New group inside this one" onClick={() => setAsked({ path: node.path, inside: true })}><FolderPlus size={13} /></button>
+                  <button className="icon-btn" aria-label={`Delete group ${node.name}`} title="Delete the group; its servers are kept" onClick={() => void deleteGroup(node.path)}><Trash2 size={13} /></button>
+                </span>
+              )}
+            </h4>
             <Animated className="overview-grid tiles">
-              {members.map((p) => <ServerTile key={p.id} p={p} s={live[p.id]} group={name} drag={reorder} />)}
+              {node.servers.map((p) => <ServerTile key={p.id} p={p} s={live[p.id]} group={`in:${node.path}`} drag={reorder} />)}
             </Animated>
+            {node.path && node.servers.length === 0 && node.children.length === 0 && <p className="faint group-empty">Drag a server here.</p>}
           </section>
         ))
       ) : (
@@ -116,9 +142,17 @@ function Overview() {
       <CompareServers profiles={list} />
       {report && <FleetReportDialog onClose={() => setReport(false)} />}
       {costs && <CostsDialog onClose={() => setCosts(false)} />}
+      {asked && <HomeGroupDialog group={asked.inside ? undefined : asked.path} inside={asked.inside ? asked.path : ""} paths={groupPaths(tree)} onClose={() => setAsked(null)} />}
     </div>
   );
 }
+
+/** Every group in reading order, with how deep it sits. */
+function flatten(nodes: GroupNode[], depth = 0): { node: GroupNode; depth: number }[] {
+  return nodes.flatMap((node) => [{ node, depth }, ...flatten(node.children, depth + 1)]);
+}
+
+const groupPaths = (tree: GroupNode[]) => flatten(tree).map((x) => x.node.path).filter(Boolean);
 
 /** A server as a small tile, for the Groups view: name, address and whether it is connected. */
 function ServerTile({ p, s, group, drag }: { p: Profile; s?: SessionState; group: string; drag: TearOff }) {

@@ -53,6 +53,21 @@ export async function moveServer(id: string, path: string) {
   }
 }
 
+/** Several servers at once: [profile id, group path]. */
+export async function moveServers(changes: [string, string][]) {
+  const all = useStore.getState().profiles;
+  const found = changes.flatMap(([id, path]) => {
+    const p = all.find((x) => x.id === id);
+    return p ? [[p, path] as [Profile, string]] : [];
+  });
+  // Groups they leave stay, even if empty now.
+  for (const [p] of found) {
+    const old = groupPath(p.groupName);
+    if (old) addGroup(old);
+  }
+  if (found.length) await regroup(found);
+}
+
 /** Renames or moves a group with everything inside it. */
 export async function moveGroup(from: string, to: string) {
   const { folders, set } = useGroupFolders.getState();

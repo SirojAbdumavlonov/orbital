@@ -2373,3 +2373,13 @@ body.file-dragging { user-select: none; cursor: grabbing; }
 
 /* A message about a field appears gently. */
 .field .hint.bad-text, .field .hint.warn-ink, .field .hint[style*="--bad"] { animation: fade var(--dur-fast) var(--ease-out); }
+
+/* Groups on Home: each section takes a dragged server; its tools appear on hover. */
+.overview-group { border-radius: 12px; border: 1px dashed transparent; padding: 4px; }
+.overview-group.drop-into { border-color: var(--amber); background: var(--amber-soft); }
+.overview-group-name { display: flex; align-items: center; gap: 6px; }
+.group-tools { display: inline-flex; gap: 2px; opacity: 0; }
+.overview-group:hover .group-tools, .group-tools:focus-within { opacity: 1; }
+.group-empty { margin: 0; padding: 10px; font-size: 12px; border: 1px dashed var(--slate-4); border-radius: 10px; }
+.group-picks { display: flex; flex-direction: column; gap: 6px; max-height: 240px; overflow-y: auto; }
+.group-picks small { margin-left: auto; }
