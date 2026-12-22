@@ -55,4 +55,4 @@ Terminals: per connection at most `SshSession::terminal_limit` = the server's `M
 - Page direction: `lib/pageMotion.ts` (tested) sets `data-nav` on <html> (back, forward, instant); folder-only moves leave it alone so the page doesn't replay.
 - Sidebar fold: `lib/sidebarFold.ts` (`foldPlan` tested): one layout change, WAAPI transform/clip-path; opening holds the panel width until the end so terminals refit once. No CSS transitions on sizes.
 - Motion values: only `--dur-fast` (feedback, exits), `--dur` (menus, dialogs, pages), `--dur-slow` (large moves) with `--ease-out`; no spring. Reduced motion is one block (1ms, one iteration) so exits still end. Bars use `scaleX`.
-- Home groups: `components/HomeGroupDialog.tsx`, `lib/groupPlan.ts` (tested), `moveServers` in groupFolders; Home's Groups view renders `groupTree` (empty groups too) and drops use `data-drop-group`.
+- Home groups: `components/HomeGroupDialog.tsx`, `lib/groupPlan.ts` (tested), `moveServers` in groupFolders; Home's Groups view is `components/HomeGroups.tsx`, one level at a time (`lib/groupPage.ts`, tested); cards and breadcrumbs take drops by `data-drop-group`.

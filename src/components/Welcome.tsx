@@ -1,5 +1,5 @@
 import { ServerAvatar } from "./ServerAvatar";
-import { Bell, BellOff, FileInput, FolderPlus, Loader2, NotebookPen, Plus, FileText, Trash2, UserPlus, Wallet } from "lucide-react";
+import { Bell, BellOff, FileInput, FolderPlus, Loader2, NotebookPen, Plus, FileText, Wallet } from "lucide-react";
 import { useEffect, useState } from "react";
 import { isSsh, SessionState, useStore } from "../store";
 import { Profile } from "../lib/api";
@@ -14,8 +14,10 @@ import { certText, updatesText, useFleet } from "../lib/fleet";
 import { noteName, useNotes } from "../lib/notes";
 import { Animated, Sparkline } from "./ui";
 import { groupTree, type GroupNode } from "../lib/groups";
-import { deleteGroup, moveServer, useGroupFolders } from "../lib/groupFolders";
+import { moveServer, useGroupFolders } from "../lib/groupFolders";
 import { HomeGroupDialog } from "./HomeGroupDialog";
+import { HomeGroups } from "./HomeGroups";
+import { useGroupPage } from "../lib/groupPage";
 import { applyOrder, useServerOrder } from "../lib/serverOrder";
 import { TearOff, useTearOff } from "../lib/tearOff";
 import { TearGhost } from "./ContextMenu";
@@ -110,29 +112,13 @@ function Overview() {
       <TagFilter />
       <HomeSummary list={list} live={live} />
       {byGroup ? (
-        sections.map(({ node, depth }) => (
-          <section
-            key={node.path || "none"}
-            className={`overview-group ${reorder.ghost?.over?.id === `group:${node.path}` ? "drop-into" : ""}`}
-            style={{ marginLeft: depth * 18 }}
-            data-drop-group={node.path}
-          >
-            <h4 className="overview-group-name">
-              {node.name} <span className="faint">{node.servers.filter((p) => live[p.id]).length}/{node.servers.length}</span>
-              {node.path && (
-                <span className="group-tools">
-                  <button className="icon-btn" aria-label={`Choose servers in ${node.name}`} title="Choose its servers" onClick={() => setAsked({ path: node.path, inside: false })}><UserPlus size={13} /></button>
-                  <button className="icon-btn" aria-label={`New group inside ${node.name}`} title="New group inside this one" onClick={() => setAsked({ path: node.path, inside: true })}><FolderPlus size={13} /></button>
-                  <button className="icon-btn" aria-label={`Delete group ${node.name}`} title="Delete the group; its servers are kept" onClick={() => void deleteGroup(node.path)}><Trash2 size={13} /></button>
-                </span>
-              )}
-            </h4>
-            <Animated className="overview-grid tiles">
-              {node.servers.map((p) => <ServerTile key={p.id} p={p} s={live[p.id]} group={`in:${node.path}`} drag={reorder} />)}
-            </Animated>
-            {node.path && node.servers.length === 0 && node.children.length === 0 && <p className="faint group-empty">Drag a server here.</p>}
-          </section>
-        ))
+        <HomeGroups
+          tree={tree}
+          live={live}
+          over={reorder.ghost?.over?.id.startsWith("group:") ? reorder.ghost.over.id : null}
+          tile={(p, group) => <ServerTile key={p.id} p={p} s={live[p.id]} group={group} drag={reorder} />}
+          onAsk={setAsked}
+        />
       ) : (
         <Animated className="overview-grid">
           {list.map((p) => <ServerCard key={p.id} p={p} s={live[p.id]} />)}
@@ -142,7 +128,7 @@ function Overview() {
       <CompareServers profiles={list} />
       {report && <FleetReportDialog onClose={() => setReport(false)} />}
       {costs && <CostsDialog onClose={() => setCosts(false)} />}
-      {asked && <HomeGroupDialog group={asked.inside ? undefined : asked.path} inside={asked.inside ? asked.path : ""} paths={groupPaths(tree)} onClose={() => setAsked(null)} />}
+      {asked && <HomeGroupDialog group={asked.inside ? undefined : asked.path} inside={asked.inside ? asked.path : ""} paths={groupPaths(tree)} onDone={(path) => !asked.inside && useGroupPage.getState().path === asked.path && useGroupPage.getState().open(path)} onClose={() => setAsked(null)} />}
     </div>
   );
 }
