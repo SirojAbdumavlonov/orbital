@@ -1931,6 +1931,12 @@ button.group-name:hover .group-count, .group-name.folded .group-count { opacity:
 @keyframes page-in { from { opacity: 0; transform: translateY(4px); } }
 .main > .view, .main > .scroll, .main > .split, .main > .with-dock, .main > .welcome, .main > .tool-tab, .main > .ai-agent, .main > .monitor, .main > .files, .main > .settings, .main > .settings-page, .domains-main { animation: page-in 160ms var(--ease-out); }
 /* Home's one moment: its figures and server cards arrive one after another. "backwards" so hover can still lift them. */
+/* Back arrives from the left, Forward from the right; a tab picked by keyboard is just there (lib/pageMotion.ts). */
+@keyframes page-from-left { from { opacity: 0; transform: translateX(-12px); } }
+@keyframes page-from-right { from { opacity: 0; transform: translateX(12px); } }
+:root[data-nav="back"] :is(.main > .view, .main > .scroll, .main > .split, .main > .with-dock, .main > .welcome, .main > .tool-tab, .main > .ai-agent, .main > .monitor, .main > .files, .main > .settings, .main > .settings-page, .domains-main) { animation: page-from-left 180ms var(--ease-out); }
+:root[data-nav="forward"] :is(.main > .view, .main > .scroll, .main > .split, .main > .with-dock, .main > .welcome, .main > .tool-tab, .main > .ai-agent, .main > .monitor, .main > .files, .main > .settings, .main > .settings-page, .domains-main) { animation: page-from-right 180ms var(--ease-out); }
+:root[data-nav="instant"] :is(.main > *, .domains-main) { animation: none; }
 .home-summary > *, .overview-grid > * { animation: page-in 260ms var(--ease-out) backwards; }
 .home-summary > :nth-child(2), .overview-grid > :nth-child(2) { animation-delay: 35ms; }
 .home-summary > :nth-child(3), .overview-grid > :nth-child(3) { animation-delay: 65ms; }

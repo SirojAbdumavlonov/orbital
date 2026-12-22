@@ -10,6 +10,7 @@ import { lastFolder, startFolder } from "./lib/startFolder";
 import { create } from "zustand";
 import { api, asApiError, ApiError, ConnectOpts, DetectedTool, Metrics, Profile, SessionInfo, Validator , setNotConnectedHandler, setReconnector } from "./lib/api";
 import { usePanes } from "./lib/panes";
+import { movePage } from "./lib/pageMotion";
 import { forgetKept, restoreKept, takeKept } from "./lib/kept";
 import { forgetVisits, noteVisit, tabAfterClose, visitsOf } from "./lib/tabHistory";
 
@@ -223,6 +224,7 @@ export const useStore = create<State>((set, get) => ({
     for (let i = navBack.length - 1; i >= 0; i--) {
       if (!reachable(navBack[i])) continue;
       const here = currentLoc(get());
+      movePage(here, navBack[i], "back");
       navigating = true;
       goTo(navBack[i]);
       navigating = false;
@@ -236,6 +238,7 @@ export const useStore = create<State>((set, get) => ({
     for (let i = navFwd.length - 1; i >= 0; i--) {
       if (!reachable(navFwd[i])) continue;
       const here = currentLoc(get());
+      movePage(here, navFwd[i], "forward");
       navigating = true;
       goTo(navFwd[i]);
       navigating = false;
@@ -676,6 +679,7 @@ useStore.subscribe((st, prev) => {
   const a = currentLoc(prev);
   const b = currentLoc(st);
   if (sameLoc(a, b)) return;
+  movePage(a, b);
   useStore.setState({ navBack: [...st.navBack, a].slice(-50), navFwd: [] });
 });
 
