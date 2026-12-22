@@ -31,6 +31,7 @@ export function VSplit({ id, top, bottom }: {
 }) {
   const [l, setL] = useState<Layout>(() => load(id));
   const box = useRef<HTMLDivElement>(null);
+  const [easing, setEasing] = useState(false);
   const update = (n: Layout) => {
     setL(n);
     store(id, n);
@@ -41,21 +42,32 @@ export function VSplit({ id, top, bottom }: {
     e.preventDefault();
     const r = box.current.getBoundingClientRect();
     let last = l;
+    let frame = 0;
     document.body.classList.add("resizing-v");
+    // One change per frame, however fast the pointer reports.
     const move = (m: PointerEvent) => {
-      const ratio = Math.min(1 - MIN, Math.max(MIN, (m.clientY - r.top) / r.height));
-      last = { ...last, ratio };
-      setL(last);
+      last = { ...last, ratio: Math.min(1 - MIN, Math.max(MIN, (m.clientY - r.top) / r.height)) };
+      if (!frame) frame = requestAnimationFrame(() => { frame = 0; setL(last); });
     };
     const up = () => {
+      cancelAnimationFrame(frame);
       document.body.classList.remove("resizing-v");
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
-      store(id, last);
+      window.removeEventListener("pointercancel", up);
+      update(last);
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
   }
+
+  // Back to half and half, eased; a drag never eases (the divider stays under the pointer).
+  const reset = () => {
+    setEasing(true);
+    update({ ...l, ratio: DEFAULT.ratio });
+    window.setTimeout(() => setEasing(false), 220);
+  };
 
   const both = l.top && l.bottom;
   const flex = (open: boolean, share: number) => (!open ? "none" : both ? `${share} 1 0` : "1 1 0");
@@ -80,7 +92,7 @@ export function VSplit({ id, top, bottom }: {
   };
 
   return (
-    <div className="vsplit" ref={box}>
+    <div className={`vsplit ${easing ? "easing" : ""}`} ref={box}>
       <section className="vsplit-pane" style={{ flex: flex(l.top, l.ratio) }}>
         {head("top", top)}
         {l.top && top.body}
@@ -92,7 +104,7 @@ export function VSplit({ id, top, bottom }: {
           aria-orientation="horizontal"
           title="Drag to resize · double-click to reset"
           onPointerDown={drag}
-          onDoubleClick={() => update({ ...l, ratio: DEFAULT.ratio })}
+          onDoubleClick={reset}
         />
       )}
       <section className="vsplit-pane" style={{ flex: flex(l.bottom, 1 - l.ratio) }}>
