@@ -180,8 +180,6 @@ input, textarea, select, button { font: inherit; color: inherit; }
 .faint { color: var(--ink-3); }
 .selectable { user-select: text; }
 :focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
-@media (prefers-reduced-motion: reduce) { :root:not([data-motion="full"]) * { animation: none !important; transition: none !important; } }
-:root[data-motion="reduce"] * { animation: none !important; transition: none !important; }
 
 /* ---------- layout ---------- */
 .app { display: grid; grid-template-columns: var(--sidebar) minmax(0, 1fr); height: 100%; box-sizing: border-box; padding: 8px; gap: 8px; background: var(--frame); }
@@ -196,7 +194,7 @@ input, textarea, select, button { font: inherit; color: inherit; }
 .app.no-sidebar .sidebar-top > :not(.spacer), .app.no-sidebar .sidebar .group-name, .app.no-sidebar .sidebar-scroll > p { opacity: 0; pointer-events: none; }
 .app.no-sidebar .sidebar .server .row-actions { display: none; }
 .sidebar .nav-item { white-space: nowrap; }
-.sidebar .server > :nth-child(2) { transition: opacity 180ms var(--ease-out); }
+.sidebar .server > :nth-child(2) { transition: opacity var(--dur) var(--ease-out); }
 .app.no-sidebar .sidebar .nav-item { padding-left: 17px; font-size: 0; }
 .app.no-sidebar .sidebar-jump button { width: 34px; margin-left: 7px; padding: 0; justify-content: center; }
 .app.no-sidebar .sidebar-jump span, .app.no-sidebar .sidebar-jump kbd { display: none; }
@@ -364,7 +362,7 @@ textarea.input { height: auto; padding: 8px 10px; resize: vertical; }
 .tab-close:hover { background: var(--slate-4); color: var(--ink); }
 .tab-add { padding-left: 8px; padding-right: 8px; }
 .menu-anchor { position: relative; display: flex; }
-.menu { position: absolute; top: calc(100% + 4px); left: 0; z-index: 30; width: 280px; padding: 4px; background: var(--slate-3); border: 1px solid var(--slate-4); border-radius: var(--radius-m); box-shadow: 0 14px 36px var(--shadow); animation: rise .12s ease-out; }
+.menu { position: absolute; top: calc(100% + 4px); left: 0; z-index: 30; width: 280px; padding: 4px; background: var(--slate-3); border: 1px solid var(--slate-4); border-radius: var(--radius-m); box-shadow: 0 14px 36px var(--shadow); animation: rise var(--dur-fast) ease-out; }
 .menu.flip { left: auto; right: 0; }
 .menu-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 4px 4px 8px; color: var(--ink-3); font-size: 12px; }
 .menu-empty { padding: 8px 8px 10px; color: var(--ink-3); }
@@ -471,7 +469,7 @@ textarea.input { height: auto; padding: 8px 10px; resize: vertical; }
 .bar.hot > i { background: var(--bad); }
 .cores { display: grid; grid-template-columns: repeat(auto-fit, minmax(14px, 1fr)); gap: 4px; margin: 6px 0 2px; }
 .core { height: 56px; border-radius: 6px; background: var(--line-soft); position: relative; overflow: hidden; }
-.core > i { position: absolute; inset: 0; transform-origin: bottom; background: linear-gradient(180deg, color-mix(in srgb, var(--amber) 80%, var(--shine)), var(--amber)); transition: transform 280ms var(--ease-out); }
+.core > i { position: absolute; inset: 0; transform-origin: bottom; background: linear-gradient(180deg, color-mix(in srgb, var(--amber) 80%, var(--shine)), var(--amber)); transition: transform var(--dur-slow) var(--ease-out); }
 /* Monitor's four figures: the same height, charts resting on the same line. */
 .metric { grid-column: span 3; display: flex; flex-direction: column; gap: 6px; }
 .metric h4 { margin-bottom: 0; justify-content: space-between; }
@@ -503,7 +501,7 @@ textarea.input { height: auto; padding: 8px 10px; resize: vertical; }
 .disk-more { align-self: flex-start; margin-top: auto; }
 .ring circle { fill: none; stroke-width: 6; }
 .ring-track { stroke: var(--line-soft); }
-.ring-fill { stroke: var(--ok); stroke-linecap: round; transition: stroke-dashoffset 280ms var(--ease-out); }
+.ring-fill { stroke: var(--ok); stroke-linecap: round; transition: stroke-dashoffset var(--dur-slow) var(--ease-out); }
 .ring.warn .ring-fill { stroke: var(--warn); }
 .ring.bad .ring-fill { stroke: var(--bad); }
 @container (max-width: 940px) { .hist-panel, .disk-panel { grid-column: span 12; } }
@@ -545,7 +543,7 @@ textarea.input { height: auto; padding: 8px 10px; resize: vertical; }
 .term-pane { position: absolute; inset: 0; padding: 8px 4px 4px 10px; }
 
 /* ---------- modal ---------- */
-.scrim { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 50; animation: fade .12s ease-out; }
+.scrim { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 50; animation: fade var(--dur-fast) ease-out; }
 .modal { width: min(560px, calc(100vw - 48px)); max-height: calc(100vh - 80px); display: flex; flex-direction: column; background: var(--slate-2); border: 1px solid var(--slate-4); border-radius: var(--radius-l); box-shadow: 0 24px 60px var(--shadow); }
 .modal.wide { width: min(1000px, calc(100vw - 48px)); }
 .modal-head { padding: 16px 18px 0; }
@@ -627,7 +625,7 @@ textarea.input { height: auto; padding: 8px 10px; resize: vertical; }
 .setting-text small { color: var(--ink-3); font-size: 12px; }
 .setting-control { flex: none; display: flex; align-items: center; gap: 8px; }
 .progress { height: 4px; margin-top: 8px; border-radius: 2px; background: var(--slate-4); overflow: hidden; }
-.progress > span { display: block; height: 100%; background: var(--amber); transition: width .2s; }
+.progress > span { display: block; height: 100%; background: var(--amber); transform-origin: left; transition: transform var(--dur) var(--ease-out); }
 .progress > span.indeterminate { animation: progress-slide 1.2s ease-in-out infinite; }
 @keyframes progress-slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
 .update-notes-body { margin-top: 6px; max-height: 240px; overflow: auto; font-size: 12.5px; color: var(--ink-2); display: flex; flex-direction: column; gap: 3px; }
@@ -638,8 +636,8 @@ textarea.input { height: auto; padding: 8px 10px; resize: vertical; }
 .note-item::before { content: "\2022"; position: absolute; left: 3px; color: var(--ink-3); }
 .stepper { display: flex; align-items: center; gap: 8px; }
 .stepper .btn { width: 28px; padding: 0; justify-content: center; }
-.switch { appearance: none; width: 34px; height: 20px; border-radius: 10px; background: var(--slate-4); position: relative; cursor: pointer; transition: background .15s; }
-.switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px #0004; transition: transform .15s; }
+.switch { appearance: none; width: 34px; height: 20px; border-radius: 10px; background: var(--slate-4); position: relative; cursor: pointer; transition: background var(--dur-fast); }
+.switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px #0004; transition: transform var(--dur-fast); }
 .switch:checked { background: var(--amber); }
 .switch:checked::after { transform: translateX(14px); }
 
@@ -1202,7 +1200,7 @@ body.resizing-v { cursor: row-resize; user-select: none; }
 .help-q:last-of-type { border-bottom: 1px solid var(--row-line); }
 .help-q summary { cursor: pointer; padding: 9px 2px; font-size: 13px; color: var(--ink); list-style: none; display: flex; gap: 8px; align-items: baseline; }
 .help-q summary::-webkit-details-marker { display: none; }
-.help-q summary::before { content: "›"; color: var(--ink-3); transition: transform .15s; display: inline-block; width: 8px; }
+.help-q summary::before { content: "›"; color: var(--ink-3); transition: transform var(--dur-fast); display: inline-block; width: 8px; }
 .help-q[open] summary::before { transform: rotate(90deg); }
 .help-q > div { padding: 0 2px 12px 18px; color: var(--ink-2); font-size: 13px; line-height: 1.55; }
 .help-more { margin: 12px 0 0; font-size: 12.5px; }
@@ -1236,7 +1234,7 @@ kbd { font-family: var(--mono); font-size: 11.5px; padding: 1px 6px; border: 1px
 .progress-ring { flex: none; }
 .progress-ring circle { fill: none; stroke-width: 2.5; }
 .progress-ring-track { stroke: var(--slate-4); }
-.progress-ring-fill { stroke: var(--amber); stroke-linecap: round; transition: stroke-dashoffset .4s ease; }
+.progress-ring-fill { stroke: var(--amber); stroke-linecap: round; transition: stroke-dashoffset var(--dur-slow) ease; }
 .picker-card.try .badge { font-variant-numeric: tabular-nums; }
 .default-off { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--danger-line); display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .default-off p { margin: 0; }
@@ -1637,7 +1635,6 @@ path.hist-area { stroke: none; }
    ================================================================ */
 :root {
   --ease-out: cubic-bezier(.23, 1, .32, 1);
-  --ease-spring: cubic-bezier(.3, 1.15, .5, 1);
   --dur-fast: 120ms;
   --dur: 200ms;
   --dur-slow: 300ms;
@@ -1667,7 +1664,7 @@ path.hist-area { stroke: none; }
   opacity: 0;
 }
 .segmented.glide.glide-on::before { opacity: 1; }
-.segmented.glide-ready::before { transition: transform var(--dur) var(--ease-spring), width var(--dur) var(--ease-spring), opacity var(--dur-fast); }
+.segmented.glide-ready::before { transition: transform var(--dur) var(--ease-out), width var(--dur) var(--ease-out), opacity var(--dur-fast); }
 .segmented.glide.glide-on button.on { background: transparent; }
 .tab-scroll.glide { isolation: isolate; }
 .tab-scroll.glide::after {
@@ -1676,7 +1673,7 @@ path.hist-area { stroke: none; }
   background: var(--raise); box-shadow: 0 2px 8px var(--shadow); opacity: 0; pointer-events: none;
 }
 .tab-scroll.glide.glide-on::after { opacity: 1; }
-.tab-scroll.glide-ready::after { transition: transform var(--dur) var(--ease-spring), width var(--dur) var(--ease-spring); }
+.tab-scroll.glide-ready::after { transition: transform var(--dur) var(--ease-out), width var(--dur) var(--ease-out); }
 .tab-scroll.glide.glide-on .tab.on { background: transparent; box-shadow: none; }
 
 /* ---- views arrive instead of popping in ---- */
@@ -1685,10 +1682,10 @@ path.hist-area { stroke: none; }
 /* ---- dialogs and floating layers ---- */
 .scrim { backdrop-filter: blur(3px) saturate(120%); -webkit-backdrop-filter: blur(3px) saturate(120%); animation: fade var(--dur) var(--ease-out); }
 @keyframes dialog-in { from { opacity: 0; transform: translateY(8px) scale(.97); } }
-.modal { animation: dialog-in 220ms var(--ease-out); }
+.modal { animation: dialog-in var(--dur) var(--ease-out); }
 /* Menus grow out of the button that opened them. */
 @keyframes menu-in { from { opacity: 0; transform: translateY(-4px) scale(.97); } }
-.menu, .jobs-pop { animation: menu-in 140ms var(--ease-out); transform-origin: top left; }
+.menu, .jobs-pop { animation: menu-in var(--dur-fast) var(--ease-out); transform-origin: top left; }
 .menu.flip { transform-origin: top right; }
 
 /* ---- tooltips (components/Tooltips.tsx) ---- */
@@ -1775,7 +1772,7 @@ button.group-name:hover .group-count, .group-name.folded .group-count { opacity:
 .guide-head .spacer { flex: 1; }
 .guide-head .faint { font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .guide-bar { height: 4px; border-radius: 2px; background: var(--slate-4); overflow: hidden; margin: 8px 0 4px; }
-.guide-bar span { display: block; height: 100%; background: var(--amber); transition: width 400ms var(--ease-spring); }
+.guide-bar span { display: block; height: 100%; background: var(--amber); transform-origin: left; transition: transform var(--dur-slow) var(--ease-out); }
 .guide-steps { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .guide-steps li { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 10px; align-items: center; color: var(--ink-3); }
 .guide-steps li b { font-weight: 500; }
@@ -1878,7 +1875,7 @@ button.group-name:hover .group-count, .group-name.folded .group-count { opacity:
 :root[data-theme="light"] .logo-light { display: block; }
 :root[data-theme="light"] .logo-dark { display: none; }
 /* Theme and accent changes cross-fade (useApplyTheme). */
-::view-transition-old(root), ::view-transition-new(root) { animation-duration: 260ms; animation-timing-function: var(--ease-out); }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: var(--dur-slow); animation-timing-function: var(--ease-out); }
 
 /* Settings: sections on the left, one shown at a time (a search shows matches from all). */
 .settings-page { display: grid; grid-template-columns: 190px minmax(0, 1fr); align-items: start; container-type: inline-size; }
@@ -1899,9 +1896,9 @@ button.group-name:hover .group-count, .group-name.folded .group-count { opacity:
 @keyframes dialog-out { to { opacity: 0; transform: translateY(6px) scale(.98); } }
 @keyframes fade-out { to { opacity: 0; } }
 [data-exit] { pointer-events: none; }
-.scrim[data-exit] { animation: fade-out 160ms var(--ease-out) forwards; }
-.scrim[data-exit] .modal, .modal[data-exit] { animation: dialog-out 160ms var(--ease-out) forwards; }
-.cmdk[data-exit] { animation: fade-out 100ms var(--ease-out) forwards; }
+.scrim[data-exit] { animation: fade-out var(--dur-fast) var(--ease-out) forwards; }
+.scrim[data-exit] .modal, .modal[data-exit] { animation: dialog-out var(--dur-fast) var(--ease-out) forwards; }
+.cmdk[data-exit] { animation: fade-out var(--dur-fast) var(--ease-out) forwards; }
 
 /* Settings → Appearance → fonts: the system's own instead of the built-in ones. */
 :root[data-ui-font="system"] { --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
@@ -1932,25 +1929,21 @@ button.group-name:hover .group-count, .group-name.folded .group-count { opacity:
 ::highlight(find-at) { background-color: var(--amber); color: var(--slate-1); }
 /* Pages, tabs and lists ease in instead of appearing in one frame. */
 @keyframes page-in { from { opacity: 0; transform: translateY(4px); } }
-.main > .view, .main > .scroll, .main > .split, .main > .with-dock, .main > .welcome, .main > .tool-tab, .main > .ai-agent, .main > .monitor, .main > .files, .main > .settings, .main > .settings-page, .domains-main { animation: page-in 160ms var(--ease-out); }
+.main > .view, .main > .scroll, .main > .split, .main > .with-dock, .main > .welcome, .main > .tool-tab, .main > .ai-agent, .main > .monitor, .main > .files, .main > .settings, .main > .settings-page, .domains-main { animation: page-in var(--dur) var(--ease-out); }
 /* Home's one moment: its figures and server cards arrive one after another. "backwards" so hover can still lift them. */
 /* Back arrives from the left, Forward from the right; a tab picked by keyboard is just there (lib/pageMotion.ts). */
 @keyframes page-from-left { from { opacity: 0; transform: translateX(-12px); } }
 @keyframes page-from-right { from { opacity: 0; transform: translateX(12px); } }
-:root[data-nav="back"] :is(.main > .view, .main > .scroll, .main > .split, .main > .with-dock, .main > .welcome, .main > .tool-tab, .main > .ai-agent, .main > .monitor, .main > .files, .main > .settings, .main > .settings-page, .domains-main) { animation: page-from-left 180ms var(--ease-out); }
-:root[data-nav="forward"] :is(.main > .view, .main > .scroll, .main > .split, .main > .with-dock, .main > .welcome, .main > .tool-tab, .main > .ai-agent, .main > .monitor, .main > .files, .main > .settings, .main > .settings-page, .domains-main) { animation: page-from-right 180ms var(--ease-out); }
+:root[data-nav="back"] :is(.main > .view, .main > .scroll, .main > .split, .main > .with-dock, .main > .welcome, .main > .tool-tab, .main > .ai-agent, .main > .monitor, .main > .files, .main > .settings, .main > .settings-page, .domains-main) { animation: page-from-left var(--dur) var(--ease-out); }
+:root[data-nav="forward"] :is(.main > .view, .main > .scroll, .main > .split, .main > .with-dock, .main > .welcome, .main > .tool-tab, .main > .ai-agent, .main > .monitor, .main > .files, .main > .settings, .main > .settings-page, .domains-main) { animation: page-from-right var(--dur) var(--ease-out); }
 :root[data-nav="instant"] :is(.main > *, .domains-main) { animation: none; }
-.home-summary > *, .overview-grid > * { animation: page-in 260ms var(--ease-out) backwards; }
+.home-summary > *, .overview-grid > * { animation: page-in var(--dur-slow) var(--ease-out) backwards; }
 .home-summary > :nth-child(2), .overview-grid > :nth-child(2) { animation-delay: 35ms; }
 .home-summary > :nth-child(3), .overview-grid > :nth-child(3) { animation-delay: 65ms; }
 .home-summary > :nth-child(4), .overview-grid > :nth-child(4) { animation-delay: 90ms; }
 .home-summary > :nth-child(n+5), .overview-grid > :nth-child(n+5) { animation-delay: 110ms; }
 /* One height while searching, so the window does not jump; auto-animate moves the items. */
 .picker { height: min(62vh, 560px); }
-@media (prefers-reduced-motion: reduce) {
-  :root:not([data-motion="full"]) :is(.main > *, .domains-main, .find-bar) { animation: none; }
-}
-:root[data-motion="reduce"] :is(.main > *, .domains-main, .find-bar) { animation: none; }
 .stats-details { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .stats-details .input { width: 220px; }
 .transfer { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
@@ -1965,12 +1958,12 @@ button.group-name:hover .group-count, .group-name.folded .group-count { opacity:
    or one notification reads through another. */
 [data-sonner-toast][data-expanded="false"][data-front="false"] { overflow: hidden; }
 [data-sonner-toast][data-expanded="false"][data-front="false"] > * { opacity: 0; }
-[data-sonner-toast] > * { transition: opacity 300ms; }
+[data-sonner-toast] > * { transition: opacity var(--dur-slow); }
 .toast .toast-action { flex: 0 1 auto; min-width: 0; height: auto; white-space: normal; text-align: center; line-height: 1.25; padding-top: 4px; padding-bottom: 4px; }
 .auto-updates { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; padding: 10px 16px; border-bottom: 1px solid var(--slate-4); font-size: 12.5px; }
 .network-tool { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 /* Closing a page or tab cross-fades (lib/closing.ts). */
-::view-transition-old(root), ::view-transition-new(root) { animation-duration: .18s; }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: var(--dur); }
 
 /* ---- lift on hover: things that open something ---- */
 .server-card, .home-tile, .picker-card {
@@ -1981,7 +1974,7 @@ button.group-name:hover .group-count, .group-name.folded .group-count { opacity:
 
 /* ---- usage bars on Home's server cards ---- */
 .meter { display: block; height: 3px; margin-top: 4px; border-radius: 2px; background: var(--slate-4); overflow: hidden; }
-.meter > i { display: block; height: 100%; background: var(--amber); transform-origin: left; transition: transform 500ms var(--ease-out), background-color var(--dur) var(--ease-out); }
+.meter > i { display: block; height: 100%; background: var(--amber); transform-origin: left; transition: transform var(--dur-slow) var(--ease-out), background-color var(--dur) var(--ease-out); }
 .meter.warn > i { background: var(--warn); }
 .meter.bad > i { background: var(--bad); }
 
@@ -2043,14 +2036,14 @@ body.file-dragging { user-select: none; cursor: grabbing; }
 
 /* Guided tours: a ring around the real control, a card that explains it */
 .tour { position: fixed; inset: 0; z-index: 9000; pointer-events: none; }
-.tour-ring { position: fixed; border-radius: 10px; border: 2px solid var(--amber); box-shadow: 0 0 0 9999px rgba(8, 11, 18, 0.58); animation: ring-in 420ms var(--ease-out); }
+.tour-ring { position: fixed; border-radius: 10px; border: 2px solid var(--amber); box-shadow: 0 0 0 9999px rgba(8, 11, 18, 0.58); animation: ring-in var(--dur-slow) var(--ease-out); }
 /* The dim is already there while the control is found, so only the amber edge fades in. */
 @keyframes ring-in { from { border-color: transparent; } }
-.tour-dim { position: fixed; inset: 0; background: rgba(8, 11, 18, 0.58); animation: fade 240ms var(--ease-out); }
-.tour-card { position: fixed; width: 340px; pointer-events: auto; display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border-radius: var(--radius-m); background: var(--slate-3); border: 1px solid var(--line); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45); outline: none; opacity: 1; transition: opacity 260ms var(--ease-out); }
+.tour-dim { position: fixed; inset: 0; background: rgba(8, 11, 18, 0.58); animation: fade var(--dur-slow) var(--ease-out); }
+.tour-card { position: fixed; width: 340px; pointer-events: auto; display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border-radius: var(--radius-m); background: var(--slate-3); border: 1px solid var(--line); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45); outline: none; opacity: 1; transition: opacity var(--dur-slow) var(--ease-out); }
 .tour-card.wait { opacity: 0; visibility: hidden; transition: none; }
-.tour.glide .tour-ring { transition: left 520ms cubic-bezier(.65, 0, .35, 1), top 520ms cubic-bezier(.65, 0, .35, 1), width 520ms cubic-bezier(.65, 0, .35, 1), height 520ms cubic-bezier(.65, 0, .35, 1); }
-.tour.glide .tour-card { transition: opacity 260ms var(--ease-out), left 560ms cubic-bezier(.65, 0, .35, 1), top 560ms cubic-bezier(.65, 0, .35, 1); }
+.tour.glide .tour-ring { transition: left var(--dur-slow) var(--ease-out), top var(--dur-slow) var(--ease-out), width var(--dur-slow) var(--ease-out), height var(--dur-slow) var(--ease-out); }
+.tour.glide .tour-card { transition: opacity var(--dur-slow) var(--ease-out), left var(--dur-slow) var(--ease-out), top var(--dur-slow) var(--ease-out); }
 .tour-card p { margin: 0; color: var(--ink-2); font-size: 13px; line-height: 1.5; }
 .tour-card .tour-missing { color: var(--accent-text); }
 .tour-head { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; }
@@ -2377,3 +2370,6 @@ body.file-dragging { user-select: none; cursor: grabbing; }
 .swipe-fill { position: absolute; inset: -1px; border-radius: 50%; background: var(--amber); opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
 .swipe-chip.armed .swipe-fill { opacity: 1; }
 .swipe-chip.armed { color: var(--slate-0); }
+
+/* A message about a field appears gently. */
+.field .hint.bad-text, .field .hint.warn-ink, .field .hint[style*="--bad"] { animation: fade var(--dur-fast) var(--ease-out); }

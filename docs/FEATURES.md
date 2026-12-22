@@ -54,3 +54,4 @@ Terminals: per connection at most `SshSession::terminal_limit` = the server's `M
 - Swipe Back/Forward: `lib/swipe.ts` (pure, tested) + `components/SwipeChip.tsx`; on macOS `watch_swipes` (lib.rs) sends phase and deltas as a `swipe` event to the window under the fingers (`mouse-nav` too), and web wheel events only say what the pointer is over. Elsewhere the plain 140 px threshold.
 - Page direction: `lib/pageMotion.ts` (tested) sets `data-nav` on <html> (back, forward, instant); folder-only moves leave it alone so the page doesn't replay.
 - Sidebar fold: `lib/sidebarFold.ts` (`foldPlan` tested): one layout change, WAAPI transform/clip-path; opening holds the panel width until the end so terminals refit once. No CSS transitions on sizes.
+- Motion values: only `--dur-fast` (feedback, exits), `--dur` (menus, dialogs, pages), `--dur-slow` (large moves) with `--ease-out`; no spring. Reduced motion is one block (1ms, one iteration) so exits still end. Bars use `scaleX`.

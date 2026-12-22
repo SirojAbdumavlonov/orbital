@@ -83,7 +83,7 @@ function UpdateRow({ version }: { version: string }) {
           <b>Orbital {version}</b>
           <small>{hint}</small>
           {currentRelease(RELEASES, version) && <button className="wn-link" style={{ marginTop: 4 }} onClick={() => showWhatsNew(currentRelease(RELEASES, version))}>What's new in this version</button>}
-          {u.status === "downloading" && <div className="progress"><span style={{ width: `${pct ?? 30}%` }} className={pct === null ? "indeterminate" : ""} /></div>}
+          {u.status === "downloading" && <div className="progress"><span style={pct === null ? { width: "30%" } : { transform: `scaleX(${pct / 100})` }} className={pct === null ? "indeterminate" : ""} /></div>}
         </div>
         <div className="setting-control">
           {u.status === "available" && <button className="btn primary" onClick={() => u.install()}><Download size={13} /> Update to {u.version}</button>}

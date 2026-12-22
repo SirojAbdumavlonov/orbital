@@ -37,7 +37,7 @@ export function GettingStarted() {
         <span className="spacer" />
         <button className="icon-btn" aria-label="Hide the guide" title="Hide the guide" onClick={() => g.set({ hidden: true })}><X size={14} /></button>
       </div>
-      <div className="guide-bar" role="progressbar" aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={done}><span style={{ width: `${(done / steps.length) * 100}%` }} /></div>
+      <div className="guide-bar" role="progressbar" aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={done}><span style={{ transform: `scaleX(${done / steps.length})` }} /></div>
       {current ? (
         <ol className="guide-steps">
           {steps.map((s) => (

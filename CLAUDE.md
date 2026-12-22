@@ -16,7 +16,7 @@ Orbital (working name) is a macOS desktop app for managing Linux servers over SS
 - State a page needs on return lives in the store or `useKept`; hidden server pages are unmounted after 45 s. Never call hooks inside an `&&` chain.
 - A new setting: a `Row` in SettingsView and an entry in `lib/settingsSearch.ts`; fixed choices also need a `CHOICES` entry (lib/settings.ts).
 - Colours are CSS variables, redefined for the light theme; never hard-code one. Accent as text is `--accent-text`.
-- Motion: tokens `--ease-out`, `--ease-spring`, `--dur`, `--dur-fast`; `lib/glide.ts`, `lib/exitFade.ts`, `lib/closing.ts`, `Rows`/`Animated` in components/ui.tsx. Everything respects Settings → Motion and `prefers-reduced-motion` (`reducedMotion()`).
+- Motion: tokens `--ease-out`, `--dur-fast`, `--dur`, `--dur-slow` (never hard-code a duration; only transform and opacity); `lib/glide.ts`, `lib/exitFade.ts`, `lib/closing.ts`, `Rows`/`Animated` in components/ui.tsx. Everything respects Settings → Motion and `prefers-reduced-motion` (`reducedMotion()`).
 - Long operations use `lib/jobs.ts` `runJob`; data loading uses `useRemote` with `<Skeleton />`; a `PreflightFailed` override goes through `withSafetyOverride`.
 - A clickable row only needs class `click` (keyboard support). A side `.drawer` starts with `<PaneClose />`.
 - Text: English in code, translated at render (`src/i18n/`). Code never reads rendered text (use `data-en`); strings outside JSX need `tr()`. Never add a dictionary entry for a word people name servers or groups with.

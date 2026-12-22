@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **Calmer, consistent motion**: everything now moves on the same few speeds and one curve, without overshoot; rolling numbers follow Settings → Motion, and dialogs still close properly with motion reduced.
+
 - **Smoother pane dividers**: dragging the line between Docker's two panes redraws once per frame, and double-click eases them back to half and half.
 
 - **Smoother sidebar folding**: hiding or showing the sidebar no longer lays the window out again on every frame, and clicking again turns it around mid-way.
