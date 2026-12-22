@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 3.12.0 (2026-12-22)
+
 - **Open a group like a folder**: in Home's Groups view each group is a card; click it to see its servers and the groups inside, and use the path at the top to go back.
 - **Rename a group from Home**: Edit group opens its name and servers together.
 
