@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **A swipe you can see**: on a Mac, swiping back or forward now shows an arrow that follows your fingers and fills when letting go will switch pages. Swipe the other way to call it off.
+
 - **One-time codes (2FA)**: you can now sign in to servers that ask for a code from your authenticator app, after a password or a key, jump hosts included. Orbital shows the server's question and never saves the code.
 
 - **Duplicate a server**: right-click a server → Duplicate to start a new one from its settings, tags, proxy and shared credential. Saved passwords aren't copied.

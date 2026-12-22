@@ -6,6 +6,7 @@ import { ArrowLeft, PanelRightClose } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
 import { Modal } from "./components/ui";
 import { useNavigationGestures } from "./lib/navigation";
+import { SwipeChip } from "./components/SwipeChip";
 import { CommandMenu } from "./components/CommandMenu";
 import { FolderPanel } from "./components/FolderPanel";
 import { Prompts } from "./components/Prompts";
@@ -441,6 +442,7 @@ export default function App() {
       {openedWs.map((id) => <CrashGuard key={id} name="Workspace" note="The workspace's terminals on this page closed; tmux sessions keep running on the servers."><WorkspaceView id={id} visible={wsShown === id} /></CrashGuard>)}
       {!globalView && !active && !wsShown && <div className="main"><CrashGuard name="Home"><Welcome /></CrashGuard></div>}
       <CrashGuard name="Search on page" layer><FindBar /></CrashGuard>
+      <CrashGuard name="Swipe arrow" layer><SwipeChip /></CrashGuard>
       <CrashGuard name="Server settings" layer onDismiss={() => setEditing(null)}><ProfileDialog /></CrashGuard>
       <CrashGuard name="SSH config import" layer><SshImportDialog /></CrashGuard>
       <CrashGuard name="Sign-in questions" layer><Prompts /></CrashGuard>

@@ -2357,3 +2357,14 @@ body.file-dragging { user-select: none; cursor: grabbing; }
 .ws-add button:hover { background: var(--amber-soft); color: var(--ink); }
 .ws-wait { align-items: center; justify-content: center; gap: 10px; color: var(--ink-3); font-size: 13px; }
 .ws-wait.laid { border-radius: 12px; }
+
+/* ---------- Back/Forward swipe: the arrow that follows the fingers ---------- */
+.swipe-chip { position: fixed; z-index: 60; top: calc(50% - 20px); width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; background: var(--slate-2); border: 1px solid var(--slate-4); box-shadow: 0 6px 18px var(--shadow); color: var(--ink-2); opacity: 0; pointer-events: none; }
+.swipe-chip[data-side="back"] { left: -40px; }
+.swipe-chip[data-side="forward"] { right: -40px; }
+.swipe-chip.leaving { transition: transform var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out); }
+.swipe-chip > svg { grid-area: 1 / 1; position: relative; }
+.swipe-chip[data-side="back"] > .swipe-forward, .swipe-chip[data-side="forward"] > .swipe-back { visibility: hidden; }
+.swipe-fill { position: absolute; inset: -1px; border-radius: 50%; background: var(--amber); opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
+.swipe-chip.armed .swipe-fill { opacity: 1; }
+.swipe-chip.armed { color: var(--slate-0); }

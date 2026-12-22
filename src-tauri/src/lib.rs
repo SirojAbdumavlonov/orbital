@@ -204,11 +204,78 @@ fn watch_mouse_buttons(app: tauri::AppHandle) {
             4 => 1,
             _ => return ev.as_ptr(),
         };
-        let _ = app.emit("mouse-nav", dir);
+        if let Some(window) = window_of(&app, event) {
+            let _ = app.emit_to(window.as_str(), "mouse-nav", dir);
+        }
         std::ptr::null_mut()
     });
     let monitor = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::OtherMouseDown, &block) };
     // The monitor lives as long as the app.
+    std::mem::forget(monitor);
+}
+
+/// The label of the window an input event happened in.
+#[cfg(target_os = "macos")]
+fn window_of(app: &tauri::AppHandle, event: &objc2_app_kit::NSEvent) -> Option<String> {
+    // Local event monitors run on the main thread.
+    let window = event.window(objc2::MainThreadMarker::new()?)?;
+    let pointer = objc2::rc::Retained::as_ptr(&window) as *const std::ffi::c_void;
+    app.webview_windows()
+        .into_iter()
+        .find(|(_, w)| w.ns_window().is_ok_and(|p| std::ptr::eq(p as *const std::ffi::c_void, pointer)))
+        .map(|(label, _)| label)
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Clone, serde::Serialize)]
+struct Swipe {
+    phase: &'static str,
+    /// Signed like a web wheel event.
+    dx: f64,
+    dy: f64,
+}
+
+/// A trackpad's scrolling with its phase, for the Back/Forward swipe: the page can't tell the
+/// fingers lifting from the coasting that follows. Coasting is left out, and every event goes on
+/// to the page as it was.
+#[cfg(target_os = "macos")]
+fn watch_swipes(app: tauri::AppHandle) {
+    use block2::RcBlock;
+    use objc2_app_kit::{NSEvent, NSEventMask, NSEventPhase};
+    use std::ptr::NonNull;
+    use tauri::Emitter;
+    let block = RcBlock::new(move |ev: NonNull<NSEvent>| -> *mut NSEvent {
+        let event = unsafe { ev.as_ref() };
+        if event.momentumPhase() != NSEventPhase::None {
+            return ev.as_ptr();
+        }
+        let phase = event.phase();
+        let name = if phase.contains(NSEventPhase::Began) {
+            "began"
+        } else if phase.contains(NSEventPhase::Changed) {
+            "changed"
+        } else if phase.contains(NSEventPhase::Ended) {
+            "ended"
+        } else if phase.contains(NSEventPhase::Cancelled) {
+            "cancelled"
+        } else if phase == NSEventPhase::None {
+            "wheel"
+        } else {
+            return ev.as_ptr();
+        };
+        // A mouse wheel counts in lines.
+        let scale = if event.hasPreciseScrollingDeltas() { 1.0 } else { 40.0 };
+        let swipe = Swipe {
+            phase: name,
+            dx: -event.scrollingDeltaX() * scale,
+            dy: -event.scrollingDeltaY() * scale,
+        };
+        if let Some(window) = window_of(&app, event) {
+            let _ = app.emit_to(window.as_str(), "swipe", swipe);
+        }
+        ev.as_ptr()
+    });
+    let monitor = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::ScrollWheel, &block) };
     std::mem::forget(monitor);
 }
 
@@ -250,6 +317,7 @@ pub fn run() {
             set_app_icon();
             #[cfg(target_os = "macos")]
             watch_mouse_buttons(app.handle().clone());
+            watch_swipes(app.handle().clone());
             let dir = data_dir(app)?;
             orbital_core::recording::set_dir(dir.join("recordings"));
             tracing::info!("data folder: {}", dir.display());
