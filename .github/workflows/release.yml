@@ -48,7 +48,7 @@ permissions:
 jobs:
   macos:
     name: macOS universal build
-    runs-on: macos-latest
+    runs-on: macos-15-intel # arm64 runners were not being assigned; the build is universal either way
     outputs:
       release_id: ${{ steps.build.outputs.releaseId }}
       # tauri-action rewrites latest.json's notes in every job that adds to

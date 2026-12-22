@@ -317,6 +317,7 @@ pub fn run() {
             set_app_icon();
             #[cfg(target_os = "macos")]
             watch_mouse_buttons(app.handle().clone());
+            #[cfg(target_os = "macos")]
             watch_swipes(app.handle().clone());
             let dir = data_dir(app)?;
             orbital_core::recording::set_dir(dir.join("recordings"));

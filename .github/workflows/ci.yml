@@ -67,7 +67,7 @@ jobs:
   macos:
     name: macOS app bundle
     needs: [core, frontend]
-    runs-on: macos-latest
+    runs-on: macos-15-intel # arm64 runners were not being assigned; the build is universal either way
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
