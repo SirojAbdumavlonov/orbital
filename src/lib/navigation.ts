@@ -101,7 +101,7 @@ export function useNavigationGestures() {
     // passes neither) and sends them to the window they happened in.
     const unlisten: (() => void)[] = [];
     let gone = false;
-    if ("__TAURI_INTERNALS__" in window) {
+    if (isApp) {
       void import("@tauri-apps/api/webviewWindow").then(async ({ getCurrentWebviewWindow }) => {
         const here = getCurrentWebviewWindow();
         const all = await Promise.all([
