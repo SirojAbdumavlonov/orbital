@@ -26,6 +26,7 @@ import { StatsPrompt } from "./components/StatsPrompt";
 import { ChangesView, useWhatsNewAnnounce, WhatsNewDialog } from "./components/WhatsNew";
 import { isMac, isSidebarKey, mod } from "./lib/platform";
 import { isPaneKey, paneHidden, usePanes } from "./lib/panes";
+import { useWorkspaces } from "./lib/workspaces";
 import { PaneKey, PaneShow } from "./components/PaneClose";
 import { FindBar } from "./components/FindBar";
 import { useFailedPolling } from "./lib/health";
@@ -63,6 +64,7 @@ import { useGuideTracking } from "./lib/guide";
 
 // Pages load the first time they're shown. Import a page here only like this:
 // one static import anywhere puts it back into what every launch loads.
+const WorkspaceView = lazyView(() => import("./views/WorkspaceView").then((m) => m.WorkspaceView));
 const SudoView = lazyView(() => import("./views/SudoView").then((m) => m.SudoView));
 const LogsTool = lazyView(() => import("./views/LogsTool").then((m) => m.LogsTool));
 const ActivityView = lazyView(() => import("./views/ActivityView").then((m) => m.ActivityView));
@@ -399,7 +401,9 @@ export default function App() {
   useEffect(() => { const key = globalView ? `page:${globalView}` : null; return () => { if (key) usePanes.getState().hide(key); }; }, [globalView]);
   const pagePaneHidden = usePanes((p) => !!globalView && paneHidden(p, `page:${globalView}`));
   const explaining = useExplain((x) => !!x.subject);
-  const showWorkspace = !globalView && active;
+  const wsShown = useStore((x) => x.wsShown);
+  const openedWs = useWorkspaces((x) => x.opened);
+  const showWorkspace = !globalView && !wsShown && active;
   return (
     <>
     <div className={`app ${sidebarHidden ? "no-sidebar" : ""} ${termFull ? "term-full" : ""}`} data-tauri-drag-region>
@@ -407,7 +411,7 @@ export default function App() {
       <CrashGuard name="Back and forward buttons" layer><NavButtons /></CrashGuard>
       <CrashGuard name="Lock screen" layer><AppLock locked={locked} /></CrashGuard>
       <CrashGuard name="Guided tour" layer onDismiss={() => useTour.getState().stop()}><TourOverlay /></CrashGuard>
-      {globalView && (
+      {globalView && !wsShown && (
         <PaneKey.Provider value={`page:${globalView}`}>
         <div
           className={`main ${pagePaneHidden ? "pane-hidden" : ""}`}
@@ -434,7 +438,8 @@ export default function App() {
         </PaneKey.Provider>
       )}
       {order.map((id) => <Workspace key={id} s={sessions[id]} visible={!!showWorkspace && id === active} />)}
-      {!globalView && !active && <div className="main"><CrashGuard name="Home"><Welcome /></CrashGuard></div>}
+      {openedWs.map((id) => <CrashGuard key={id} name="Workspace" note="The workspace's terminals on this page closed; tmux sessions keep running on the servers."><WorkspaceView id={id} visible={wsShown === id} /></CrashGuard>)}
+      {!globalView && !active && !wsShown && <div className="main"><CrashGuard name="Home"><Welcome /></CrashGuard></div>}
       <CrashGuard name="Search on page" layer><FindBar /></CrashGuard>
       <CrashGuard name="Server settings" layer onDismiss={() => setEditing(null)}><ProfileDialog /></CrashGuard>
       <CrashGuard name="SSH config import" layer><SshImportDialog /></CrashGuard>

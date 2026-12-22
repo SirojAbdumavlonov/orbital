@@ -116,6 +116,8 @@ interface State {
   /** The "Import from ~/.ssh/config" dialog is open. */
   importingSsh: boolean;
   globalView: "activity" | "knownHosts" | "settings" | "domains" | "uptime" | "snippets" | "changes" | "help" | "handbook" | "feedback" | "recordings" | "tls" | null;
+  /** The workspace on screen (ids in lib/workspaces.ts), or null. Any move to a server or page closes it from view. */
+  wsShown: string | null;
   /** Back and forward history, like a browser. */
   navBack: Loc[];
   navFwd: Loc[];
@@ -169,6 +171,7 @@ interface State {
   setEditing(p: Profile | "new" | null): void;
   setImportingSsh(open: boolean): void;
   setGlobalView(v: State["globalView"]): void;
+  showWorkspace(id: string | null): void;
   setNewWebsite(sessionId: string | null, port?: number, root?: string): void;
 }
 
@@ -203,6 +206,7 @@ export const useStore = create<State>((set, get) => ({
   editing: null,
   importingSsh: false,
   globalView: null,
+  wsShown: null,
   newWebsite: null,
   newWebsitePort: null,
   newWebsiteRoot: null,
@@ -366,7 +370,7 @@ export const useStore = create<State>((set, get) => ({
   async connect(profileId, opts) {
     const existing = Object.values(get().sessions).find((s) => s.profile.id === profileId && !s.lost);
     if (existing && !opts) {
-      set({ active: existing.info.id, globalView: null });
+      set({ active: existing.info.id, globalView: null, wsShown: null });
       return;
     }
     const profile = get().profiles.find((p) => p.id === profileId);
@@ -378,12 +382,12 @@ export const useStore = create<State>((set, get) => ({
     try {
       const info = await api.connect(profileId, opts);
       const session = newSession(info, profile);
+      // Connecting from a workspace (its servers open together) leaves you in it.
       set((s) => ({
         sessions: { ...s.sessions, [info.id]: session },
         order: [...s.order, info.id],
-        active: info.id,
+        ...(s.wsShown ? {} : { active: info.id, globalView: null }),
         prompt: null,
-        globalView: null,
       }));
       get().loadProfiles();
       if (info.protocol === "sftp") get().detectTools(info.id);
@@ -426,7 +430,7 @@ export const useStore = create<State>((set, get) => ({
   },
 
   setActive(sessionId) {
-    set({ active: sessionId, globalView: null });
+    set({ active: sessionId, globalView: null, wsShown: null });
   },
 
   setTab(sessionId, tab) {
@@ -575,8 +579,12 @@ export const useStore = create<State>((set, get) => ({
     set({ newWebsite, newWebsitePort: newWebsite ? port ?? null : null, newWebsiteRoot: newWebsite ? root ?? null : null });
   },
 
+  showWorkspace(id) {
+    set({ wsShown: id });
+  },
+
   setGlobalView(globalView) {
-    set({ globalView });
+    set({ globalView, wsShown: null });
   },
 }));
 
@@ -720,4 +728,9 @@ useStore.subscribe((st, prev) => {
     if (prev.sessions[id]?.tab !== sess.tab || !prev.sessions[id]) noteVisit(id, sess.tab);
   }
   for (const id of Object.keys(prev.sessions)) if (!st.sessions[id]) forgetVisits(id);
+});
+
+// Going to a server or a page leaves the workspace (it keeps running, hidden).
+useStore.subscribe((st, prev) => {
+  if (st.wsShown && (st.active !== prev.active || st.globalView !== prev.globalView)) useStore.setState({ wsShown: null });
 });

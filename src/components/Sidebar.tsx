@@ -17,6 +17,7 @@ import { openBlankWindow, openPageWindow, openProfileWindow, openServerWindow, P
 import { Point, useTearOff } from "../lib/tearOff";
 import { applyOrder, useServerOrder } from "../lib/serverOrder";
 import { openContextMenu, TearGhost } from "./ContextMenu";
+import { WorkspaceNav } from "./WorkspaceNav";
 import { sshCommand } from "../lib/sshCommand";
 import { useTags, withTags } from "../lib/tags";
 import { TagFilter } from "./TagFilter";
@@ -24,7 +25,7 @@ import { goTo, useStore } from "../store";
 import { useSessionHealth } from "../lib/health";
 
 export function Sidebar() {
-  const { profiles, sessions, active, connecting, connect, disconnect, setEditing, globalView, setGlobalView } = useStore();
+  const { profiles, sessions, active, connecting, connect, disconnect, setEditing, globalView, setGlobalView, wsShown } = useStore();
   const live = useMemo(() => {
     const m: Record<string, string> = {};
     for (const s of Object.values(sessions)) m[s.profile.id] = s.info.id;
@@ -127,7 +128,7 @@ export function Sidebar() {
           return (
             <div
               key={p.id}
-              className={`server ${activeProfile === p.id && !globalView ? "active" : ""} ${tear.ghost?.id === p.id ? "dragging" : ""} ${tear.ghost?.over?.id === p.id ? (tear.ghost.over.after ? "drop-after" : "drop-before") : ""}`}
+              className={`server ${activeProfile === p.id && !globalView && !wsShown ? "active" : ""} ${tear.ghost?.id === p.id ? "dragging" : ""} ${tear.ghost?.over?.id === p.id ? (tear.ghost.over.after ? "drop-after" : "drop-before") : ""}`}
               onClick={() => connect(p.id)}
               onDoubleClick={() => setEditing(p)}
               onContextMenu={(e) => serverMenu(e, p)}
@@ -196,10 +197,11 @@ export function Sidebar() {
         </button>
       </div>
       <div className="sidebar-home">
-        <button className={`nav-item ${!globalView && !active ? "on" : ""}`} title="Main page: recent servers and what's new. Open servers stay connected." onClick={() => goTo(null)}>
+        <button className={`nav-item ${!globalView && !active && !wsShown ? "on" : ""}`} title="Main page: recent servers and what's new. Open servers stay connected." onClick={() => goTo(null)}>
           <Home size={15} /> Home
         </button>
       </div>
+      {!rail && <WorkspaceNav />}
       <TagFilter />
       <div className="sidebar-scroll">
         {tree.length === 0 && <p className="faint" style={{ padding: "8px" }}>{profiles.length ? "No server has all the chosen tags." : "No servers yet."}</p>}

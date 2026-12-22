@@ -4,6 +4,10 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **Workspaces**: keep terminals from several servers together. Make one from Workspaces in the sidebar, add terminals on any server, split them by dragging, and open it later: its servers connect and the terminals come back arranged as you left them. It keeps running while you look at something else.
+- **No more garbled prompts**: opening a terminal next to another could turn the other's text into odd symbols until a command ran; every terminal now redraws together.
+- **A steadier completion list**: the list stays in one place while you type a word instead of sliding with the cursor.
+
 ## 3.9.0 (2026-12-21)
 
 - **Groups inside groups**: server groups now nest like folders (for example orbital → development → environment). Create them from the sidebar's +, drag a server onto a group to move it, and right-click a group to add one inside it, rename, move or delete it. Deleting a group keeps its servers.

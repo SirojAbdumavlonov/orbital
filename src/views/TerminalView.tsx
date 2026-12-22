@@ -199,9 +199,9 @@ interface DropTarget { target: string; edge: Edge; rect: Rect }
 /** How long a pane's size must stay the same before its terminal is refitted. */
 const REFIT_MS = 70;
 /** Fires when a drag ends: every terminal refits at once. */
-const FIT_NOW = "orbital:term-fit";
+export const FIT_NOW = "orbital:term-fit";
 
-function useDockDrag(
+export function useDockDrag(
   hostRef: React.RefObject<HTMLDivElement>,
   rects: ReturnType<typeof place>,
   focus: string | null,
@@ -350,19 +350,34 @@ function TmuxMenu({ s, label, disabled, hint }: { s: SessionState; label?: boole
   );
 }
 
-/** The WebGL renderer, when this computer's webview has it; `refresh` redraws its letters. */
+/** Every terminal drawing with the GPU: xterm gives those with the same look one shared atlas of letters. */
+const gpuTerminals = new Map<Terminal, WebglAddon>();
+
+/**
+ * The WebGL renderer, when this computer's webview has it. `refresh` redraws its
+ * letters. Each terminal remembers where its letters sit in the shared atlas, so
+ * clearing the atlas from one leaves the others pointing at the wrong ones (a prompt
+ * turned into `T_ } , ?` until a command ran): every terminal forgets and redraws.
+ */
 function attachGpuRenderer(term: Terminal): { refresh(): void; dispose(): void } {
   let addon: WebglAddon | null = null;
   try {
     addon = new WebglAddon();
-    addon.onContextLoss(() => { addon?.dispose(); addon = null; });
+    const mine = addon;
+    addon.onContextLoss(() => { mine.dispose(); addon = null; gpuTerminals.delete(term); });
     term.loadAddon(addon);
+    gpuTerminals.set(term, addon);
   } catch {
     addon = null; // no WebGL here: the DOM renderer stays
   }
   return {
-    refresh() { try { addon?.clearTextureAtlas(); term.refresh(0, term.rows - 1); } catch { /* gone */ } },
-    dispose() { try { addon?.dispose(); } catch { /* gone */ } },
+    refresh() {
+      if (!addon) return;
+      for (const [t, a] of gpuTerminals) {
+        try { a.clearTextureAtlas(); t.refresh(0, t.rows - 1); } catch { /* gone */ }
+      }
+    },
+    dispose() { gpuTerminals.delete(term); try { addon?.dispose(); } catch { /* gone */ } },
   };
 }
 
@@ -402,7 +417,7 @@ function cursorText(term: Terminal): { before: string; after: string } {
 /** The line ends like a shell prompt ($, #, %, >, ❯), so a command can be typed. */
 const atPrompt = (before: string) => /[$#%>❯]\s*$/.test(before);
 
-const TerminalPane = memo(function TerminalPane({ sid, tab, visible, label, rect, focused, onFocus, onHeadDown }: { sid: string; tab: TermTab; visible: boolean; label: string; rect?: Rect; focused: boolean; onFocus: (key: string) => void; onHeadDown: (e: React.PointerEvent, key: string, title: string) => void }) {
+export const TerminalPane = memo(function TerminalPane({ sid, tab, visible, label, rect, focused, onFocus, onHeadDown }: { sid: string; tab: TermTab; visible: boolean; label: string; rect?: Rect; focused: boolean; onFocus: (key: string) => void; onHeadDown: (e: React.PointerEvent, key: string, title: string) => void }) {
   const paneId = `${sid}:${tab.key}`;
   const broadcasting = useBroadcast((b) => b.on && b.targets.includes(paneId));
   const others = useBroadcast((b) => b.targets.length - 1);
@@ -520,7 +535,9 @@ const TerminalPane = memo(function TerminalPane({ sid, tab, visible, label, rect
     const box = pane.getBoundingClientRect();
     const b = term.buffer.active;
     const above = b.cursorY >= term.rows / 2;
-    const x = Math.max(4, Math.min(screen.left - box.left + b.cursorX * (screen.width / term.cols), box.width - 344));
+    // Anchored where the word being typed starts, so the list stays put while the word grows.
+    const word = t.line.length - (t.line.lastIndexOf(" ") + 1);
+    const x = Math.max(4, Math.min(screen.left - box.left + Math.max(0, b.cursorX - word) * (screen.width / term.cols), box.width - 344));
     const y = screen.top - box.top + (b.cursorY + (above ? 0 : 1)) * (screen.height / term.rows);
     const old = menuRef.current;
     const same = !!old && old.items.map((i) => i.label).join() === items.map((i) => i.label).join();
@@ -615,7 +632,10 @@ const TerminalPane = memo(function TerminalPane({ sid, tab, visible, label, rect
     gpuRef.current = gpu;
     try { fit.fit(); } catch { /* hidden */ }
     // The atlas of drawn letters must use the real font: redraw once it has loaded.
-    void document.fonts?.ready.then(() => { if (!disposed) { gpu.refresh(); try { fit.fit(); } catch { /* hidden */ } } });
+    // (When they already had, nothing is redrawn: clearing the shared atlas for no reason is what garbled other panes.)
+    if (document.fonts && document.fonts.status !== "loaded") {
+      void document.fonts.ready.then(() => { if (!disposed) { gpu.refresh(); try { fit.fit(); } catch { /* hidden */ } } });
+    }
 
     const recordThis = useSettings.getState().recordTerminals;
     // Keys go out one call at a time, in order; typed keys are drawn at once
@@ -726,12 +746,17 @@ const TerminalPane = memo(function TerminalPane({ sid, tab, visible, label, rect
     };
   }, []);
 
+  const shownOnce = useRef(false);
   useEffect(() => {
     if (visible) {
+      const returning = shownOnce.current;
+      shownOnce.current = true;
       requestAnimationFrame(() => {
         try { fitRef.current?.fit(); } catch { /* ignore */ }
-        // A hidden pane's GPU letters can be dropped by the webview; draw them afresh.
-        gpuRef.current?.refresh();
+        // A pane shown again after being hidden: the webview can drop its GPU letters, so draw them afresh.
+        // (Not on the first showing: a new terminal has nothing to redraw, and clearing the shared atlas
+        // would only disturb the terminals beside it.)
+        if (returning) gpuRef.current?.refresh();
         termRef.current?.focus();
       });
     }
