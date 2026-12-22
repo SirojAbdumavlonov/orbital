@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **Smoother sidebar folding**: hiding or showing the sidebar no longer lays the window out again on every frame, and clicking again turns it around mid-way.
+
 - **Back and Forward move like they mean it**: the page slides in from the side you're heading to, and switching tabs with the keyboard is instant.
 
 - **A swipe you can see**: on a Mac, swiping back or forward now shows an arrow that follows your fingers and fills when letting go will switch pages. Swipe the other way to call it off.

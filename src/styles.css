@@ -184,9 +184,10 @@ input, textarea, select, button { font: inherit; color: inherit; }
 :root[data-motion="reduce"] * { animation: none !important; transition: none !important; }
 
 /* ---------- layout ---------- */
-.app { display: grid; grid-template-columns: var(--sidebar) minmax(0, 1fr); height: 100%; box-sizing: border-box; padding: 8px; gap: 8px; background: var(--frame); transition: grid-template-columns 300ms var(--ease-out); }
+.app { display: grid; grid-template-columns: var(--sidebar) minmax(0, 1fr); height: 100%; box-sizing: border-box; padding: 8px; gap: 8px; background: var(--frame); }
 /* "Hidden" folds the sidebar down to a narrow icon rail instead of removing it: the column animates, the sidebar's
-   contents keep their width and are clipped (so nothing reflows), and the labels fade. */
+   contents keep their width and are clipped, and the labels fade. The layout changes once; lib/sidebarFold.ts
+   draws the movement with transform and clip-path. */
 .app.no-sidebar { grid-template-columns: var(--rail, 66px) minmax(0, 1fr); }
 .sidebar { min-width: 0; clip-path: inset(0 -6px 0 0); }
 .sidebar > * { width: var(--sidebar); flex: none; }
@@ -194,13 +195,13 @@ input, textarea, select, button { font: inherit; color: inherit; }
 .sidebar-top > :not(.spacer), .sidebar .group-name, .sidebar-scroll > p, .sidebar .server .row-actions { transition: opacity var(--dur-fast) var(--ease-out), visibility var(--dur-fast); }
 .app.no-sidebar .sidebar-top > :not(.spacer), .app.no-sidebar .sidebar .group-name, .app.no-sidebar .sidebar-scroll > p { opacity: 0; pointer-events: none; }
 .app.no-sidebar .sidebar .server .row-actions { display: none; }
-.sidebar .nav-item { transition: font-size 300ms var(--ease-out), padding 300ms var(--ease-out); white-space: nowrap; }
+.sidebar .nav-item { white-space: nowrap; }
 .sidebar .server > :nth-child(2) { transition: opacity 180ms var(--ease-out); }
 .app.no-sidebar .sidebar .nav-item { padding-left: 17px; font-size: 0; }
 .app.no-sidebar .sidebar-jump button { width: 34px; margin-left: 7px; padding: 0; justify-content: center; }
 .app.no-sidebar .sidebar-jump span, .app.no-sidebar .sidebar-jump kbd { display: none; }
 .app.no-sidebar .sidebar .server > :nth-child(2) { opacity: 0; }
-.sidebar .server { transition: width 300ms var(--ease-out), padding 300ms var(--ease-out), border-radius 300ms var(--ease-out), gap 300ms var(--ease-out); overflow: hidden; }
+.sidebar .server { overflow: hidden; }
 /* In the strip a server is its tile. */
 .app.no-sidebar .sidebar .server { width: 34px; height: 34px; margin: 0 0 4px 7px; padding: 0; gap: 0; grid-template-columns: 34px; grid-template-rows: 34px; border-radius: 11px; }
 .app.no-sidebar .sidebar .server > :first-child { justify-self: center; align-self: center; }
@@ -1638,6 +1639,7 @@ path.hist-area { stroke: none; }
   --ease-spring: cubic-bezier(.3, 1.15, .5, 1);
   --dur-fast: 120ms;
   --dur: 200ms;
+  --dur-slow: 300ms;
 }
 
 /* ---- press and hover feedback ---- */

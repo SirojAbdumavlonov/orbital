@@ -6,6 +6,7 @@ import { ArrowLeft, PanelRightClose } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
 import { Modal } from "./components/ui";
 import { useNavigationGestures } from "./lib/navigation";
+import { useSidebarFold } from "./lib/sidebarFold";
 import { SwipeChip } from "./components/SwipeChip";
 import { CommandMenu } from "./components/CommandMenu";
 import { FolderPanel } from "./components/FolderPanel";
@@ -339,6 +340,7 @@ export default function App() {
   useEffect(() => { watchStrayErrors((title, body) => useStore.getState().toast({ kind: "error", title, body })); }, []);
   useApplyTheme();
   const sidebarHidden = useSettings((x) => x.sidebarHidden);
+  useSidebarFold(sidebarHidden);
   // Terminal full screen applies only while a server's terminal page is what's shown.
   const termFullOn = useTermFull((x) => x.on);
   const onGlobalPage = useStore((x) => !!x.globalView);
