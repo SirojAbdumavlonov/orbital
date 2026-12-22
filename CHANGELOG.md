@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 3.11.0 (2026-12-22)
+
 - **Groups from the Home page**: New group asks for a name, where it goes and which servers belong to it. In the Groups view, drag a server onto a group to move it, and use a group's buttons to choose its servers, add a group inside or delete it.
 - **Calmer, consistent motion**: everything now moves on the same few speeds and one curve, without overshoot; rolling numbers follow Settings → Motion, and dialogs still close properly with motion reduced.
 - **Smoother pane dividers**: dragging the line between Docker's two panes redraws once per frame, and double-click eases them back to half and half.
