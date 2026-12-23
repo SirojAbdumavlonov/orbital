@@ -20,6 +20,16 @@ pub struct ImageResult {
     pub storage: Storage,
 }
 
+/// What a prune did. One part failing doesn't undo or stop the others.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PruneResult {
+    pub reclaimed: u64,
+    /// "unused networks: …" for each part Docker refused.
+    pub failed: Vec<String>,
+    pub storage: Storage,
+}
+
 /// A connection test that signed in.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -134,6 +144,39 @@ impl Engine {
         Ok(ImageResult {
             reclaimed: images::reclaimed(&o.stdout),
             output: o.stdout,
+            storage: self.docker_storage(sid).await?,
+        })
+    }
+
+    /// Remove stopped containers, images, networks and build cache, as chosen. Never volumes.
+    /// Each command is audited on its own.
+    pub async fn docker_prune(&self, sid: &str, choice: &images::PruneChoice) -> Result<PruneResult> {
+        let s = self.session(sid).await?;
+        let steps = images::prune_steps(choice).map_err(|e| self.refused_as(&s, Category::Docker, "docker.prune", "nothing", e))?;
+        let (mut reclaimed, mut failed, count) = (0, Vec::new(), steps.len());
+        for step in steps {
+            progress::step(format!("Removing {} …", step.what));
+            let target = match choice.older_hours {
+                Some(h) => format!("{} older than {h} h", step.what),
+                None => step.what.to_string(),
+            };
+            match self.docker_audited(&s, step.action, &target, &step.args).await {
+                Ok(o) if o.ok() => reclaimed += images::reclaimed(&o.stdout).unwrap_or(0),
+                Ok(o) => failed.push(format!("{}: {}", step.what, o.combined().trim())),
+                Err(e @ (Error::Cancelled | Error::NotConnected(_))) => return Err(e),
+                Err(e) => failed.push(format!("{}: {e}", step.what)),
+            }
+        }
+        if failed.len() == count {
+            return Err(Error::Remote {
+                code: 1,
+                stderr: failed.join("\n"),
+            });
+        }
+        progress::step("Measuring again …");
+        Ok(PruneResult {
+            reclaimed,
+            failed,
             storage: self.docker_storage(sid).await?,
         })
     }

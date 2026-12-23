@@ -1,7 +1,8 @@
+import { useLastMetrics } from "../lib/liveMetrics";
 import { ServerAvatar } from "./ServerAvatar";
 import { Bell, BellOff, FileInput, FolderPlus, Loader2, NotebookPen, Plus, FileText, Wallet } from "lucide-react";
 import { useEffect, useState } from "react";
-import { isSsh, SessionState, useStore } from "../store";
+import { isSsh, SessionState, useStore, useStoreKeys } from "../store";
 import { Profile } from "../lib/api";
 import { useHealthMute, useSessionHealth } from "../lib/health";
 import { diskForecast, useRangeHistory } from "../lib/metricHistory";
@@ -36,7 +37,7 @@ import { GettingStarted } from "./GettingStarted";
 
 export function Welcome() {
   const offerImport = useOfferSshImport();
-  const { profiles, setEditing, setImportingSsh } = useStore();
+  const { profiles, setEditing, setImportingSsh } = useStoreKeys("profiles", "setEditing", "setImportingSsh");
   const [newGroup, setNewGroup] = useState(false);
   const folders = useGroupFolders((x) => x.folders);
   return (
@@ -73,7 +74,7 @@ const WEEK = { preset: "7d" } as const;
 
 /** Every saved server at a glance: connected ones first with their numbers and anything that needs attention. */
 function Overview() {
-  const { profiles, sessions } = useStore();
+  const { profiles, sessions } = useStoreKeys("profiles", "sessions");
   const [report, setReport] = useState(false);
   const [costs, setCosts] = useState(false);
   const live: Record<string, SessionState> = {};
@@ -142,7 +143,7 @@ const groupPaths = (tree: GroupNode[]) => flatten(tree).map((x) => x.node.path).
 
 /** A server as a small tile, for the Groups view: name, address and whether it is connected. */
 function ServerTile({ p, s, group, drag }: { p: Profile; s?: SessionState; group: string; drag: TearOff }) {
-  const { connect, connecting } = useStore();
+  const { connect, connecting } = useStoreKeys("connect", "connecting");
   const h = useSessionHealth(s?.info.id);
   const level = s ? h.level : "off";
   const over = drag.ghost?.over?.id === p.id ? (drag.ghost.over.after ? "drop-after" : "drop-before") : "";
@@ -167,13 +168,13 @@ function ServerTile({ p, s, group, drag }: { p: Profile; s?: SessionState; group
 }
 
 function ServerCard({ p, s }: { p: Profile; s?: SessionState }) {
-  const { connect, connecting } = useStore();
+  const { connect, connecting } = useStoreKeys("connect", "connecting");
   const h = useSessionHealth(s?.info.id);
   const muted = useHealthMute((x) => x.muted.includes(p.id));
   const kept = useNotes((x) => x.byProfile[p.id]);
   useEffect(() => { void useNotes.getState().load(p.id).catch(() => {}); }, [p.id]);
   const notes = (kept ?? []).filter((n) => n.title.trim() || n.text.trim());
-  const m = s?.metrics[s.metrics.length - 1];
+  const m = useLastMetrics(s?.info.id);
   const th = useSettings((x) => x.thresholds);
   const disk = m?.disks.filter((d) => d.totalBytes > 64 * 1024 * 1024 && !/^(tmpfs|devtmpfs|overlay|squashfs)$/.test(d.fsType)).sort((a, b) => b.usedPercent - a.usedPercent)[0];
   const mem = m && m.memTotal ? Math.round(((m.memTotal - m.memAvailable) / m.memTotal) * 100) : null;

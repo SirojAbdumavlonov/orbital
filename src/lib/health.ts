@@ -1,3 +1,4 @@
+import { lastMetrics, useLastMetrics } from "./liveMetrics";
 import { create } from "zustand";
 import { useEffect } from "react";
 import { api, Metrics } from "./api";
@@ -126,7 +127,7 @@ export function useFailedPolling() {
 
 /** The health of a connected session: latest metrics plus failed services. */
 export function useSessionHealth(sid: string | undefined): Health {
-  const m = useStore((st) => (sid ? st.sessions[sid]?.metrics[st.sessions[sid].metrics.length - 1] : undefined));
+  const m = useLastMetrics(sid);
   const failed = useFailed((f) => (sid ? f.bySession[sid] : undefined));
   const boxes = useFailed((f) => (sid ? f.containers[sid] : undefined));
   const th = useSettings((x) => x.thresholds);
@@ -238,14 +239,14 @@ export const FRESH_MS = 3 * 60_000;
  * newest numbers), only open, shown ones, and only when its numbers are fresh.
  * Pure; tested.
  */
-export function sessionsToCheck<T extends { info: { id: string }; profile: { id: string }; lost?: boolean; metrics: { sampledAtMs: number }[] }>(sessions: Record<string, T>, order: string[], now: number): T[] {
+export function sessionsToCheck<T extends { info: { id: string }; profile: { id: string }; lost?: boolean }>(sessions: Record<string, T>, order: string[], now: number, last: (sid: string) => { sampledAtMs: number } | undefined): T[] {
   const best = new Map<string, T>();
   for (const id of order) {
     const s = sessions[id];
-    const m = s?.metrics[s.metrics.length - 1];
+    const m = s && last(s.info.id);
     if (!s || s.lost || !m || now - m.sampledAtMs > FRESH_MS) continue;
     const cur = best.get(s.profile.id);
-    if (!cur || cur.metrics[cur.metrics.length - 1].sampledAtMs < m.sampledAtMs) best.set(s.profile.id, s);
+    if (!cur || (last(cur.info.id)?.sampledAtMs ?? 0) < m.sampledAtMs) best.set(s.profile.id, s);
   }
   return [...best.values()];
 }
@@ -266,9 +267,9 @@ export function checkAlerts() {
   const st = useStore.getState();
   const muted = useHealthMute.getState().muted;
   const now = Date.now();
-  for (const s of sessionsToCheck(st.sessions, st.order, now)) {
+  for (const s of sessionsToCheck(st.sessions, st.order, now, lastMetrics)) {
     if (!isSsh(s)) continue;
-    const last = s.metrics[s.metrics.length - 1];
+    const last = lastMetrics(s.info.id)!;
     const failed = useFailed.getState().bySession[s.info.id] ?? [];
     const boxes = useFailed.getState().containers[s.info.id] ?? [];
     const h = assess(last, failed, boxes, useSettings.getState().thresholds);

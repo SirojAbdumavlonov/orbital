@@ -6,7 +6,9 @@ export type ConnectCause =
   | "jumpForbidden" | "jumpCantReach" | "keyMissing" | "keyUnreadable" | "keyIsPublic" | "keyInvalid" | "agentMissing" | "agentEmpty";
 
 /** What the server said when it refused a sign-in (connecting.rs `AuthDetail`). */
-export interface AuthDetail { accepts: string[]; partial: boolean; keysTried: number; cutOff: boolean }
+export interface AuthDetail { accepts: string[]; partial: boolean; keysTried: number; cutOff: boolean; certificate?: CertProblem | null }
+/** Why an SSH certificate beside the key, or in the agent, didn't get in. */
+export type CertProblem = "expired" | "notYet" | "otherKey" | "unreadable" | "refused"
 
 /** The server that failed: the one being connected to, or a jump host on the way. */
 export interface ConnectTarget {
@@ -93,6 +95,20 @@ export function explainConnect(e: Pick<ApiError, "kind" | "message" | "data">, t
       ]);
     }
     const agent = t.authMethod === "agent";
+    if (d?.certificate) {
+      const renew = agent ? "Get a new certificate and add it to the agent, then connect again." : `Get a new certificate next to the key (${t.keyPath ? `${t.keyPath}-cert.pub` : "its name with -cert.pub"}), then connect again.`;
+      const plain = "The key without its certificate wasn't accepted either.";
+      switch (d.certificate) {
+        case "expired": return help("The SSH certificate has expired", `${t.host} didn't let ${t.username} in: the certificate for this key is no longer valid. ${plain}`, [renew]);
+        case "notYet": return help("The SSH certificate isn't valid yet", `The certificate for this key starts to count later. ${plain}`, ["Check this computer's date and time.", renew]);
+        case "otherKey": return help("The SSH certificate is for another key", `The certificate beside this key was made for a different one. ${plain}`, ["Choose the key it was made for.", renew]);
+        case "unreadable": return help("The SSH certificate can't be read", `The file beside this key isn't a certificate Orbital can read. ${plain}`, [renew]);
+        case "refused": return help("The server didn't accept the SSH certificate", `${t.host} looked at the certificate and said no. ${plain}`, [
+          `Check the username: a certificate names the users it is for. It's “${t.username}” now.`,
+          "The server may not trust the authority that signed it (TrustedUserCAKeys in its sshd settings).",
+        ]);
+      }
+    }
     const keys = !agent ? "this key" : d?.keysTried === 1 ? "the key in your SSH agent" : "any of the keys in your SSH agent";
     const tries = [
       `Check the username: the key may belong to another user (many providers use root, ubuntu, debian or admin). It's “${t.username}” now.`,

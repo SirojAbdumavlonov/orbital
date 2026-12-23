@@ -4,12 +4,12 @@ import { useEffect, useState } from "react";
 import { confirm, StateDot } from "../components/ui";
 import { api, asApiError, ServiceAction, ServiceDetail } from "../lib/api";
 import { bytes } from "../lib/format";
-import { SessionState, useStore } from "../store";
+import { SessionState, useStoreKeys } from "../store";
 import { rangeSeconds, useLogPane } from "../components/LogPane";
 
 /** A tab for any detected software without a dedicated view: its service, configuration and logs. */
 export function ToolView({ s, toolId }: { s: SessionState; toolId: string }) {
-  const { toast, openFile, showFolder, detectTools } = useStore();
+  const { toast, openFile, showFolder, detectTools } = useStoreKeys("toast", "openFile", "showFolder", "detectTools");
   const sid = s.info.id;
   const tool = s.tools?.find((t) => t.id === toolId);
   const unit = tool?.unit ?? null;

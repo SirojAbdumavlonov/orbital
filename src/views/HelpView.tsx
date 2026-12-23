@@ -3,7 +3,7 @@ import { BookOpen, ExternalLink, Keyboard, LifeBuoy, MessageSquare, Shield, Spar
 import { ReactNode } from "react";
 import { isMac, isWindows, KEYS } from "../lib/platform";
 import { openRepoUrl, REPO_URL } from "../lib/links";
-import { useStore } from "../store";
+import { useStoreKeys } from "../store";
 
 // The Help page: short answers for getting started, everyday tasks, the
 // problems people actually hit, keyboard shortcuts and where data lives.
@@ -27,7 +27,7 @@ function Q({ q, children }: { q: string; children: ReactNode }) {
 }
 
 export function HelpView() {
-  const { setEditing, setImportingSsh, setGlobalView } = useStore();
+  const { setEditing, setImportingSsh, setGlobalView } = useStoreKeys("setEditing", "setImportingSsh", "setGlobalView");
   const dataDir = isWindows ? "%LOCALAPPDATA%\\Orbital" : isMac ? "~/Library/Application Support/.orbital" : "~/.local/share/orbital";
   return (
     <div className="view">

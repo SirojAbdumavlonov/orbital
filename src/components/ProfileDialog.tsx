@@ -9,7 +9,7 @@ import { TERM_THEME_NAMES, themeLabel, type TermThemeName } from "../lib/termThe
 import { api, ApiError, asApiError, AuthMethod, ConnectOpts, LocalKey, Profile, ProfileInput, Protocol, SharedCredential, SudoMode } from "../lib/api";
 import { ParsedAddress, parseAddress } from "../lib/connectHelp";
 import { accountChanged, advancedSummary, defaultSignIn } from "../lib/profileForm";
-import { useStore } from "../store";
+import { useStoreKeys } from "../store";
 import { useGroupFolders } from "../lib/groupFolders";
 import { groupPath } from "../lib/groups";
 import { ColorGrid } from "./ColorGrid";
@@ -63,7 +63,7 @@ function presetFor(p: Pick<Profile, "protocol" | "host" | "initialPath">): Prese
 type TestState = { step: "running" } | { step: "ok"; ms: number; via: string[] } | { step: "failed"; error: ApiError };
 
 export function ProfileDialog() {
-  const { editing, setEditing, loadProfiles, toast, connect, profiles, profileSaved, setReconnectAsk, reconnect, sessions } = useStore();
+  const { editing, setEditing, loadProfiles, toast, connect, profiles, profileSaved, setReconnectAsk, reconnect, sessions } = useStoreKeys("editing", "setEditing", "loadProfiles", "toast", "connect", "profiles", "profileSaved", "setReconnectAsk", "reconnect", "sessions");
   const groupFolders = useGroupFolders((x) => x.folders);
   const groupChoices = [...new Set([...groupFolders, ...profiles.map((p) => groupPath(p.groupName))])].filter(Boolean).sort();
   const existing = editing && editing !== "new" ? editing : null;

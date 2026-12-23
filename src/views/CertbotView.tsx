@@ -7,7 +7,7 @@ import { api, asApiError, Certificate, CertbotStatus, CertMethod, DnsCheck, Exec
 import { runJob, useRunningJob } from "../lib/jobs";
 import { JobProgress } from "../components/JobProgress";
 import { useRemote, withSafetyOverride } from "../lib/remote";
-import { SessionState, useStore } from "../store";
+import { SessionState, useStore, useStoreKeys } from "../store";
 import { useKept } from "../lib/kept";
 import { readiness } from "../lib/dnsReady";
 
@@ -170,7 +170,7 @@ function IssueDialog({ s, status, initialDomains, onClose, onDone }: { s: Sessio
 
 /** Let's Encrypt certificates on this server: expiry, renewal, and new ones for your domains. */
 export function CertbotView({ s }: { s: SessionState }) {
-  const { patch } = useStore();
+  const { patch } = useStoreKeys("patch");
   const sid = s.info.id;
   const { data: fresh, error, loading, reload } = useRemote(() => api.certbotStatus(sid), [sid]);
   // While another certbot holds its lock (a renewal test, the timer), keep

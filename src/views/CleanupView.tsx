@@ -1,3 +1,4 @@
+import { useLastMetrics } from "../lib/liveMetrics";
 import { HardDrive, RefreshCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { JobProgress } from "../components/JobProgress";
@@ -16,7 +17,7 @@ export function CleanupView({ s }: { s: SessionState }) {
   const list = items ?? data;
   const job = useRunningJob(`cleanup:${sid}`);
   const total = (list ?? []).reduce((n, i) => n + (i.bytes ?? 0), 0);
-  const disks = s.metrics[s.metrics.length - 1]?.disks.filter((d) => d.mount === "/" || d.usedPercent >= 80) ?? [];
+  const disks = useLastMetrics(sid)?.disks.filter((d) => d.mount === "/" || d.usedPercent >= 80) ?? [];
 
   async function free(item: CleanupItem) {
     const ok = await confirm({ title: `Free ${item.bytes ? bytes(item.bytes) : "space"}: ${item.title.toLowerCase()}?`, body: item.detail, confirmLabel: "Free space" });

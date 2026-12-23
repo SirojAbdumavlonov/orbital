@@ -2,7 +2,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { AlertTriangle, ArrowRight, FileCog, Info, KeyRound, RotateCcw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { api, asApiError, SshImportCandidate, SshImportPreview } from "../lib/api";
-import { useStore } from "../store";
+import { useStoreKeys } from "../store";
 import { useSettings } from "../lib/settings";
 import { Modal } from "./ui";
 
@@ -14,7 +14,7 @@ const preselect = (cs: SshImportCandidate[]) => new Set(cs.filter((c) => c.impor
 
 /** Import from ~/.ssh/config (or another config file the user picks): preview every host, pick which to save. */
 export function SshImportDialog() {
-  const { importingSsh, setImportingSsh, loadProfiles, toast } = useStore();
+  const { importingSsh, setImportingSsh, loadProfiles, toast } = useStoreKeys("importingSsh", "setImportingSsh", "loadProfiles", "toast");
   const [preview, setPreview] = useState<SshImportPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [checked, setChecked] = useState<Set<string>>(new Set());

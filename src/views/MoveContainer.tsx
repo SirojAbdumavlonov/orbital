@@ -4,7 +4,7 @@ import { JobProgress } from "../components/JobProgress";
 import { Modal } from "../components/ui";
 import { api, asApiError, Container, MoveMode, MoveOptions, MovePlan, MovePreview, MoveTie, PortMap } from "../lib/api";
 import { runJob, useRunningJob } from "../lib/jobs";
-import { SessionState, useStore } from "../store";
+import { SessionState, useStore, useStoreKeys } from "../store";
 
 /**
  * Move or copy a container to another server with everything it needs: image,
@@ -50,7 +50,7 @@ function TieRow({ t, p, envSet, setEnvSet, envRemove, setEnvRemove, args, setArg
 
 export function MoveContainerDialog({ s, c, onClose }: { s: SessionState; c: Container; onClose: () => void }) {
   const name = c.names.split(",")[0];
-  const { sessions, profiles, connecting } = useStore();
+  const { sessions, profiles, connecting } = useStoreKeys("sessions", "profiles", "connecting");
   const key = `move:${s.info.id}:${c.id}`;
   const job = useRunningJob(key);
   const candidates = profiles.filter((p) => (p.protocol ?? "sftp") === "sftp" && p.id !== s.profile.id);

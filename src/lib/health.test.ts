@@ -117,7 +117,7 @@ describe("which connections count", async () => {
   const { sessionsToCheck } = await import("./health");
   it("one per server, shown, open and fresh", () => {
     const now = 1_000_000;
-    const s = (id: string, pid: string, at: number, lost = false) => ({ info: { id }, profile: { id: pid }, lost, metrics: [{ sampledAtMs: at }] });
+    const s = (id: string, pid: string, at: number, lost = false) => ({ info: { id }, profile: { id: pid }, lost, at });
     const sessions = {
       a: s("a", "p1", now - 10_000),
       old: s("old", "p1", now - 36_000_000), // a connection that stopped updating 10 hours ago
@@ -125,7 +125,7 @@ describe("which connections count", async () => {
       c: s("c", "p3", now - 4 * 60_000),
       d: s("d", "p4", now - 1_000),
     };
-    const picked = sessionsToCheck(sessions, ["a", "old", "b", "c"], now).map((x) => x.info.id);
+    const picked = sessionsToCheck(sessions, ["a", "old", "b", "c"], now, (id) => ({ sampledAtMs: sessions[id as keyof typeof sessions].at })).map((x) => x.info.id);
     expect(picked).toEqual(["a"]); // d isn't shown (not in the list of open servers)
   });
 });

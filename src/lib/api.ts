@@ -22,6 +22,9 @@ const reconnecting = new Map<string, Promise<string | null>>();
 /** Old session id → its replacement, for calls that still use the old one. */
 const replacedBy = new Map<string, string>();
 
+/** The store replaced a session itself (Reconnect): calls still holding the old id go to the new one. */
+export const noteReplaced = (from: string, to: string) => void replacedBy.set(from, to);
+
 /** Calls that are never repeated on a new connection: connecting itself, and terminals (they died with it). */
 export const NO_RETRY = /^(connect|test_connection|disconnect|session_info|open_window|terminal_|open_terminal|close_terminal|resize_terminal|write_terminal|tmux_)/;
 
@@ -630,6 +633,9 @@ export type ImageAction =
   | { kind: "pruneBuildCache" }
   | { kind: "removeNetwork"; name: string }
   | { kind: "pruneNetworks" };
+/** What one Prune removes (images.rs `PruneChoice`); never volumes. */
+export interface PruneChoice { containers: boolean; images: "none" | "untagged" | "unused"; networks: boolean; buildCache: boolean; olderHours: number | null }
+export interface PruneResult { reclaimed: number; failed: string[]; storage: DockerStorage }
 export interface ImageResult { output: string; reclaimed: number | null; storage: DockerStorage }
 
 export interface SystemSettings {
@@ -1414,6 +1420,29 @@ export interface FoundFile {
   dir: boolean;
 }
 
+export interface TextMatch {
+  path: string;
+  line: number;
+  text: string;
+}
+
+export interface TextReport {
+  matches: TextMatch[];
+  /** More lines matched than were returned (500). */
+  truncated: boolean;
+  /** Stopped after a while: some files weren't read. */
+  timedOut: boolean;
+}
+
+export interface ImageUpdate {
+  /** The container's full id. */
+  container: string;
+  image: string;
+  /** `downloaded`: the newer image is on the server, but the container still runs the old one. */
+  state: "current" | "newer" | "downloaded" | "pinned" | "local" | "unknown";
+  detail: string | null;
+}
+
 export interface FindReport {
   files: FoundFile[];
   /** More matched than were returned (200). */
@@ -1492,6 +1521,18 @@ export interface SharedCredentialInput {
 export const api = {
   /** Files and folders whose names contain `query`, below `dir` (skips .git and node_modules). */
   findFiles: (sessionId: string, dir: string, query: string) => invoke<FindReport>("find_files", { sessionId, dir, query }),
+  searchText: (sessionId: string, dir: string, text: string, matchCase: boolean) => invoke<TextReport>("search_text", { sessionId, dir, text, matchCase }),
+  /** Unpacks into `dest`, a folder that must not exist yet. */
+  extractArchive: (sessionId: string, archive: string, dest: string, onProgress?: OnProgress) =>
+    invoke<void>("extract_archive", { sessionId, archive, dest, progress: progressChannel(onProgress) }),
+  /** Packs entries of `dir` into the new `archive` (.tar.gz or .zip). */
+  compress: (sessionId: string, dir: string, names: string[], archive: string, onProgress?: OnProgress) =>
+    invoke<void>("compress", { sessionId, dir, names, archive, progress: progressChannel(onProgress) }),
+  /** Fails with PreflightFailed when it could cost the user their access. */
+  chown: (sessionId: string, path: string, owner: string | null, group: string | null, recursive: boolean, force: boolean) =>
+    invoke<void>("chown", { sessionId, path, owner, group, recursive, force }),
+  /** Asks each image's registry whether its tag moved on; downloads nothing. */
+  imageUpdates: (sessionId: string) => invoke<ImageUpdate[]>("image_updates", { sessionId }),
   /** A folder as one .tar.gz, streamed into `localPath`; a job (progress, stoppable). */
   dockerVersion: (sessionId: string) => invoke<string | null>("docker_version", { sessionId }),
   /** nginx -t, a request on the server, and one from this computer. */
@@ -1872,6 +1913,9 @@ export const api = {
   /** Pull, remove or prune images; a job. */
   imageAction: (sessionId: string, action: ImageAction, onProgress?: OnProgress) =>
     invoke<ImageResult>("image_action", { sessionId, action, progress: progressChannel(onProgress) }),
+  /** Stopped containers, images, networks and build cache in one go; a job. */
+  dockerPrune: (sessionId: string, choice: PruneChoice, onProgress?: OnProgress) =>
+    invoke<PruneResult>("docker_prune", { sessionId, choice, progress: progressChannel(onProgress) }),
   /** Delete one volume and its data; refused while a container uses it. */
   removeVolume: (sessionId: string, name: string) => invoke<DockerStorage>("remove_volume", { sessionId, name }),
   systemSettings: (sessionId: string) => invoke<SystemSettings>("system_settings", { sessionId }),

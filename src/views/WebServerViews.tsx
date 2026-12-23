@@ -4,7 +4,7 @@ import { Fragment, useState } from "react";
 import { confirm, StateDot, Skeleton } from "../components/ui";
 import { api, asApiError, HaServerState } from "../lib/api";
 import { useRemote } from "../lib/remote";
-import { SessionState, useStore } from "../store";
+import { SessionState, useStore, useStoreKeys } from "../store";
 import { WithServicePane } from "./DatabaseView";
 import { usePlace } from "../components/PlacePicker";
 
@@ -32,7 +32,7 @@ function useReload(s: SessionState, toolId: string, name: string, after: () => v
 
 /** Apache as it is configured: virtual hosts, sites to enable or disable, loaded modules. */
 export function ApacheView({ s }: { s: SessionState }) {
-  const { toast, openFile } = useStore();
+  const { toast, openFile } = useStoreKeys("toast", "openFile");
   const sid = s.info.id;
   const [place, picker] = usePlace(s, "apache");
   const { data: st, setData, error, loading, reload } = useRemote(() => api.apacheStatus(sid, place), [sid, place]);
@@ -117,7 +117,7 @@ const STATUS_STATE: Record<string, string> = { UP: "running", OPEN: "running", D
 
 /** HAProxy: what listens, where traffic goes, and live server health with drain and maintenance. */
 export function HaproxyView({ s }: { s: SessionState }) {
-  const { toast, openFile } = useStore();
+  const { toast, openFile } = useStoreKeys("toast", "openFile");
   const sid = s.info.id;
   const { data: st, setData, error, loading, reload } = useRemote(() => api.haproxyStatus(sid), [sid]);
   const svc = useReload(s, "haproxy", "HAProxy", reload);

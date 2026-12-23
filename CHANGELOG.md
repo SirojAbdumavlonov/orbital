@@ -4,6 +4,23 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **Terminals survive a reconnect**: when the connection drops, what a terminal shows stays on screen, and a new shell opens in the same place once the server is back. One in tmux picks its session up again. Splits, tabs and workspaces stay as they were.
+- **Your edits survive it too**: Reconnect now keeps open files with unsaved changes, the folder, the tab and the graphs. Servers lost while the network was away reconnect by themselves when it returns.
+- **Docker prune**: one Prune… button in Docker removes stopped containers, unused images, networks and build cache together. It shows what would go and how much space it frees first, and can be limited to things older than a day, a week or a month. Volumes are never touched.
+- **Newer container images**: Check for updates in Docker asks each image's registry whether its tag has moved on, without downloading anything, and marks the containers that are behind. For one from Compose, Update… downloads the image and recreates it.
+- **Search inside files**: the search in Files can now look for text in the files of a folder and everything below it. Click a line to open the file there.
+- **Compress and unpack on the server**: pack a file or folder into a .tar.gz or .zip, and unpack archives into a new folder, without downloading them. Nothing is overwritten.
+- **Owner and group**: a file's Permissions now also change who owns it, for a whole folder if you like. Orbital stops you before a change that could break your SSH sign-in or sudo.
+- **Commands that ran**: the clock button in a terminal lists its commands with how long each took. Jump to one, copy only its output or type it again, and search the server's history in the same place. ⌘↑ and ⌘↓ (Ctrl+Shift+↑ and ↓) scroll from command to command.
+- **Say when a long command finishes**: if a command ran for 30 seconds or more and its terminal isn't in view, a message says it's done. Choose the time, or turn it off, in Settings → Terminal.
+- **Your own keyboard shortcuts**: change them in Settings → Shortcuts. They now work on any keyboard layout, Russian included, and on a Mac also while a terminal has the focus. New: ⌘T (Ctrl+Shift+T) opens a terminal.
+- **SSH certificates**: a certificate next to your key (`id_ed25519-cert.pub`) or in your SSH agent is used to sign in, and an expired one is named as the reason when the server refuses you.
+- **Restart an ended shell**: after `exit`, press Enter to start a new shell in the same terminal.
+- **Less work in the background**: new CPU and memory readings redraw only the numbers that show them instead of the whole window, fast terminal output arrives in fewer, larger pieces, and hidden terminals give their graphics memory back.
+- **Empty cache empties it**: clearing Docker's build cache now removes all of it, not only the part no image refers to, and shows how much was freed on newer Docker versions.
+- **Readable names in Files**: in a narrow file list, names no longer disappear behind the buttons; those show when you point at a row or select it.
+- **Fixed**: a divider between terminals could stay stuck to the pointer after an interrupted drag, and command suggestions stayed empty for a server if reading its history failed once.
+
 ## 3.12.0 (2026-12-22)
 
 - **Open a group like a folder**: in Home's Groups view each group is a card; click it to see its servers and the groups inside, and use the path at the top to go back.

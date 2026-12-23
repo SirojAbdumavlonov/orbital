@@ -1,4 +1,5 @@
-import { Download, FolderOpen, HardDrive, Network, Layers, RefreshCw, Search, Trash2 } from "lucide-react";
+import { DockerPrune } from "../components/DockerPrune";
+import { Download, Eraser, FolderOpen, HardDrive, Network, Layers, RefreshCw, Search, Trash2 } from "lucide-react";
 import { ReactNode, useEffect, useMemo, useState } from "react";
 import { confirm, Modal, Rows, Skeleton } from "../components/ui";
 import { api, asApiError, DockerImage, DockerStorage, ImageAction } from "../lib/api";
@@ -23,6 +24,7 @@ export function DockerImages({ s, modeSwitch }: { s: SessionState; modeSwitch: R
   const [busy, setBusy] = useState(false);
   const [q, setQ] = useKept(`${sid}:dockerImages:q`, "");
   const [pulling, setPulling] = useState(false);
+  const [pruning, setPruning] = useState(false);
 
   async function load() {
     setLoading(true);
@@ -105,9 +107,11 @@ export function DockerImages({ s, modeSwitch }: { s: SessionState; modeSwitch: R
         {modeSwitch}
         <div className="search"><Search size={14} /><input className="input" placeholder="Find an image or volume" value={q} onChange={(e) => setQ(e.target.value)} /></div>
         <span className="spacer" />
+        <button className="btn" disabled={busy} title="Remove unused containers, images, networks and build cache in one go" onClick={() => setPruning(true)}><Eraser size={13} /> Prune…</button>
         <button className="btn" disabled={busy} onClick={() => setPulling(true)}><Download size={13} /> Pull image…</button>
         <button className="icon-btn" aria-label="Refresh" onClick={() => void load()}><RefreshCw size={14} className={loading ? "spin" : ""} /></button>
       </div>
+      {pruning && <DockerPrune s={s} onClose={() => setPruning(false)} onDone={(x) => (x ? setSt(x) : void load())} />}
       {error && <div className="alert" style={{ margin: 12 }}>{error}</div>}
       {st?.error && <div className="alert" style={{ margin: 12 }}>Docker said: <span className="mono">{st.error}</span></div>}
       <div className="scroll docker-storage">

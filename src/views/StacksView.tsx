@@ -7,7 +7,7 @@ import { runJob, useRunningJob } from "../lib/jobs";
 import { useKept } from "../lib/kept";
 import { openLocalPort } from "../lib/links";
 import { withSafetyOverride } from "../lib/remote";
-import { SessionState, useStore } from "../store";
+import { SessionState, useStore, useStoreKeys } from "../store";
 import { forward } from "./TunnelsView";
 
 // Docker Compose stacks: every Compose project on the server (deployed from
@@ -30,7 +30,7 @@ export function StacksView({ s }: { s: SessionState }) {
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [logs, setLogs] = useState<{ name: string; text: string } | null>(null);
-  const { openFile } = useStore();
+  const { openFile } = useStoreKeys("openFile");
   const [mode, setMode] = useKept<"stacks" | "apps">(`${sid}:stacks:mode`, "stacks");
   const [plugins, setPlugins] = useState<DockerPlugins | null>(null);
   const hasDocker = !!s.info.dockerVersion || !!s.tools?.some((t) => t.id === "docker");

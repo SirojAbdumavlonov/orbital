@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { shellKey } from "./keymap";
 import { isApp, isMac, navKey } from "./platform";
 import { chipOf, swipeStep, type Swipe, type SwipeEvent } from "./swipe";
 import { reachable, useStore } from "../store";
@@ -84,7 +85,8 @@ export function useNavigationGestures() {
     const onKey = (e: KeyboardEvent) => {
       const dir = navKey(e);
       if (!dir) return;
-      if ((e.target as Element).closest?.(OWN_INPUT)) return;
+      const t = e.target as Element;
+      if (t.closest?.(OWN_INPUT) && (shellKey(e) || !t.closest(".xterm"))) return;
       e.preventDefault();
       if (dir < 0) useStore.getState().goBack();
       else useStore.getState().goForward();

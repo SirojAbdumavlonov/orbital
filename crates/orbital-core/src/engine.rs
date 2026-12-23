@@ -62,6 +62,8 @@ mod engine_admin;
 mod engine_backup;
 #[path = "engine_domains.rs"]
 mod engine_domains;
+#[path = "engine_files.rs"]
+mod engine_files;
 #[path = "engine_more.rs"]
 mod more;
 #[path = "engine_notify.rs"]
@@ -69,7 +71,7 @@ mod notify_calls;
 #[path = "engine_watch.rs"]
 mod watch_calls;
 pub use agent_access_calls::{AgentAccessState, AgentRequest};
-pub use more::{ConnectionTest, ImageResult};
+pub use more::{ConnectionTest, ImageResult, PruneResult};
 pub use watch_calls::WatchInstalled;
 
 #[derive(Debug, Clone, Serialize)]

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { confirm, DrawerClose, Modal, StateDot, Rows, Skeleton } from "../components/ui";
 import { api, asApiError, CronJob, CronPreview, CronReport, ExecOutput } from "../lib/api";
 import { useRemote } from "../lib/remote";
-import { SessionState, useStore } from "../store";
+import { SessionState, useStore, useStoreKeys } from "../store";
 import { WithServicePane } from "./DatabaseView";
 import { useKept } from "../lib/kept";
 import { NewTimer } from "../components/NewTimer";
@@ -115,7 +115,7 @@ function JobDialog({ s, report, job, onClose, onSaved }: { s: SessionState; repo
 
 /** Every scheduled job on the server: when it runs, what it runs, and whether it ran. */
 export function CronView({ s }: { s: SessionState }) {
-  const { toast, openFile, showFolder } = useStore();
+  const { toast, openFile, showFolder } = useStoreKeys("toast", "openFile", "showFolder");
   const sid = s.info.id;
   const { data: r, setData, error, loading, reload } = useRemote(() => api.cronReport(sid), [sid]);
   const [filter, setFilter] = useKept<"all" | "user" | "system">(`${s.info.id}:cron:filter`, "all");

@@ -1,3 +1,4 @@
+import { isShortcut, shellKey } from "../lib/keymap";
 import { OPEN_COMMANDS } from "../lib/commands";
 import { Command } from "cmdk";
 import { useOfferSshImport } from "../lib/sshImportable";
@@ -8,7 +9,7 @@ import { confirm } from "./ui";
 import { runJob } from "../lib/jobs";
 import { useResolvedTheme, useSettings } from "../lib/settings";
 import { useUpdates } from "../lib/updates";
-import { isMac, KEYS, mod } from "../lib/platform";
+import { isMac, KEYS } from "../lib/platform";
 import { openSetting, SETTINGS } from "../lib/settingsSearch";
 import { goTo, Tab, useStore } from "../store";
 import { toolIcon } from "./ServerHeader";
@@ -61,7 +62,7 @@ export function CommandMenu() {
 
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
-      if (mod(e) && e.key.toLowerCase() === "k" && !(e.target as Element | null)?.closest?.(".xterm")) {
+      if (isShortcut(e, "commandMenu") && !shellKey(e)) {
         e.preventDefault();
         setOpen((o) => !o);
       }

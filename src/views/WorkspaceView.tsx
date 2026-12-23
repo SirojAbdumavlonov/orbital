@@ -24,6 +24,8 @@ export function WorkspaceView({ id, visible }: { id: string; visible: boolean })
   const hostRef = useRef<HTMLDivElement>(null);
 
   const sidOf = useCallback((profileId: string) => Object.values(sessions).find((s) => s.profile.id === profileId && !s.lost)?.info.id ?? null, [sessions]);
+  // A lost connection keeps its panes: they show what they had, and get a new shell when it is back.
+  const paneSid = (profileId: string) => sidOf(profileId) ?? Object.values(sessions).find((s) => s.profile.id === profileId)?.info.id ?? null;
   const nameOf = (profileId: string) => profiles.find((p) => p.id === profileId)?.name ?? "Unknown server";
 
   // Opening a workspace connects its servers, one after another: a question (password, new host key)
@@ -167,7 +169,7 @@ export function WorkspaceView({ id, visible }: { id: string; visible: boolean })
           ) : (
             <div className="term-host" ref={hostRef}>
               {terms.map((t, i) => {
-                const sid = sidOf(t.profileId);
+                const sid = paneSid(t.profileId);
                 const on = shown.includes(t.key);
                 const rect = layout && on ? rects.panes.get(t.key) : undefined;
                 if (!sid) {

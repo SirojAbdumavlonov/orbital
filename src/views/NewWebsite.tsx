@@ -5,7 +5,7 @@ import { api, asApiError, CertbotStatus, ExecOutput, SiteKind, WebsiteInput, Web
 import { runJob, useRunningJob } from "../lib/jobs";
 import { BrokenSitesFix } from "../components/BrokenSites";
 import { JobProgress } from "../components/JobProgress";
-import { useStore } from "../store";
+import { useStore, useStoreKeys } from "../store";
 import { DnsReadiness } from "./CertbotView";
 import { CheckPanel } from "./DomainsView";
 import { SiteTestPanel } from "../components/SiteTest";
@@ -33,7 +33,7 @@ function CopyButton({ text }: { text: string }) {
  * save and the certificates tab.
  */
 export function NewWebsiteDialog({ sid }: { sid: string }) {
-  const { toast, openFile, setNewWebsite } = useStore();
+  const { toast, openFile, setNewWebsite } = useStoreKeys("toast", "openFile", "setNewWebsite");
   const s = useStore((x) => x.sessions[sid]);
   const close = () => setNewWebsite(null);
   // The connection can drop while this is open (the Mac slept, the network changed):

@@ -1,3 +1,4 @@
+import { tr } from "../i18n/translate";
 import { openContextMenu } from "../components/ContextMenu";
 import { openServerWindow } from "../lib/windows";
 import { TermLayoutsMenu } from "../components/TermLayoutsMenu";
@@ -6,7 +7,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal } from "@xterm/xterm";
-import { AppWindow, Columns2, CornerDownLeft, Layers, Maximize2, Minimize2, Plus, Radio, Rows2, ShieldAlert, Sparkles, Square, SquareTerminal, User, Video, X } from "lucide-react";
+import { AppWindow, Columns2, History, CornerDownLeft, Layers, Maximize2, Minimize2, Plus, Radio, Rows2, ShieldAlert, Sparkles, Square, SquareTerminal, User, Video, X } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, asApiError, TmuxSession } from "../lib/api";
 import { relativeTime } from "../lib/format";
@@ -16,7 +17,7 @@ import { searchableTerminal } from "../lib/termFind";
 import { APP_TERM_BG, termColors } from "../lib/termThemes";
 import { InputHighlighter } from "../lib/inputHighlight";
 import { codeFont, useAccentColor, useResolvedTheme, useSettings } from "../lib/settings";
-import { SessionState, TermTab, useStore } from "../store";
+import { SessionState, TermTab, useStore, useStoreKeys } from "../store";
 import { LineTracker, suggest } from "../lib/suggest";
 import { keySender, Typeahead } from "../lib/typeahead";
 import { copiedPreview, parseOsc52 } from "../lib/osc52";
@@ -27,7 +28,10 @@ import { useTerminalScheme } from "../lib/profileScheme";
 import { okToCloseTab } from "../lib/closeGuard";
 import { dock, Edge, edgeAt, keysOf, Layout, place, previewRect, prune, Rect, setRatio } from "../lib/termLayout";
 import { useTermFull } from "../lib/termFull";
-import { isMac } from "../lib/platform";
+import { isShortcut } from "../lib/keymap";
+import { KEYS } from "../lib/platform";
+import { CommandMarks, programOf, took, type Ran } from "../lib/commandMarks";
+import { TermCommands } from "../components/TermCommands";
 import { broadcastFrom, registerTerminal, unregisterTerminal, useBroadcast, useLiveTerminals } from "../lib/broadcast";
 
 /** Until the server's own number is read (`terminal::DEFAULT_TERMINALS`). */
@@ -35,7 +39,7 @@ const DEFAULT_TERMINALS = 7;
 const fullHint = (limit: number) => `${limit} terminals are open, the most this server's MaxSessions allows here. Close one first.`;
 
 export function TerminalView({ s }: { s: SessionState }) {
-  const { openTerminal, closeTerminal, patch, renameTerminal } = useStore();
+  const { openTerminal, closeTerminal, patch, renameTerminal } = useStoreKeys("openTerminal", "closeTerminal", "patch", "renameTerminal");
   const sid = s.info.id;
   const [renaming, setRenaming] = useState<string | null>(null);
   const asRoot = useSettings((x) => x.terminalAsRoot);
@@ -148,7 +152,7 @@ export function TerminalView({ s }: { s: SessionState }) {
           )}
           <TermLayoutsMenu s={s} layout={layout} limit={limit} />
           <BroadcastMenu />
-          <button className="icon-btn" aria-label={full ? "Leave full screen" : "Full screen"} title={`${full ? "Leave full screen" : "Full screen: only the terminal"} (${isMac ? "⇧⌘Enter" : "Ctrl+Shift+Enter"})`} onClick={() => setFull(!full)}>{full ? <Minimize2 size={14} /> : <Maximize2 size={14} />}</button>
+          <button className="icon-btn" aria-label={full ? "Leave full screen" : "Full screen"} title={`${full ? "Leave full screen" : "Full screen: only the terminal"} (${KEYS.termFull})`} onClick={() => setFull(!full)}>{full ? <Minimize2 size={14} /> : <Maximize2 size={14} />}</button>
           <button className="icon-btn" aria-label="Terminal recordings" title="Terminal recordings" onClick={() => useStore.getState().setGlobalView("recordings")}><Video size={14} /></button>
         </span>
       </div>
@@ -242,7 +246,7 @@ export function useDockDrag(
         moved = true;
         setDrag({ key, title, moved: true });
       }
-      if (ghostRef.current) { ghostRef.current.style.left = `${ev.clientX + 12}px`; ghostRef.current.style.top = `${ev.clientY + 12}px`; }
+      if (ghostRef.current) { ghostRef.current.style.transform = `translate(${ev.clientX + 12}px, ${ev.clientY + 12}px)`; }
       const t = targetAt(key, ev.clientX, ev.clientY);
       setOver((o) => (o && t && o.target === t.target && o.edge === t.edge ? o : t));
     };
@@ -284,12 +288,14 @@ export function useDockDrag(
     const up = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
       cancelAnimationFrame(raf);
       if (pending) latest.current.apply(pending);
       requestAnimationFrame(() => requestAnimationFrame(() => window.dispatchEvent(new Event(FIT_NOW))));
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
   };
 
   return { drag, over, ghostRef, startDrag, justDragged: () => dragged.current, resizeFrom };
@@ -352,33 +358,49 @@ function TmuxMenu({ s, label, disabled, hint }: { s: SessionState; label?: boole
 }
 
 /** Every terminal drawing with the GPU: xterm gives those with the same look one shared atlas of letters. */
-const gpuTerminals = new Map<Terminal, WebglAddon>();
+const gpuTerminals = new Map<Terminal, { addon: WebglAddon; shown: boolean; at: number; release(): void }>();
+/** Webviews allow about 16 drawing contexts and drop the oldest beyond that, even one on screen. */
+const GPU_KEPT = 8;
+let gpuClock = 0;
 
 /**
  * The WebGL renderer, when this computer's webview has it. `refresh` redraws its
  * letters. Each terminal remembers where its letters sit in the shared atlas, so
  * clearing the atlas from one leaves the others pointing at the wrong ones (a prompt
  * turned into `T_ } , ?` until a command ran): every terminal forgets and redraws.
+ * With many terminals open, the hidden ones shown longest ago give theirs up and take
+ * a new one when they are shown again.
  */
-function attachGpuRenderer(term: Terminal): { refresh(): void; dispose(): void } {
-  let addon: WebglAddon | null = null;
-  try {
-    addon = new WebglAddon();
-    const mine = addon;
-    addon.onContextLoss(() => { mine.dispose(); addon = null; gpuTerminals.delete(term); });
-    term.loadAddon(addon);
-    gpuTerminals.set(term, addon);
-  } catch {
-    addon = null; // no WebGL here: the DOM renderer stays
-  }
+function attachGpuRenderer(term: Terminal): { refresh(): void; shown(on: boolean): void; dispose(): void } {
+  const release = () => {
+    const mine = gpuTerminals.get(term);
+    gpuTerminals.delete(term);
+    try { mine?.addon.dispose(); } catch { /* gone */ }
+  };
+  const attach = () => {
+    try {
+      const addon = new WebglAddon();
+      addon.onContextLoss(release);
+      term.loadAddon(addon);
+      gpuTerminals.set(term, { addon, shown: true, at: ++gpuClock, release });
+    } catch { /* no WebGL here: the DOM renderer stays */ }
+  };
+  attach();
   return {
     refresh() {
-      if (!addon) return;
-      for (const [t, a] of gpuTerminals) {
-        try { a.clearTextureAtlas(); t.refresh(0, t.rows - 1); } catch { /* gone */ }
+      if (!gpuTerminals.has(term)) return;
+      for (const [t, g] of gpuTerminals) {
+        try { g.addon.clearTextureAtlas(); t.refresh(0, t.rows - 1); } catch { /* gone */ }
       }
     },
-    dispose() { gpuTerminals.delete(term); try { addon?.dispose(); } catch { /* gone */ } },
+    shown(on) {
+      if (on && !gpuTerminals.has(term)) attach();
+      const mine = gpuTerminals.get(term);
+      if (mine) { mine.shown = on; mine.at = ++gpuClock; }
+      const spare = [...gpuTerminals.values()].filter((g) => !g.shown).sort((x, y) => x.at - y.at);
+      while (gpuTerminals.size > GPU_KEPT && spare.length) spare.shift()!.release();
+    },
+    dispose: release,
   };
 }
 
@@ -395,7 +417,8 @@ function historyFor(sid: string, root: boolean): Promise<string[]> {
   const key = `${sid}:${root}`;
   let h = histories.get(key);
   if (!h) {
-    h = api.shellHistory(sid, root).catch(() => []);
+    // A failed read is tried again by the next terminal.
+    h = api.shellHistory(sid, root).catch(() => { histories.delete(key); return []; });
     histories.set(key, h);
   }
   return h;
@@ -419,12 +442,27 @@ function cursorText(term: Terminal): { before: string; after: string } {
 const atPrompt = (before: string) => /[$#%>❯]\s*$/.test(before);
 
 export const TerminalPane = memo(function TerminalPane({ sid, tab, visible, label, rect, focused, onFocus, onHeadDown }: { sid: string; tab: TermTab; visible: boolean; label: string; rect?: Rect; focused: boolean; onFocus: (key: string) => void; onHeadDown: (e: React.PointerEvent, key: string, title: string) => void }) {
-  const paneId = `${sid}:${tab.key}`;
+  // Stays the same through a reconnect, which changes `sid`.
+  const [paneId] = useState(() => `${sid}:${tab.key}`);
+  const sidRef = useRef(sid);
+  const lost = useStore((x) => x.sessions[sid]?.lost ?? false);
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
+  const labelRef = useRef(label);
+  labelRef.current = label;
+  const marks = useRef<CommandMarks>();
+  const [commands, setCommands] = useState<Ran[] | null>(null);
+  const commandsOpen = useRef(false);
+  commandsOpen.current = !!commands;
+  /** Starts a shell in this terminal: the first one, or another after a reconnect or `exit`. */
+  const openShell = useRef<(again: boolean) => void>(() => {});
+  /** The shell ended by itself (`exit`), not with the connection: Enter starts another. */
+  const ended = useRef(false);
   const broadcasting = useBroadcast((b) => b.on && b.targets.includes(paneId));
   const others = useBroadcast((b) => b.targets.length - 1);
   const host = useRef<HTMLDivElement>(null);
   const fitRef = useRef<FitAddon>();
-  const gpuRef = useRef<{ refresh(): void; dispose(): void }>();
+  const gpuRef = useRef<{ refresh(): void; shown(on: boolean): void; dispose(): void }>();
   const termRef = useRef<Terminal>();
   const tidRef = useRef<string>();
   const [recording, setRecording] = useState(false);
@@ -525,7 +563,7 @@ export const TerminalPane = memo(function TerminalPane({ sid, tab, visible, labe
     const path = pathQuery(t.line);
     if (path && !folders.current.has(path.dir)) {
       folders.current.set(path.dir, []);
-      void api.listDir(sid, path.dir).then((list) => {
+      void api.listDir(sidRef.current, path.dir).then((list) => {
         folders.current.set(path.dir, list.map((e) => ({ name: e.name, folder: e.kind === "dir" })));
         refreshMenu.current();
       }).catch(() => {});
@@ -644,38 +682,94 @@ export const TerminalPane = memo(function TerminalPane({ sid, tab, visible, labe
       void document.fonts.ready.then(() => { if (!disposed) { gpu.refresh(); try { fit.fit(); } catch { /* hidden */ } } });
     }
 
-    const recordThis = useSettings.getState().recordTerminals;
     // Keys go out one call at a time, in order; typed keys are drawn at once
     // (local echo) and the server's echo of them is skipped.
     const ahead = new Typeahead();
     let stale = 0;
     const send = keySender((d) => (tidRef.current ? api.terminalWrite(tidRef.current, d) : Promise.resolve()));
     sendRef.current = send;
-    api
-      .openTerminal(sid, term.cols || 100, term.rows || 30, tab.cwd, tab.root, (m) => {
-        if (m.type === "data") {
-          const out = ahead.received(decode(m.data));
-          if (out.length) term.write(out);
-          if (!ahead.waiting) clearTimeout(stale);
-        } else term.write(`\r\n\x1b[2m[session ended${m.code != null ? ` with code ${m.code}` : ""}]\x1b[0m\r\n`);
-      }, tab.launch, recordThis)
-      .then((tid) => {
-        if (disposed) return api.terminalClose(tid);
-        tidRef.current = tid;
-        setRecording(recordThis);
-        registerTerminal({ id: paneId, tid, label });
-        // A saved layout's start command is typed as if you had, once the shell is up.
-        if (tab.startCmd) send(`${tab.startCmd}\r`);
-        term.focus();
-      })
-      .catch((e) => {
-        term.write(`\x1b[31mCouldn't open a shell: ${asApiError(e).message}\x1b[0m\r\n`);
-        toast({ kind: "error", title: "Terminal failed", body: asApiError(e).message });
+    const mine = (marks.current = new CommandMarks(term, () => cursorText(term), {
+      change: () => { if (commandsOpen.current) setCommands(mine.all()); },
+      finished: (c) => {
+        const after = useSettings.getState().terminalAlertSecs;
+        const ms = (c.ended ?? c.started) - c.started;
+        const away = !document.hasFocus() || document.visibilityState !== "visible";
+        if (!after || ms < after * 1000 || (visibleRef.current && !away)) return;
+        // The program's name only: arguments may hold a secret.
+        const failed = c.code !== null && c.code !== 0;
+        const title = tr(failed ? `${programOf(c.text)} failed` : `${programOf(c.text)} finished`);
+        const body = `${labelRef.current} · ${took(ms)}${failed ? ` · ${tr("exit code")} ${c.code}` : ""}`;
+        toast({ kind: failed ? "error" : "success", title, body });
+        if (away) void api.notify(title, body).catch(() => {});
+      },
+    }));
+    // Counts shells, so a late message from the one before is ignored.
+    let shell = 0;
+    const note = (text: string) => term.write(`\r\n\x1b[2m[${text}]\x1b[0m\r\n`);
+    openShell.current = (again) => {
+      const nth = ++shell;
+      const on = sidRef.current;
+      tidRef.current = undefined;
+      ended.current = false;
+      ahead.reset();
+      clearTimeout(stale);
+      tracker.current.reset();
+      mine.stop();
+      if (again) {
+        // Whatever full-screen program or mouse mode the old shell left on; the scrollback stays.
+        // (Leaving a full-screen page moves the cursor, so only when one is open.)
+        if (term.buffer.active.type === "alternate") term.write("\x1b[?1049l");
+        term.write("\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?1l\x1b[?25h\x1b[0m");
+        note(tr("new shell"));
+      }
+      const recordThis = useSettings.getState().recordTerminals;
+      setRecording(false);
+      api
+        .openTerminal(on, term.cols || 100, term.rows || 30, tab.cwd, tab.root, (m) => {
+          if (nth !== shell || disposed) return;
+          if (m.type === "data") {
+            const out = ahead.received(decode(m.data));
+            if (out.length) term.write(out);
+            if (!ahead.waiting) clearTimeout(stale);
+            return;
+          }
+          tidRef.current = undefined;
+          mine.stop();
+          setRecording(false);
+          if (m.code != null) {
+            ended.current = true;
+            return note(`${tr(`session ended with code ${m.code}`)} · ${tr("press Enter for a new shell")}`);
+          }
+          // No code: the shell was killed, or the connection went away. Asking the server anything
+          // tells which, and starts the reconnect that brings a new shell here.
+          note(tr("session ended"));
+          api.metrics(on).then(
+            () => { if (nth === shell && !disposed && sidRef.current === on) { ended.current = true; note(tr("press Enter for a new shell")); } },
+            () => {},
+          );
+        }, tab.launch, recordThis)
+        .then((tid) => {
+          if (disposed || nth !== shell) return api.terminalClose(tid);
+          tidRef.current = tid;
+          setRecording(recordThis);
+          registerTerminal({ id: paneId, tid, label });
+          // A saved layout's start command is typed as if you had, once the shell is up; never again by itself.
+          if (tab.startCmd && !again) send(`${tab.startCmd}\r`);
+          if (!again) term.focus();
+        })
+        .catch((e) => {
+          if (disposed || nth !== shell) return;
+          ended.current = true;
+          term.write(`\x1b[31m${tr("Couldn't open a shell")}: ${asApiError(e).message}\x1b[0m\r\n`);
+          note(tr("press Enter for a new shell"));
+          if (!again) toast({ kind: "error", title: "Terminal failed", body: asApiError(e).message });
+        });
+      void historyFor(on, tab.root).then((h) => {
+        if (h.length) history.current = h;
       });
+    };
+    openShell.current(false);
 
-    void historyFor(sid, tab.root).then((h) => {
-      history.current = h;
-    });
     let frame = 0;
     const later = () => {
       cancelAnimationFrame(frame);
@@ -686,10 +780,14 @@ export const TerminalPane = memo(function TerminalPane({ sid, tab, visible, labe
       });
     };
     const input = term.onData((d) => {
-      if (!tidRef.current) return;
+      if (!tidRef.current) {
+        if (ended.current && d === "\r" && !useStore.getState().sessions[sidRef.current]?.lost) openShell.current(true);
+        return;
+      }
       // A command counts as typed only if the shell showed it (a password isn't echoed).
       const t = tracker.current;
       const shown = !!t.line && cursorText(term).before.endsWith(t.line);
+      if (d.includes("\r")) mine.enter(t.known && t.line ? t.line : null);
       const done = t.feed(d);
       if (d.includes("\r")) folders.current.clear();
       if (done && shown) typed.current = [...typed.current.filter((c) => c !== done), done].slice(-200);
@@ -707,9 +805,19 @@ export const TerminalPane = memo(function TerminalPane({ sid, tab, visible, labe
       broadcastFrom(paneId, d);
       later();
     });
-    const parsed = term.onWriteParsed(() => { later(); outputHL.current?.touch(); });
+    const parsed = term.onWriteParsed(() => { mine.output(); later(); outputHL.current?.touch(); });
     // → at the end of the line takes the first suggestion, as in fish.
     term.attachCustomKeyEventHandler((e) => {
+      if (e.type === "keydown") {
+        const dir = isShortcut(e, "prevCommand") ? -1 : isShortcut(e, "nextCommand") ? 1 : 0;
+        if (dir || isShortcut(e, "commands")) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (dir) mine.jump(dir);
+          else setCommands(commandsOpen.current ? null : mine.all());
+          return false;
+        }
+      }
       if (handleClipboardKey(term, e)) return false;
       if (menuKeyRef.current(e)) return false;
       if (e.type === "keydown" && e.key === "ArrowRight" && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && suggRef.current.length > 0) {
@@ -745,6 +853,7 @@ export const TerminalPane = memo(function TerminalPane({ sid, tab, visible, labe
       clearTimeout(stale);
       resize.dispose();
       unregisterTerminal(paneId);
+      mine.dispose();
       if (tidRef.current) api.terminalClose(tidRef.current);
       gpu.dispose();
       copySel.dispose();
@@ -753,8 +862,18 @@ export const TerminalPane = memo(function TerminalPane({ sid, tab, visible, labe
     };
   }, []);
 
+  // A reconnect gave the server a new session: the terminal keeps what it shows and gets a new shell.
+  // One that had ended by itself stays ended.
+  useEffect(() => {
+    if (sidRef.current === sid) return;
+    sidRef.current = sid;
+    if (!ended.current) openShell.current(true);
+  }, [sid]);
+
   const shownOnce = useRef(false);
   useEffect(() => {
+    gpuRef.current?.shown(visible);
+    if (!visible) setCommands(null);
     if (visible) {
       const returning = shownOnce.current;
       shownOnce.current = true;
@@ -784,6 +903,33 @@ export const TerminalPane = memo(function TerminalPane({ sid, tab, visible, labe
           <span className="mono">{label}</span>
           {broadcasting && <span className="term-broadcast-tag"><Radio size={11} /> typing also goes to {others} other terminal{others === 1 ? "" : "s"}</span>}
         </div>
+      )}
+      {lost && <div className="term-lost" role="status">Connection lost. What's on screen stays, and a new shell opens here after reconnecting.</div>}
+      <button
+        className="term-rec term-cmds"
+        aria-label="Commands that ran here"
+        aria-expanded={!!commands}
+        title={`Commands that ran here (${KEYS.commands}) · ${KEYS.prevCommand} and ${KEYS.nextCommand} jump between them`}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => setCommands(commands ? null : marks.current?.all() ?? [])}
+      ><History size={12} /></button>
+      {commands && visible && (
+        <TermCommands
+          ran={commands}
+          history={history.current}
+          onClose={() => { setCommands(null); termRef.current?.focus(); }}
+          onJump={(id) => { marks.current?.show(id); setCommands(null); termRef.current?.focus(); }}
+          onCopy={(id) => {
+            const text = marks.current?.outputOf(id) ?? "";
+            if (!text) return toast({ kind: "info", title: "That command printed nothing" });
+            void copyText(text).then((ok) => ok && toast({ kind: "success", title: "Output copied" }));
+          }}
+          onType={(text) => {
+            setCommands(null);
+            if (tidRef.current) { sendRef.current(text); tracker.current.feed(text); }
+            termRef.current?.focus();
+          }}
+        />
       )}
       <button
         className={`term-rec ${recording ? "on" : ""}`}

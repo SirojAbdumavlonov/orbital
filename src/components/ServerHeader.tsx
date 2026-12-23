@@ -1,3 +1,4 @@
+import { pushMetrics, useLastMetrics, useMetricsOf } from "../lib/liveMetrics";
 import { closing } from "../lib/closing";
 import { okToCloseTab } from "../lib/closeGuard";
 import { AppWindow, Archive, History, DatabaseZap, BellRing, X as CloseIcon, Unplug, Bot, Layers, LogIn, NotebookPen, HardDrive, PackageCheck, Stethoscope, ArrowLeftRight, Rocket, ScrollText, Users as UsersIcon, KeyRound, Radar, Download, ListTree, PackageSearch, Settings2, ShieldHalf, Waypoints, GitCompareArrows, CircleCheckBig } from "lucide-react";
@@ -20,7 +21,7 @@ import { KEYS } from "../lib/platform";
 import { openServerWindow } from "../lib/windows";
 import { Point, useTearOff } from "../lib/tearOff";
 import { openContextMenu, TearGhost } from "./ContextMenu";
-import { ALWAYS_TOOLS, DEDICATED_TOOLS, isSsh, SessionState, Tab, useStore } from "../store";
+import { ALWAYS_TOOLS, DEDICATED_TOOLS, isSsh, SessionState, Tab, useStore, useStoreKeys } from "../store";
 import { PROTOCOL_NAMES } from "./ProfileDialog";
 import { Animated, confirm, LiveNumber, Modal, Sparkline, StateDot } from "./ui";
 
@@ -85,7 +86,7 @@ const liveCards = (root: Element | null) =>
  * server has, searchable and scrollable.
  */
 function AddToolMenu({ s }: { s: SessionState }) {
-  const { openTool, detectTools } = useStore();
+  const { openTool, detectTools } = useStoreKeys("openTool", "detectTools");
   const [open, setOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [q, setQ] = useState("");
@@ -157,7 +158,7 @@ function AddToolMenu({ s }: { s: SessionState }) {
       setInstalling(null);
     }
   }
-  const last = s.metrics[s.metrics.length - 1];
+  const last = useLastMetrics(s.info.id);
   const realDisks = (last?.disks ?? []).filter((d) => d.totalBytes > 0 && !/^(tmpfs|devtmpfs|overlay|squashfs)$/.test(d.fsType));
   const suggestions = q || area !== "all" ? [] : suggestTools({
     open: s.toolTabs,
@@ -255,7 +256,6 @@ function AddToolMenu({ s }: { s: SessionState }) {
 
 /** Polls metrics for every open session (faster for the one in view). */
 export function useMetricsPoller(s: SessionState, visible: boolean) {
-  const pushMetrics = useStore((x) => x.pushMetrics);
   const patch = useStore((x) => x.patch);
   const toast = useStore((x) => x.toast);
   const ssh = isSsh(s);
@@ -294,12 +294,39 @@ export function useMetricsPoller(s: SessionState, visible: boolean) {
   }, [s.info.id, visible]);
 }
 
+/** The parts of the header that follow the measurements, on their own: a new sample redraws these few numbers and nothing else. */
+function SystemLine({ sid }: { sid: string }) {
+  const last = useLastMetrics(sid);
+  return <>{last ? `  ·  ${last.osName}  ·  up ${duration(last.uptimeSecs)}` : ""}</>;
+}
+
+function LiveLoad({ sid }: { sid: string }) {
+  const samples = useMetricsOf(sid).slice(-40);
+  const last = samples[samples.length - 1];
+  const cpuHist = samples.map((m) => m.cpuPercent ?? 0);
+  const memHist = samples.map((m) => (m.memTotal ? (m.memUsed / m.memTotal) * 100 : 0));
+  return (
+    <div className="signal" aria-label="Live server load">
+      <div className="signal-item" title={last?.cpuModel}>
+        <b><LiveNumber value={last?.cpuPercent} suffix="%" /></b>
+        <Sparkline values={cpuHist} />
+        <span>CPU · {last?.cores ?? "–"} cores</span>
+      </div>
+      <div className="signal-item">
+        <b><LiveNumber value={last?.memTotal ? (last.memUsed / last.memTotal) * 100 : null} suffix="%" /></b>
+        <Sparkline values={memHist} />
+        <span title="Used by programs, of the memory Linux can use">Memory · {last ? `${bytes(last.memUsed)} of ${bytes(last.memTotal, 0)}` : "–"}</span>
+      </div>
+      <div className="signal-item">
+        <b><LiveNumber value={last?.load[0]} decimals={2} /></b>
+        <span style={{ gridRow: "span 2" }}>Load 1m</span>
+      </div>
+    </div>
+  );
+}
+
 export function ServerHeader({ s, hasPane }: { s: SessionState; hasPane?: boolean }) {
-  const { setTab, order, sessions, active, setActive, disconnect, closeTool, reconnect } = useStore();
-  const last = s.metrics[s.metrics.length - 1];
-  const cpuHist = s.metrics.map((m) => m.cpuPercent ?? 0).slice(-40);
-  const memHist = s.metrics.map((m) => (m.memTotal ? (m.memUsed / m.memTotal) * 100 : 0)).slice(-40);
-  const memPct = last && last.memTotal ? (last.memUsed / last.memTotal) * 100 : null;
+  const { setTab, order, sessions, active, setActive, disconnect, closeTool, reconnect } = useStoreKeys("setTab", "order", "sessions", "active", "setActive", "disconnect", "closeTool", "reconnect");
   const strip = useRef<HTMLDivElement>(null);
   // Keep the selected tab visible when the strip scrolls.
   useEffect(() => { strip.current?.querySelector(".tab.on")?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [s.tab, s.toolTabs.length]);
@@ -357,7 +384,7 @@ export function ServerHeader({ s, hasPane }: { s: SessionState; hasPane?: boolea
           <small className="selectable">
             {s.info.label}
             {s.info.via.length > 0 ? `  ·  via ${s.info.via.map((v) => v.replace(/:22$/, "")).join(" → ")}` : ""}
-            {last ? `  ·  ${last.osName}  ·  up ${duration(last.uptimeSecs)}` : ""}
+            <SystemLine sid={s.info.id} />
           </small>
         </div>
         {s.lost ? (
@@ -370,22 +397,7 @@ export function ServerHeader({ s, hasPane }: { s: SessionState; hasPane?: boolea
             <span className="badge">{PROTOCOL_NAMES[s.info.protocol]}</span>
           </div>
         ) : (
-          s.tab !== "monitor" && <div className="signal" aria-label="Live server load">
-            <div className="signal-item" title={last?.cpuModel}>
-              <b><LiveNumber value={last?.cpuPercent} suffix="%" /></b>
-              <Sparkline values={cpuHist} />
-              <span>CPU · {last?.cores ?? "–"} cores</span>
-            </div>
-            <div className="signal-item">
-              <b><LiveNumber value={memPct} suffix="%" /></b>
-              <Sparkline values={memHist} />
-              <span title="Used by programs, of the memory Linux can use">Memory · {last ? `${bytes(last.memUsed)} of ${bytes(last.memTotal, 0)}` : "–"}</span>
-            </div>
-            <div className="signal-item">
-              <b><LiveNumber value={last?.load[0]} decimals={2} /></b>
-              <span style={{ gridRow: "span 2" }}>Load 1m</span>
-            </div>
-          </div>
+          s.tab !== "monitor" && <LiveLoad sid={s.info.id} />
         )}
         {isSsh(s) && !s.lost && (
           <div className="header-actions">

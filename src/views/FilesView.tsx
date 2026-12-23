@@ -1,6 +1,8 @@
+import { isShortcut } from "../lib/keymap";
 import { PaneClose } from "../components/PaneClose";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import {
+  Archive, PackageOpen,
   ArrowRightLeft, ArrowUp, ChevronRight, Download, Eye, EyeOff, FilePlus, FileText, Folder, FolderSearch, FolderPlus, FolderUp, History, Link2, Lock, Pencil, RefreshCw, RotateCcw, Save,
   ClipboardPaste, FolderInput, GitCompare, Search, ShieldCheck, SquareTerminal, Star, Trash2, Upload, X,
 } from "lucide-react";
@@ -9,8 +11,10 @@ import { CrashGuard } from "../components/CrashGuard";
 import { DiffEditor, DiffOnMount, Editor, OnMount } from "../components/CodeEditor";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { confirm, Modal, Skeleton } from "../components/ui";
-import { FindReport, FolderDiff, api, asApiError, FileEntry, SafeWriteReport } from "../lib/api";
+import { FindReport, TextReport, FolderDiff, api, asApiError, FileEntry, SafeWriteReport } from "../lib/api";
 import { runJob, useRunningJob } from "../lib/jobs";
+import { archiveName, byFile, isArchive, splitMatch, unpackFolder } from "../lib/archives";
+import { withSafetyOverride } from "../lib/remote";
 import { enqueue } from "../lib/transfers";
 import { dragged, startFileDrag } from "../lib/fileDrag";
 import { JobProgress } from "../components/JobProgress";
@@ -18,7 +22,7 @@ import { GoToFolder } from "../components/GoToFolder";
 import { baseName, breadcrumbs, bytes, joinPath, octal, parentPath, relativeTime } from "../lib/format";
 import { languageFor } from "../lib/language";
 import { codeFont, useResolvedTheme, useSettings } from "../lib/settings";
-import { isSsh, OpenFile, SessionState, useStore } from "../store";
+import { isSsh, OpenFile, SessionState, useStore, useStoreKeys } from "../store";
 import { useKept } from "../lib/kept";
 import { baseName as localName, freeName, pasteAction, typingIn, useCopied } from "../lib/paste";
 
@@ -33,7 +37,7 @@ export function FilesView({ s }: { s: SessionState }) {
 
 // ---------------------------------------------------------------- browser
 function Browser({ s }: { s: SessionState }) {
-  const { patch, toast, openTerminal, openFile } = useStore();
+  const { patch, toast, openTerminal, openFile } = useStoreKeys("patch", "toast", "openTerminal", "openFile");
   const ssh = isSsh(s);
   const sid = s.info.id;
   const [entries, setEntries] = useState<FileEntry[]>([]);
@@ -59,20 +63,32 @@ function Browser({ s }: { s: SessionState }) {
   const [searching, setSearching] = useState(false);
   const [findErr, setFindErr] = useState<string | null>(null);
   const folderJob = useRunningJob(`folder:${sid}`);
+  const archiveJob = useRunningJob(`archive:${sid}`);
+  const [inside, setInside] = useKept(`${sid}:files:inside`, false);
+  const [matchCase, setMatchCase] = useKept(`${sid}:files:matchCase`, false);
+  const [lines, setLines] = useState<{ report: TextReport; text: string; matchCase: boolean } | null>(null);
+  const [packing, setPacking] = useState<FileEntry | null>(null);
   async function findNow() {
     if (!query.trim()) return;
     setSearching(true);
     setFindErr(null);
     try {
-      setFound(await api.findFiles(sid, s.cwd, query.trim()));
+      if (inside) {
+        setFound(null);
+        setLines({ report: await api.searchText(sid, s.cwd, query, matchCase), text: query, matchCase });
+      } else {
+        setLines(null);
+        setFound(await api.findFiles(sid, s.cwd, query.trim()));
+      }
     } catch (e) {
       setFound(null);
+      setLines(null);
       setFindErr(asApiError(e).message.replace(/^Invalid input: /, ""));
     } finally {
       setSearching(false);
     }
   }
-  const closeFind = () => { setFinding(false); setFound(null); setQuery(""); setFindErr(null); };
+  const closeFind = () => { setFinding(false); setFound(null); setLines(null); setQuery(""); setFindErr(null); };
   async function downloadFolder(e: FileEntry) {
     const local = await saveDialog({ defaultPath: `${e.name}.tar.gz`, title: `Download ${e.name} as one archive` });
     if (!local) return;
@@ -102,7 +118,7 @@ function Browser({ s }: { s: SessionState }) {
 
   // A search result being gone to: selected once its folder is listed.
   const reveal = useRef<string | null>(null);
-  useEffect(() => { load(s.cwd); setSel(reveal.current); setFilter(""); setFound(null); setFindErr(null); }, [s.cwd]);
+  useEffect(() => { load(s.cwd); setSel(reveal.current); setFilter(""); setFound(null); setLines(null); setFindErr(null); }, [s.cwd]);
   const go = (path: string) => patch(sid, { cwd: path });
   /** Closes the search, opens the folder a result is in and selects it there. */
   function goToLocation(path: string) {
@@ -143,6 +159,26 @@ function Browser({ s }: { s: SessionState }) {
     } catch (err) {
       toast({ kind: "error", title: "Couldn't delete", body: asApiError(err).message });
     }
+  }
+
+  async function unpack(e: FileEntry) {
+    const folder = unpackFolder(e.name, entries.map((x) => x.name));
+    try {
+      await runJob((p) => api.extractArchive(sid, e.path, joinPath(s.cwd, folder), p), { key: `archive:${sid}`, title: `Unpacking ${e.name}`, sid, quietHere: false, done: () => `Unpacked into ${folder}` });
+    } catch {
+      // The job reports the error.
+    }
+    load();
+  }
+
+  async function pack(e: FileEntry, name: string) {
+    setPacking(null);
+    try {
+      await runJob((p) => api.compress(sid, parentPath(e.path), [e.name], joinPath(parentPath(e.path), name), p), { key: `archive:${sid}`, title: `Packing ${e.name}`, sid, quietHere: false, done: () => `Packed as ${name}` });
+    } catch {
+      // The job reports the error.
+    }
+    load();
   }
 
   async function download(e: FileEntry) {
@@ -225,14 +261,14 @@ function Browser({ s }: { s: SessionState }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const st = useStore.getState();
-      if (st.globalView || st.active !== sid || st.sessions[sid]?.tab !== "files" || !mod(e) || e.altKey) return;
-      // ⌘⇧G (Ctrl+Shift+G): Go to Folder, as in the Finder; also from the filter box.
-      if (e.shiftKey && e.key.toLowerCase() === "g" && !document.querySelector("[role=dialog]") && !(e.target as Element | null)?.closest?.(".monaco-editor, .xterm")) {
+      if (st.globalView || st.active !== sid || st.sessions[sid]?.tab !== "files" ) return;
+      // Go to Folder, as in the Finder; also from the filter box.
+      if (isShortcut(e, "gotoFolder") && !document.querySelector("[role=dialog]") && !(e.target as Element | null)?.closest?.(".monaco-editor, .xterm")) {
         e.preventDefault();
         setGoingTo(true);
         return;
       }
-      if (e.shiftKey) return;
+      if (!mod(e) || e.altKey || e.shiftKey) return;
       if (typingIn(e.target) || document.querySelector("[role=dialog]")) return;
       const k = e.key.toLowerCase();
       if (k === "c") {
@@ -311,18 +347,24 @@ function Browser({ s }: { s: SessionState }) {
         ><ClipboardPaste size={15} /></button>
         {ssh && <button className="icon-btn" title="Open terminal in this folder" aria-label="Open terminal here" onClick={() => openTerminal(sid, s.cwd)}><SquareTerminal size={15} /></button>}
         {ssh && <button className="icon-btn" title="Send files or folders to another server" aria-label="Send to another server" onClick={() => setPickSend(true)}><ArrowRightLeft size={15} /></button>}
-        {ssh && <button className={`icon-btn ${finding ? "on" : ""}`} title="Find files in this folder and below" aria-label="Find files" onClick={() => (finding ? closeFind() : setFinding(true))}><Search size={15} /></button>}
+        {ssh && <button className={`icon-btn ${finding ? "on" : ""}`} title="Find files, or text inside them, in this folder and below" aria-label="Find files" onClick={() => (finding ? closeFind() : setFinding(true))}><Search size={15} /></button>}
       </div>
       {finding && (
         <form className="find-files" onSubmit={(e) => { e.preventDefault(); void findNow(); }}>
-          <input className="input" autoFocus placeholder={`Find by name in ${s.cwd === "/" ? "/" : s.cwd.split("/").pop()} and below…`} value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === "Escape" && closeFind()} />
+          <div className="segmented" aria-label="What to search">
+            <button type="button" className={inside ? "" : "on"} onClick={() => { setInside(false); setLines(null); }}>Names</button>
+            <button type="button" className={inside ? "on" : ""} onClick={() => { setInside(true); setFound(null); }}>Inside files</button>
+          </div>
+          <input className="input" autoFocus aria-label="Search for" placeholder={inside ? `Text in the files of ${baseName(s.cwd)} and below…` : `Find by name in ${baseName(s.cwd)} and below…`} value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === "Escape" && closeFind()} />
+          {inside && <button type="button" className={`icon-btn mono ${matchCase ? "on" : ""}`} aria-pressed={matchCase} title="Match upper and lower case" aria-label="Match case" onClick={() => setMatchCase(!matchCase)}>Aa</button>}
           <button className="btn" disabled={!query.trim() || searching}>{searching ? "Searching…" : "Find"}</button>
         </form>
       )}
-      {(uploadJob || copyJob || folderJob) && (
+      {(uploadJob || copyJob || folderJob || archiveJob) && (
         <div className="job-stack">
           {uploadJob && <JobProgress job={uploadJob} compact />}
           {folderJob && <JobProgress job={folderJob} compact />}
+          {archiveJob && <JobProgress job={archiveJob} compact />}
           {copyJob && !copyOf && <JobProgress job={copyJob} compact />}
         </div>
       )}
@@ -330,7 +372,7 @@ function Browser({ s }: { s: SessionState }) {
         if (e.key === "Enter" && selected) openEntry(selected);
         if (((e.key === "Backspace" && mod(e)) || (!isMac && e.key === "Delete")) && selected) remove(selected);
       }}>
-        {finding && (findErr || found) && (
+        {finding && (findErr || found || lines) && (
           <div className="find-results">
             {findErr && <div className="empty"><p>{findErr}</p></div>}
             {found && found.files.length === 0 && <div className="empty"><p>Nothing named like “{query}” in this folder or below.</p></div>}
@@ -343,12 +385,13 @@ function Browser({ s }: { s: SessionState }) {
                 <button className="row-btn" title="Go to its location" aria-label={`Go to the location of ${baseName(f.path)}`} onClick={() => goToLocation(f.path)}><FolderSearch size={14} /></button>
               </div>
             ))}
+            {lines && <TextResults base={s.cwd} {...lines} onOpen={(path, line) => void openFile(sid, path, line)} />}
             {found?.truncated && <div className="faint" style={{ padding: "8px 12px", fontSize: 12 }}>Showing the first 200 matches; type more of the name to narrow it down.</div>}
           </div>
         )}
-        {!(finding && (findErr || found)) && error && <div className="empty"><div><h3>Can't read this folder</h3><p>{error}</p><button className="btn" onClick={() => go(s.info.home)}>Go to home folder</button></div></div>}
-        {!(finding && (findErr || found)) && !error && visible.length === 0 && !loading && <div className="empty"><p>{filter ? "No matches in this folder." : "This folder is empty. Drop files here to upload."}</p></div>}
-        {!(finding && (findErr || found)) && visible.map((e) => (
+        {!(finding && (findErr || found || lines)) && error && <div className="empty"><div><h3>Can't read this folder</h3><p>{error}</p><button className="btn" onClick={() => go(s.info.home)}>Go to home folder</button></div></div>}
+        {!(finding && (findErr || found || lines)) && !error && visible.length === 0 && !loading && <div className="empty"><p>{filter ? "No matches in this folder." : "This folder is empty. Drop files here to upload."}</p></div>}
+        {!(finding && (findErr || found || lines)) && visible.map((e) => (
           <div
             key={e.path}
             role="option"
@@ -366,7 +409,7 @@ function Browser({ s }: { s: SessionState }) {
               <span className="mode mono">{ssh ? e.mode : relativeTime(e.mtime)}</span>
               <button className="row-btn" title="Rename" aria-label={`Rename ${e.name}`} onClick={() => setRename(e)}><Pencil size={13} /></button>
               {ssh && e.kind === "dir" && <button className="row-btn" title="Compare with a folder on a server" aria-label={`Compare ${e.name}`} onClick={() => setCompareDir(e)}><GitCompare size={13} /></button>}
-              {ssh && <button className="row-btn" title="Permissions" aria-label={`Permissions of ${e.name}`} onClick={() => setChmodOf(e)}><Lock size={13} /></button>}
+              {ssh && <button className="row-btn" title="Permissions and owner" aria-label={`Permissions of ${e.name}`} onClick={() => setChmodOf(e)}><Lock size={13} /></button>}
               <button className="row-btn danger" title="Delete" aria-label={`Delete ${e.name}`} onClick={() => remove(e)}><Trash2 size={13} /></button>
             </span>
           </div>
@@ -376,6 +419,8 @@ function Browser({ s }: { s: SessionState }) {
         <div className="toolbar" style={{ borderTop: "1px solid var(--slate-4)", borderBottom: 0 }}>
           {ssh ? <span className="mono faint" title="Owner:group, last modified">{selected.owner ?? selected.uid}:{selected.group ?? selected.gid} · {relativeTime(selected.mtime)}</span> : <span className="mono faint">{selected.kind === "dir" ? "Folder" : bytes(selected.size)} · {relativeTime(selected.mtime)}</span>}
           <span className="spacer" />
+          {ssh && selected.kind === "file" && isArchive(selected.name) && <button className="btn" style={{ height: 26 }} disabled={!!archiveJob} title="Unpack into a new folder here; nothing is overwritten" onClick={() => void unpack(selected)}><PackageOpen size={13} /> Unpack</button>}
+          {ssh && !isArchive(selected.name) && <button className="btn" style={{ height: 26 }} disabled={!!archiveJob} title="Pack into a .tar.gz or .zip on the server" onClick={() => setPacking(selected)}><Archive size={13} /> Compress…</button>}
           {selected.kind !== "dir" && <button className="icon-btn" title="Download" aria-label="Download" onClick={() => download(selected)}><Download size={14} /></button>}
           {selected.kind === "dir" && ssh && <button className="btn" style={{ height: 26 }} disabled={!!folderJob} title="Download this folder as one .tar.gz archive" onClick={() => downloadFolder(selected)}><Download size={13} /> Download folder</button>}
         </div>
@@ -412,7 +457,8 @@ function Browser({ s }: { s: SessionState }) {
       {compareDir && <CrashGuard name="Compare folders" layer onDismiss={() => setCompareDir(null)}><FolderCompareDialog s={s} dir={compareDir} onClose={() => setCompareDir(null)} /></CrashGuard>}
       {copyOf && <CopyDialog s={s} entries={copyOf} initialPid={copyPid} onClose={() => { setCopyOf(null); setCopyPid(null); }} />}
       {pickSend && <PickSourceDialog s={s} initial={selected} onClose={() => setPickSend(false)} onPick={(es) => { setPickSend(false); setCopyOf(es); }} />}
-      {chmodOf && <ChmodDialog entry={chmodOf} onClose={() => setChmodOf(null)} onSubmit={async (mode) => { await api.chmod(sid, chmodOf.path, mode); setChmodOf(null); load(); }} />}
+      {packing && <CompressDialog entry={packing} taken={entries.map((e) => e.name)} onClose={() => setPacking(null)} onSubmit={(name) => void pack(packing, name)} />}
+      {chmodOf && <PermissionsDialog sid={sid} entry={chmodOf} onClose={() => setChmodOf(null)} onDone={() => { setChmodOf(null); load(); }} />}
     </section>
   );
 }
@@ -520,7 +566,7 @@ function PickSourceDialog({ s, initial, onClose, onPick }: { s: SessionState; in
  */
 function CopyDialog({ s, entries, initialPid = null, onClose }: { s: SessionState; entries: FileEntry[]; initialPid?: string | null; onClose: () => void }) {
   const what = entries.length === 1 ? entries[0].name : `${entries.length} items`;
-  const { sessions, profiles, connecting } = useStore();
+  const { sessions, profiles, connecting } = useStoreKeys("sessions", "profiles", "connecting");
   const key = `copy:${s.info.id}`;
   const job = useRunningJob(key);
   // Saved SSH servers other than this one; a connected one is used as it is.
@@ -651,17 +697,112 @@ function CopyDialog({ s, entries, initialPid = null, onClose }: { s: SessionStat
   );
 }
 
-function ChmodDialog(p: { entry: FileEntry; onClose: () => void; onSubmit: (mode: number) => Promise<void> }) {
-  const [mode, setMode] = useState(p.entry.modeOctal);
+/** Lines found inside files, by file; a click opens the file at that line. */
+function TextResults(p: { base: string; report: TextReport; text: string; matchCase: boolean; onOpen: (path: string, line: number) => void }) {
+  const root = p.base === "/" ? "/" : p.base + "/";
+  const files = byFile(p.report.matches);
+  if (!files.length) return <div className="empty"><p>{p.report.timedOut ? "Nothing found in the files read so far. The search stopped because it took too long; try a smaller folder." : `No file here or below contains “${p.text}”.`}</p></div>;
+  return (
+    <>
+      {files.map(([path, ms]) => (
+        <div key={path} className="text-hits">
+          <button className="text-file mono" title={path} onClick={() => p.onOpen(path, ms[0].line)}><FileText size={13} className="faint" /> <span>{path.startsWith(root) ? path.slice(root.length) : path}</span></button>
+          {ms.map((m) => {
+            const cut = splitMatch(m.text, p.text, p.matchCase);
+            return (
+              <button key={m.line} className="text-line mono" onClick={() => p.onOpen(path, m.line)}>
+                <span className="faint">{m.line}</span>
+                <span className="t">{cut ? <>{cut[0]}<mark>{cut[1]}</mark>{cut[2]}</> : m.text}</span>
+              </button>
+            );
+          })}
+        </div>
+      ))}
+      <div className="faint text-note">
+        {p.report.timedOut ? "Stopped because it took too long, so some files weren't read. Try a smaller folder." : p.report.truncated ? "Showing the first 500 lines; search for more of the text to narrow it down." : "Up to 20 lines per file. Skipped: files over 4 MB, binary files, .git and node_modules."}
+      </div>
+    </>
+  );
+}
+
+function CompressDialog(p: { entry: FileEntry; taken: string[]; onClose: () => void; onSubmit: (name: string) => void }) {
+  const [ending, setEnding] = useState<".tar.gz" | ".zip">(".tar.gz");
+  const [name, setName] = useState(() => archiveName(p.entry.name, ".tar.gz", p.taken));
+  const pick = (e: ".tar.gz" | ".zip") => {
+    // A name the user typed keeps its words; only the ending follows.
+    setName(name === archiveName(p.entry.name, ending, p.taken) ? archiveName(p.entry.name, e, p.taken) : (name.endsWith(ending) ? name.slice(0, -ending.length) : name) + e);
+    setEnding(e);
+  };
+  const n = name.trim();
+  const full = n.endsWith(ending) ? n : n + ending;
+  const bad = !n || n === ending ? "Give it a name." : n.includes("/") ? "A name can't contain /." : p.taken.includes(full) ? `${full} is already here.` : null;
+  return (
+    <Modal title={`Compress ${p.entry.name}`} subtitle="The archive is made on the server, in this folder." onClose={p.onClose}
+      footer={<><button className="btn" onClick={p.onClose}>Cancel</button><button className="btn primary" disabled={!!bad} onClick={() => p.onSubmit(full)}>Compress</button></>}>
+      <div className="segmented archive-kind" aria-label="Format">
+        <button className={ending === ".tar.gz" ? "on" : ""} onClick={() => pick(".tar.gz")}>.tar.gz</button>
+        <button className={ending === ".zip" ? "on" : ""} onClick={() => pick(".zip")}>.zip</button>
+      </div>
+      <input className="input mono" style={{ marginTop: 10 }} autoFocus aria-label="Archive name" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !bad && p.onSubmit(full)} />
+      <p className="faint" style={{ marginBottom: 0 }}>{bad ?? (ending === ".zip" ? "Needs zip on the server. Only you can read the archive until you change its permissions." : "Only you can read the archive until you change its permissions.")}</p>
+    </Modal>
+  );
+}
+
+function PermissionsDialog(p: { sid: string; entry: FileEntry; onClose: () => void; onDone: () => void }) {
+  const { sid, entry } = p;
+  const wasOwner = String(entry.owner ?? entry.uid ?? ""), wasGroup = String(entry.group ?? entry.gid ?? "");
+  const [mode, setMode] = useState(entry.modeOctal);
+  const [owner, setOwner] = useState(wasOwner);
+  const [group, setGroup] = useState(wasGroup);
+  const [deep, setDeep] = useState(false);
+  const [names, setNames] = useState<{ users: string[]; groups: string[] }>({ users: [], groups: [] });
   const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    // SFTP gives numbers; show the names they stand for, unless the user is already typing.
+    api.listUsers(sid).then((r) => {
+      setNames({ users: r.users.map((u) => u.name), groups: r.groups.map((g) => g.name) });
+      const u = r.users.find((x) => String(x.uid) === wasOwner)?.name;
+      const g = r.groups.find((x) => String(x.gid) === wasGroup)?.name;
+      if (u) setOwner((v) => (v === wasOwner ? u : v));
+      if (g) setGroup((v) => (v === wasGroup ? g : v));
+      setKnown({ owner: u ?? wasOwner, group: g ?? wasGroup });
+    }).catch(() => {});
+  }, []);
+  const [known, setKnown] = useState({ owner: wasOwner, group: wasGroup });
+  const isDir = entry.kind === "dir";
+  const newOwner = owner.trim() !== known.owner && owner.trim() !== wasOwner ? owner.trim() : null;
+  const newGroup = group.trim() !== known.group && group.trim() !== wasGroup ? group.trim() : null;
+  // "Everything inside" with the same names still means: give the contents these too.
+  const o = newOwner ?? (deep ? owner.trim() : null), g = newGroup ?? (deep ? group.trim() : null);
+  const empty = !owner.trim() || !group.trim();
+
+  async function apply() {
+    setBusy(true);
+    setErr(null);
+    try {
+      // Permissions first: after giving a file away, only root could change them.
+      if (mode !== entry.modeOctal) await api.chmod(sid, entry.path, mode);
+      if (o || g) {
+        const r = await withSafetyOverride(async (force) => { await api.chown(sid, entry.path, o, g, isDir && deep, force); return true; }, "the owner wasn't changed");
+        if (!r) return;
+      }
+      p.onDone();
+    } catch (e) {
+      setErr(asApiError(e).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const bits: [string, number][] = [["Read", 4], ["Write", 2], ["Execute", 1]];
   const who: [string, number][] = [["Owner", 6], ["Group", 3], ["Others", 0]];
   return (
     <Modal
-      title={`Permissions for ${p.entry.name}`}
-      subtitle={<span className="mono">{p.entry.owner ?? p.entry.uid}:{p.entry.group ?? p.entry.gid}</span>}
+      title={`Permissions for ${entry.name}`}
       onClose={p.onClose}
-      footer={<><span className="mono left faint">{octal(mode)}</span><button className="btn" onClick={p.onClose}>Cancel</button><button className="btn primary" onClick={() => p.onSubmit(mode).catch((e) => setErr(asApiError(e).message))}>Apply</button></>}
+      footer={<><span className="mono left faint">{octal(mode)}</span><button className="btn" onClick={p.onClose}>Cancel</button><button className="btn primary" disabled={busy || empty} onClick={() => void apply()}>{busy ? "Applying…" : "Apply"}</button></>}
     >
       {err && <div className="alert">{err}</div>}
       <table className="table">
@@ -678,13 +819,20 @@ function ChmodDialog(p: { entry: FileEntry; onClose: () => void; onSubmit: (mode
           ))}
         </tbody>
       </table>
+      <div className="owner-row">
+        <label>Owner<input className="input mono" list="owner-users" value={owner} onChange={(e) => setOwner(e.target.value)} /></label>
+        <label>Group<input className="input mono" list="owner-groups" value={group} onChange={(e) => setGroup(e.target.value)} /></label>
+        <datalist id="owner-users">{names.users.map((n) => <option key={n} value={n} />)}</datalist>
+        <datalist id="owner-groups">{names.groups.map((n) => <option key={n} value={n} />)}</datalist>
+      </div>
+      {isDir && <label className="check owner-deep"><input type="checkbox" checked={deep} onChange={(e) => setDeep(e.target.checked)} /> Owner and group for everything inside too</label>}
     </Modal>
   );
 }
 
 // ---------------------------------------------------------------- editor
 export function EditorPane({ s }: { s: SessionState }) {
-  const { patch, toast } = useStore();
+  const { patch, toast } = useStoreKeys("patch", "toast");
   const monacoTheme = useResolvedTheme() === "light" ? "orbital-light" : "orbital-dark";
   const editorPrefs = useSettings();
   const sid = s.info.id;
@@ -739,7 +887,24 @@ export function EditorPane({ s }: { s: SessionState }) {
   }
   saveRef.current = () => file && save(file);
 
+  // A line to go to (a search result): when the editor opens, or in the one already open.
+  const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
+  const goto = useStore((x) => x.gotoLine);
+  const reveal = () => {
+    const g = useStore.getState().gotoLine, ed = editorRef.current;
+    if (!g || !ed || g.sid !== sid || g.path !== file?.path || !ed.getModel()?.uri.path.endsWith(g.path)) return;
+    useStore.setState({ gotoLine: null });
+    const line = Math.min(g.line, ed.getModel()!.getLineCount());
+    ed.setSelection({ startLineNumber: line, startColumn: 1, endLineNumber: line, endColumn: ed.getModel()!.getLineMaxColumn(line) });
+    ed.revealLineInCenter(line);
+    ed.focus();
+  };
+  useEffect(reveal, [goto, file?.path]);
+
   const onMount: OnMount = (editor, monaco) => {
+    editorRef.current = editor;
+    editor.onDidDispose(() => { if (editorRef.current === editor) editorRef.current = null; });
+    reveal();
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => saveRef.current());
   };
 

@@ -2,11 +2,11 @@ import { ArrowUp, File, Folder, FolderOpen, Link2, PanelRightClose, RefreshCw } 
 import { api, FileEntry } from "../lib/api";
 import { bytes, parentPath, relativeTime } from "../lib/format";
 import { useRemote } from "../lib/remote";
-import { SessionState, useStore } from "../store";
+import { SessionState, useStoreKeys } from "../store";
 
 /** A folder listed beside a tool tab: browse it, open files in the editor below, without leaving the tab. */
 export function FolderPanel({ s, path }: { s: SessionState; path: string }) {
-  const { patch, openFile } = useStore();
+  const { patch, openFile } = useStoreKeys("patch", "openFile");
   const sid = s.info.id;
   const { data, error, loading, reload } = useRemote(() => api.listDir(sid, path), [sid, path]);
   const go = (p: string) => patch(sid, { folderDock: { tab: s.tab, path: p } });

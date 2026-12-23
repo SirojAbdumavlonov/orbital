@@ -4,7 +4,7 @@ import { useState } from "react";
 import { confirm, Modal, Rows, Skeleton } from "../components/ui";
 import { api, asApiError, UfwRule, UfwRuleInput, UfwStatus } from "../lib/api";
 import { useRemote, withSafetyOverride } from "../lib/remote";
-import { SessionState, useStore } from "../store";
+import { SessionState, useStoreKeys } from "../store";
 
 const ACTION_LABEL: Record<UfwRule["action"], string> = { ALLOW: "Allow", LIMIT: "Limit", DENY: "Deny", REJECT: "Reject" };
 
@@ -127,7 +127,7 @@ function RuleDialog({ status, initial, title, onClose, onSave }: { status: UfwSt
 
 /** ufw rules: see, add, change and delete them, and switch the firewall on or off without locking yourself out. */
 export function FirewallView({ s }: { s: SessionState }) {
-  const { toast } = useStore();
+  const { toast } = useStoreKeys("toast");
   const sid = s.info.id;
   const { data: st, setData, error, loading, reload } = useRemote(() => api.ufwStatus(sid), [sid]);
   const [dialog, setDialog] = useState<{ title: string; initial: UfwRuleInput; old?: UfwRule[] } | null>(null);

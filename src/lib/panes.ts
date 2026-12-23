@@ -26,7 +26,3 @@ export const usePanes = create<Panes>((set, get) => ({
     set({ shown: get().shown.filter((x) => x !== tab) });
   },
 }));
-
-/** ⌘\ on macOS, Ctrl+\ elsewhere. */
-export const isPaneKey = (e: KeyboardEvent, mac: boolean) =>
-  e.key === "\\" && !e.altKey && !e.shiftKey && (mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey);

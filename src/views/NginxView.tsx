@@ -7,7 +7,7 @@ import { SiteTestPanel } from "../components/SiteTest";
 import { runJob } from "../lib/jobs";
 import { api, asApiError, BrokenSite, Certificate, NginxConfig, NginxSite } from "../lib/api";
 import { parentPath } from "../lib/format";
-import { SessionState, useStore } from "../store";
+import { SessionState, useStore, useStoreKeys } from "../store";
 import { useKept } from "../lib/kept";
 import { RoutesPanel } from "../components/NginxRoutes";
 import { BrokenSitesFix } from "../components/BrokenSites";
@@ -26,7 +26,7 @@ function serves(x: NginxSite): string {
 
 /** nginx as it is actually configured: every site, where it points, and the files behind it. */
 export function NginxView({ s }: { s: SessionState }) {
-  const { toast, openFile, showFolder, openTool, patch, setNewWebsite } = useStore();
+  const { toast, openFile, showFolder, openTool, patch, setNewWebsite } = useStoreKeys("toast", "openFile", "showFolder", "openTool", "patch", "setNewWebsite");
   const websiteRev = useStore((x) => x.websiteRev);
   const hasCertbot = !!s.tools?.some((t) => t.id === "certbot");
   const sid = s.info.id;

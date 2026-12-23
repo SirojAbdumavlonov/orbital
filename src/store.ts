@@ -8,10 +8,13 @@ import { tr } from "./i18n/translate";
 import { useSettings } from "./lib/settings";
 import { lastFolder, startFolder } from "./lib/startFolder";
 import { create } from "zustand";
-import { api, asApiError, ApiError, ConnectOpts, DetectedTool, Metrics, Profile, SessionInfo, Validator , setNotConnectedHandler, setReconnector } from "./lib/api";
+import { useShallow } from "zustand/react/shallow";
+import { api, asApiError, ApiError, ConnectOpts, DetectedTool, Profile, SessionInfo, Validator , noteReplaced, setNotConnectedHandler, setReconnector } from "./lib/api";
 import { usePanes } from "./lib/panes";
 import { movePage } from "./lib/pageMotion";
 import { forgetKept, restoreKept, takeKept } from "./lib/kept";
+import { forgetMetrics, moveMetrics } from "./lib/liveMetrics";
+import { sameMachine } from "./lib/sameMachine";
 import { forgetVisits, noteVisit, tabAfterClose, visitsOf } from "./lib/tabHistory";
 
 /** Built-in tabs, plus one `tool:<id>` tab per piece of detected software the user opened. */
@@ -45,6 +48,8 @@ export interface TermTab {
 }
 
 export interface SessionState {
+  /** Names this server's pages on screen. A reconnect changes the session id but not this, so its terminals stay as they are. */
+  uiKey: string;
   /** Shown in this window but opened by another one (same connection): closing it here leaves it connected. */
   attached?: boolean;
   info: SessionInfo;
@@ -57,7 +62,6 @@ export interface SessionState {
   activeTerminal: string | null;
   /** Which terminals are on screen together and where (dragged into place); null shows only the active one. */
   termLayout?: Layout | null;
-  metrics: Metrics[]; // rolling history, newest last
   lost: boolean;
   /** Software found on the server; null until the first detection finishes. */
   tools: DetectedTool[] | null;
@@ -133,6 +137,8 @@ interface State {
   newWebsiteRoot: string | null;
   /** Session whose Files tab should open "Send to server" (from ⌘K). */
   sendRequest: string | null;
+  /** A line for the editor to go to, once it shows that file (search results). */
+  gotoLine: { sid: string; path: string; line: number } | null;
   /** Bumped when a website was created, so the nginx view reads its config again. */
   websiteRev: number;
 
@@ -160,12 +166,12 @@ interface State {
   /** Open a shell. `asRoot` defaults to the "terminals as root" setting when this server has sudo. */
   openTerminal(sessionId: string, cwd?: string | null, asRoot?: boolean, launch?: TermLaunch, startCmd?: string, background?: boolean): void;
   closeTerminal(sessionId: string, key: string): void;
-  pushMetrics(sessionId: string, m: Metrics): void;
   detectTools(sessionId: string): Promise<void>;
   openTool(sessionId: string, toolId: string): void;
   closeTool(sessionId: string, toolId: string): void;
   /** Open a remote file in the editor: beside a tool tab when opened from one, otherwise in Files. */
-  openFile(sessionId: string, path: string): Promise<void>;
+  /** `line`: scrolled to and selected once the editor shows the file. */
+  openFile(sessionId: string, path: string, line?: number): Promise<void>;
   /** Show a remote folder: beside a tool tab when called from one, otherwise in Files. */
   showFolder(sessionId: string, path: string): void;
   setPrompt(p: Prompt | null): void;
@@ -214,6 +220,7 @@ export const useStore = create<State>((set, get) => ({
   newWebsitePort: null,
   newWebsiteRoot: null,
   sendRequest: null,
+  gotoLine: null,
   websiteRev: 0,
   navBack: [],
   navFwd: [],
@@ -250,21 +257,13 @@ export const useStore = create<State>((set, get) => ({
   async reconnect(sessionId) {
     const s = get().sessions[sessionId];
     if (!s) return null;
-    const { tab, cwd, toolTabs } = s;
+    const uiKey = s.uiKey;
+    // The old connection counts as lost, so connecting makes a new one, which takes its place.
     set({ reconnectAsk: null });
-    // Connect first (the old one counts as lost, so a new one is made), then let the old go:
-    // views and dialogs follow the server instead of closing in between.
     get().patch(sessionId, { lost: true });
     await get().connect(s.profile.id);
-    const fresh = Object.values(get().sessions).find((x) => x.profile.id === s.profile.id && !x.lost && x.info.id !== sessionId);
-    if (!fresh) return null;
-    const kept = takeKept(`${sessionId}:`);
-    if (get().newWebsite === sessionId) set({ newWebsite: fresh.info.id });
-    await get().disconnect(sessionId);
-    restoreKept(`${fresh.info.id}:`, kept);
-    get().patch(fresh.info.id, { tab: tab === "terminal" ? "files" : tab, cwd, toolTabs });
-    set({ active: fresh.info.id, globalView: null });
-    return fresh.info.id;
+    const fresh = Object.values(get().sessions).find((x) => x.uiKey === uiKey && !x.lost);
+    return fresh?.info.id ?? null;
   },
 
   async restoreSessions(places, activeProfileId) {
@@ -302,50 +301,14 @@ export const useStore = create<State>((set, get) => ({
     return skipped;
   },
 
-  async quietReconnect(sessionId) {
-    const old = get().sessions[sessionId];
-    if (!old) return null;
-    let info: SessionInfo | null = null;
-    for (const wait of QUIET_RETRY_MS) {
-      if (wait) await new Promise((r) => setTimeout(r, wait));
-      if (!get().sessions[sessionId]) return null; // closed meanwhile
-      try {
-        info = await api.connect(old.profile.id);
-        break;
-      } catch (e) {
-        // Something only the user can answer (a changed host key, a password): stop, and let the prompt ask.
-        if (NEEDS_USER.includes(asApiError(e).kind)) return null;
-      }
+  quietReconnect(sessionId) {
+    // One at a time per server: a failed call and the network coming back may both ask.
+    let job = quiet.get(sessionId);
+    if (!job) {
+      job = reconnectQuietly(sessionId).finally(() => quiet.delete(sessionId));
+      quiet.set(sessionId, job);
     }
-    if (!info) return null;
-    const fresh = info;
-    // The new connection takes the old one's place: same tab, folder, open files (with unsaved edits),
-    // tool tabs and selections; only terminals, which ended with the connection, are gone.
-    const kept = takeKept(`${sessionId}:`);
-    set((st) => {
-      const cur = st.sessions[sessionId] ?? old;
-      const sessions = { ...st.sessions };
-      delete sessions[sessionId];
-      sessions[fresh.id] = {
-        ...cur,
-        info: fresh,
-        profile: st.profiles.find((p) => p.id === cur.profile.id) ?? cur.profile,
-        lost: false,
-        terminals: [],
-        activeTerminal: null,
-        tab: cur.tab === "terminal" ? "files" : cur.tab,
-      };
-      return {
-        sessions,
-        order: st.order.map((id) => (id === sessionId ? fresh.id : id)),
-        active: st.active === sessionId ? fresh.id : st.active,
-        newWebsite: st.newWebsite === sessionId ? fresh.id : st.newWebsite,
-        reconnectAsk: st.reconnectAsk === sessionId ? null : st.reconnectAsk,
-      };
-    });
-    restoreKept(`${fresh.id}:`, kept);
-    void api.disconnect(sessionId).catch(() => {});
-    return fresh.id;
+    return job;
   },
 
   profileSaved(before, after, secretsChanged) {
@@ -386,6 +349,22 @@ export const useStore = create<State>((set, get) => ({
     set((s) => ({ connecting: { ...s.connecting, [profileId]: true } }));
     try {
       const info = await api.connect(profileId, opts);
+      // It reconnected by itself while this one was being made: one connection is enough.
+      const already = !existing && Object.values(get().sessions).find((x) => x.profile.id === profileId && !x.lost);
+      if (already) {
+        if (already.info.id !== info.id) void api.disconnect(info.id).catch(() => {});
+        set((s) => ({ ...(s.wsShown ? {} : { active: already.info.id, globalView: null }), prompt: null }));
+        return;
+      }
+      // A lost connection to this server is still here: the new one takes its place.
+      const dead = Object.values(get().sessions).find((x) => x.profile.id === profileId && x.lost);
+      if (dead) {
+        takeOver(dead.info.id, info);
+        set((s) => ({ ...(s.wsShown ? {} : { active: info.id, globalView: null }), prompt: null }));
+        get().loadProfiles();
+        if (info.protocol === "sftp") get().detectTools(info.id);
+        return;
+      }
       const session = newSession(info, profile);
       // Connecting from a workspace (its servers open together) leaves you in it.
       set((s) => ({
@@ -426,6 +405,7 @@ export const useStore = create<State>((set, get) => ({
     // A server another window opened stays connected there; this window just stops showing it.
     if (!get().sessions[sessionId]?.attached) await api.disconnect(sessionId).catch(() => {});
     forgetKept(`${sessionId}:`);
+    forgetMetrics(sessionId);
     set((s) => {
       const sessions = { ...s.sessions };
       delete sessions[sessionId];
@@ -483,10 +463,6 @@ export const useStore = create<State>((set, get) => ({
     });
   },
 
-  pushMetrics(sessionId, m) {
-    get().patch(sessionId, (s) => ({ metrics: [...s.metrics.slice(-89), m] }));
-  },
-
   async detectTools(sessionId) {
     try {
       // Docker's version too: software installed since connecting (from "+") works without reconnecting.
@@ -524,11 +500,12 @@ export const useStore = create<State>((set, get) => ({
     });
   },
 
-  async openFile(sessionId, path) {
+  async openFile(sessionId, path, line) {
     // Opening a file shows the editor again if it was hidden.
     usePanes.getState().show("files");
     const s = get().sessions[sessionId];
     if (!s) return;
+    set({ gotoLine: line ? { sid: sessionId, path, line } : null });
     // From a tool tab (nginx, sshd, …) the editor opens beside it, so the user stays there.
     const show = (cur: SessionState): Partial<SessionState> => (cur.tab.startsWith("tool:") ? { editorDock: cur.tab } : { tab: "files" });
     if (s.files.some((f) => f.path === path)) {
@@ -542,6 +519,7 @@ export const useStore = create<State>((set, get) => ({
       const file: OpenFile = { path: fc.path, content: fc.content, original: fc.content, mtime: fc.mtime, writable: fc.writable, validator };
       get().patch(sessionId, (cur) => ({ files: [...cur.files, file], activeFile: file.path, ...show(cur) }));
     } catch (err) {
+      set({ gotoLine: null });
       get().toast({ kind: "error", title: `Can't open ${path.split("/").pop()}`, body: asApiError(err).message });
     }
   },
@@ -602,6 +580,83 @@ setNotConnectedHandler((sid) => {
   if (s && !s.lost) useStore.getState().patch(sid, { lost: true });
 });
 
+/** Quiet reconnects under way, by the session they replace. */
+const quiet = new Map<string, Promise<string | null>>();
+
+async function reconnectQuietly(sessionId: string): Promise<string | null> {
+  const profileId = useStore.getState().sessions[sessionId]?.profile.id;
+  if (!profileId) return null;
+  for (const wait of QUIET_RETRY_MS) {
+    if (wait) await new Promise((r) => setTimeout(r, wait));
+    if (!useStore.getState().sessions[sessionId]) return null; // closed or replaced meanwhile
+    try {
+      const info = await api.connect(profileId);
+      if (!useStore.getState().sessions[sessionId]) {
+        void api.disconnect(info.id).catch(() => {});
+        return null;
+      }
+      takeOver(sessionId, info);
+      return info.id;
+    } catch (e) {
+      // Something only the user can answer (a changed host key, a password): stop, and let the prompt ask.
+      if (NEEDS_USER.includes(asApiError(e).kind)) return null;
+    }
+  }
+  return null;
+}
+
+/**
+ * A new connection takes a lost one's place: same tab, folder, open files (with unsaved
+ * edits), tool tabs, selections and graphs. Its terminals keep what they showed and start
+ * a new shell (a tmux one picks its session up again). If the server's address was changed
+ * in between it may be another machine, so files and terminals are not carried over.
+ */
+function takeOver(oldId: string, info: SessionInfo) {
+  const kept = takeKept(`${oldId}:`);
+  // Before the old id starts to mean the new session, or this would close the new one.
+  // (One that another window made stays open there.)
+  if (!useStore.getState().sessions[oldId]?.attached) void api.disconnect(oldId).catch(() => {});
+  noteReplaced(oldId, info.id);
+  useStore.setState((st) => {
+    const cur = st.sessions[oldId];
+    if (!cur) return {};
+    const same = sameMachine(cur.info, info);
+    if (same) moveMetrics(oldId, info.id);
+    else forgetMetrics(oldId);
+    const { [oldId]: _, ...sessions } = st.sessions;
+    sessions[info.id] = {
+      ...cur,
+      info,
+      profile: st.profiles.find((p) => p.id === cur.profile.id) ?? cur.profile,
+      lost: false,
+      stale: false,
+      // This window made the new connection, even if another one had made the old.
+      attached: false,
+      ...(same ? {} : { cwd: info.home, files: [], activeFile: null, terminals: [], activeTerminal: null, termLayout: null, folderDock: null, editorDock: null }),
+    };
+    return {
+      sessions,
+      order: st.order.map((id) => (id === oldId ? info.id : id)),
+      active: st.active === oldId ? info.id : st.active,
+      newWebsite: st.newWebsite === oldId ? info.id : st.newWebsite,
+      reconnectAsk: st.reconnectAsk === oldId ? null : st.reconnectAsk,
+      navBack: st.navBack.map((l) => movedLoc(l, oldId, info.id)),
+      navFwd: st.navFwd.map((l) => movedLoc(l, oldId, info.id)),
+    };
+  });
+  restoreKept(`${info.id}:`, kept);
+}
+
+const movedLoc = (l: Loc, from: string, to: string): Loc => (l && "sid" in l && l.sid === from ? { ...l, sid: to } : l);
+
+// The network is back (or the computer woke up): servers that were lost meanwhile reconnect by themselves.
+if (typeof window !== "undefined") {
+  window.addEventListener("online", () => {
+    const st = useStore.getState();
+    for (const s of Object.values(st.sessions)) if (s.lost && !st.connecting[s.profile.id]) void st.quietReconnect(s.info.id);
+  });
+}
+
 /** Tries for a quiet reconnect: at once, then after 3 and 10 seconds (a Mac waking up may need a moment for its network). */
 const QUIET_RETRY_MS = [0, 3000, 10000];
 /** Connection answers that need the user, so a quiet reconnect stops and the Reconnect prompt asks. */
@@ -611,6 +666,7 @@ const NEEDS_USER = ["UnknownHostKey", "HostKeyMismatch", "CredentialsRequired", 
 function newSession(info: SessionInfo, profile: Profile): SessionState {
   const st = useSettings.getState();
   return {
+    uiKey: info.id,
     info,
     profile,
     // Only SSH servers have a Monitor and a Terminal; file-only connections open on Files.
@@ -620,7 +676,6 @@ function newSession(info: SessionInfo, profile: Profile): SessionState {
     activeFile: null,
     terminals: [],
     activeTerminal: null,
-    metrics: [],
     lost: false,
     tools: null,
     // First visit: Docker opens by itself when the server has it, as before.
@@ -734,6 +789,10 @@ function handleConnectError(profileId: string, e: ApiError, opts?: ConnectOpts) 
       setPrompt({ type: "failed", profileId, forProfileId: e.data?.profileId ?? profileId, error: e });
   }
 }
+
+/** Several values at once: redraws only when one of these changes (`useStore()` alone redraws on every change anywhere). */
+export const useStoreKeys = <K extends keyof State>(...keys: K[]): Pick<State, K> =>
+  useStore(useShallow((s) => Object.fromEntries(keys.map((k) => [k, s[k]])) as Pick<State, K>));
 
 export const useActiveSession = () => useStore((s) => (s.active ? s.sessions[s.active] : undefined));
 

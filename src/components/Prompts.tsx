@@ -1,13 +1,13 @@
 import { ShieldAlert, ShieldQuestion } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
-import { useStore } from "../store";
+import { useStoreKeys } from "../store";
 import { ConnectProblem, connectProblem } from "./ConnectProblem";
 import { Modal } from "./ui";
 
 /** Host-key trust, host-key mismatch and credential prompts — Cyberduck-style connection security. */
 export function Prompts() {
-  const { prompt, setPrompt, setEditing, connect, profiles, toast } = useStore();
+  const { prompt, setPrompt, setEditing, connect, profiles, toast } = useStoreKeys("prompt", "setPrompt", "setEditing", "connect", "profiles", "toast");
   const [secret, setSecret] = useState("");
   const [remember, setRemember] = useState(true);
   useEffect(() => setSecret(""), [prompt]);

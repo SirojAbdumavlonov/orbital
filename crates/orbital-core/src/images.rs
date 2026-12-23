@@ -290,7 +290,8 @@ pub fn action_args(a: &ImageAction) -> Result<String> {
         }
         ImageAction::PruneDangling => "image prune -f 2>&1".into(),
         ImageAction::PruneUnused => "image prune -a -f 2>&1".into(),
-        ImageAction::PruneBuildCache => "builder prune -f 2>&1".into(),
+        // -a: without it Docker keeps every layer an image still refers to, most of the cache.
+        ImageAction::PruneBuildCache => "builder prune -a -f 2>&1".into(),
         ImageAction::RemoveNetwork { name } => {
             if ["bridge", "host", "none"].contains(&name.as_str()) {
                 return Err(Error::InvalidInput(format!("{name} comes with Docker and can't be removed")));
@@ -314,15 +315,88 @@ pub fn describe(a: &ImageAction) -> (&'static str, String) {
     }
 }
 
+/// What one "Prune" removes. Volumes are not on the list on purpose: they hold data.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PruneChoice {
+    /// Stopped containers (exited, created, dead).
+    pub containers: bool,
+    pub images: PruneImages,
+    /// Custom networks no container is attached to.
+    pub networks: bool,
+    pub build_cache: bool,
+    /// Only what is at least this old; None for everything.
+    pub older_hours: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum PruneImages {
+    #[default]
+    None,
+    /// Without a name, left over from rebuilds.
+    Untagged,
+    /// Every image no container uses.
+    Unused,
+}
+
+/// One command of a prune: what to call it, its audit action, and the arguments for `docker …`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct PruneStep {
+    pub what: &'static str,
+    pub action: &'static str,
+    pub args: String,
+}
+
+/// The commands for a choice, containers first: what only they used can then go too.
+pub fn prune_steps(c: &PruneChoice) -> Result<Vec<PruneStep>> {
+    let age = match c.older_hours {
+        None => String::new(),
+        // A year is plenty; the number is ours, never text from the user.
+        Some(h @ 1..=8760) => format!(" --filter until={h}h"),
+        Some(_) => return Err(Error::InvalidInput("choose an age between an hour and a year".into())),
+    };
+    let mut steps = Vec::new();
+    let mut add = |what, action, cmd: &str| {
+        steps.push(PruneStep {
+            what,
+            action,
+            args: format!("{cmd} -f{age} 2>&1"),
+        })
+    };
+    if c.containers {
+        add("stopped containers", "docker.container.prune", "container prune");
+    }
+    match c.images {
+        PruneImages::None => {}
+        PruneImages::Untagged => add("untagged images", "docker.image.prune", "image prune"),
+        PruneImages::Unused => add("unused images", "docker.image.prune", "image prune -a"),
+    }
+    if c.networks {
+        add("unused networks", "docker.network.prune", "network prune");
+    }
+    if c.build_cache {
+        add("build cache", "docker.builder.prune", "builder prune -a");
+    }
+    if steps.is_empty() {
+        return Err(Error::InvalidInput("choose something to remove".into()));
+    }
+    Ok(steps)
+}
+
 /// `docker volume rm`; the caller checks first that nothing uses it.
 pub fn volume_rm_args(name: &str) -> Result<String> {
     Ok(format!("volume rm -- {} 2>&1", quote(validate_volume(name)?)))
 }
 
-/// "Total reclaimed space: 1.2GB" from a prune, in bytes.
+/// "Total reclaimed space: 1.2GB" from a prune ("Total: 1.2GB" from newer `builder prune`), in bytes.
 pub fn reclaimed(out: &str) -> Option<u64> {
     out.lines()
-        .find_map(|l| l.trim().strip_prefix("Total reclaimed space:"))
+        .rev()
+        .find_map(|l| {
+            let l = l.trim();
+            l.strip_prefix("Total reclaimed space:").or_else(|| l.strip_prefix("Total:"))
+        })
         .map(human_bytes)
 }
 
@@ -411,6 +485,10 @@ Build Cache|512.5MB
             reclaimed("Deleted Images:\nuntagged: x\n\nTotal reclaimed space: 1.2GB\n"),
             Some(1_200_000_000)
         );
+        assert_eq!(
+            reclaimed("ID  RECLAIMABLE  SIZE\nab1 true 3MB\nTotal:\t512.5MB\n"),
+            Some(512_500_000)
+        );
     }
 
     #[test]
@@ -436,6 +514,39 @@ Build Cache|512.5MB
         );
         assert!(action_args(&ImageAction::RemoveNetwork { name: "bridge".into() }).is_err());
         assert!(action_args(&ImageAction::RemoveNetwork { name: "x;id".into() }).is_err());
+    }
+
+    #[test]
+    fn prune_runs_only_what_was_chosen_and_never_volumes() {
+        let all = PruneChoice {
+            containers: true,
+            images: PruneImages::Unused,
+            networks: true,
+            build_cache: true,
+            older_hours: Some(168),
+        };
+        let args: Vec<String> = prune_steps(&all).unwrap().into_iter().map(|s| s.args).collect();
+        assert_eq!(
+            args,
+            [
+                "container prune -f --filter until=168h 2>&1",
+                "image prune -a -f --filter until=168h 2>&1",
+                "network prune -f --filter until=168h 2>&1",
+                "builder prune -a -f --filter until=168h 2>&1",
+            ]
+        );
+        assert!(args.iter().all(|a| !a.contains("volume")));
+        let one = PruneChoice {
+            images: PruneImages::Untagged,
+            ..Default::default()
+        };
+        assert_eq!(prune_steps(&one).unwrap()[0].args, "image prune -f 2>&1");
+        assert!(prune_steps(&PruneChoice::default()).is_err());
+        assert!(prune_steps(&PruneChoice {
+            older_hours: Some(0),
+            ..all
+        })
+        .is_err());
     }
 
     #[cfg(unix)]

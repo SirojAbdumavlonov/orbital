@@ -3,14 +3,14 @@ import { BlockDevice, api, DiskReport } from "../lib/api";
 import { bytes } from "../lib/format";
 import { useRemote } from "../lib/remote";
 import { Bar, Skeleton } from "../components/ui";
-import { SessionState, useStore } from "../store";
+import { SessionState, useStoreKeys } from "../store";
 
 const pct = (a: number, b: number) => (b > 0 ? Math.round((a / b) * 100) : 0);
 
 /** Disks: devices and partitions, filesystems with space and inodes, fstab, SMART health. */
 export function DisksView({ s }: { s: SessionState }) {
   const sid = s.info.id;
-  const { openFile } = useStore();
+  const { openFile } = useStoreKeys("openFile");
   const { data: r, error, loading, reload } = useRemote<DiskReport>(() => api.diskReport(sid), [sid]);
   const disks = (r?.devices ?? []).filter((d) => !d.parent && d.kind !== "loop");
   const children = (name: string): BlockDevice[] => (r?.devices ?? []).filter((d) => d.parent === name);

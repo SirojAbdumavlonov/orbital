@@ -52,6 +52,8 @@ export interface Settings {
   terminalPopup: boolean;
   /** Programs on the server may copy to this computer's clipboard (OSC 52). */
   terminalOsc52: boolean;
+  /** A command that ran at least this many seconds says when it finishes, if its terminal is out of view; 0 = never. */
+  terminalAlertSecs: number;
   /** Draw typed keys at once instead of waiting for the server's echo (local echo). */
   terminalLocalEcho: boolean;
   /** New terminals run in tmux, so they survive disconnects and can be reattached. */
@@ -141,6 +143,7 @@ const DEFAULTS: Settings = {
   terminalSuggestions: true,
   terminalPopup: true,
   terminalOsc52: true,
+  terminalAlertSecs: 30,
   terminalLocalEcho: true,
   terminalTmux: false,
   restoreSession: true,
@@ -198,6 +201,7 @@ const CHOICES: Partial<Record<keyof Settings, readonly unknown[]>> = {
   refreshSecs: [1, 2, 5, 10, 30],
   autoLockMinutes: [0, 5, 10, 15, 30, 60],
   terminalScrollback: [1000, 5000, 10000, 50000],
+  terminalAlertSecs: [0, 10, 30, 60, 300],
   editorTabSize: [2, 4, 8],
   jobDays: [1, 3, 7],
   statsHours: [1, 3, 6, 12],

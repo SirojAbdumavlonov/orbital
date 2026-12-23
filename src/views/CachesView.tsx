@@ -7,7 +7,7 @@ import { api, asApiError, MemcachedInfo, RedisSettings } from "../lib/api";
 import { bytes, duration } from "../lib/format";
 import { useKept } from "../lib/kept";
 import { useRemote } from "../lib/remote";
-import { SessionState, useStore } from "../store";
+import { SessionState, useStore, useStoreKeys } from "../store";
 import { RedisBody } from "./DatabaseView";
 import { ToolView } from "./ToolView";
 
@@ -84,7 +84,7 @@ const REDIS_NOTES: Record<string, string> = {
 };
 
 function ConfigFile({ s, path }: { s: SessionState; path: string | null }) {
-  const { openFile, showFolder } = useStore();
+  const { openFile, showFolder } = useStoreKeys("openFile", "showFolder");
   if (!path) return null;
   const folder = path.replace(/\/[^/]*$/, "") || "/";
   return (

@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { confirm, Modal, Skeleton } from "../components/ui";
 import { api, asApiError, HardenState, SshdCheck } from "../lib/api";
 import { useRemote, withSafetyOverride } from "../lib/remote";
-import { SessionState, useStore } from "../store";
+import { SessionState, useStore, useStoreKeys } from "../store";
 import { useKept } from "../lib/kept";
 
 const ICON = { bad: XCircle, warn: AlertTriangle, ok: CheckCircle2, info: Info };
@@ -80,7 +80,7 @@ function HardenDialog({ s, checks, state, onClose, onDone }: { s: SessionState; 
 
 /** The SSH server's real settings, checked against hardening advice, and who is logged in. */
 export function SshdView({ s }: { s: SessionState }) {
-  const { toast, openFile } = useStore();
+  const { toast, openFile } = useStoreKeys("toast", "openFile");
   const sid = s.info.id;
   const unit = s.tools?.find((t) => t.id === "sshd")?.unit ?? null;
   const { data: r, error, loading, reload } = useRemote(() => api.sshdReport(sid), [sid]);

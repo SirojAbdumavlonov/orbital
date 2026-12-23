@@ -1,14 +1,15 @@
+import { lastMetrics } from "../lib/liveMetrics";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { Copy, Download, FileText } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, asApiError, SystemInfo } from "../lib/api";
 import { COLUMNS, FleetRow, fleetRow, toCsv, toMarkdown } from "../lib/fleetReport";
-import { SessionState, useStore } from "../store";
+import { SessionState, useStoreKeys } from "../store";
 import { Modal, Skeleton } from "./ui";
 
 /** Every saved server in one table (OS, size, disk, updates, restart needed), to save as CSV or Markdown. */
 export function FleetReportDialog({ onClose }: { onClose: () => void }) {
-  const { profiles, sessions, toast } = useStore();
+  const { profiles, sessions, toast } = useStoreKeys("profiles", "sessions", "toast");
   const [rows, setRows] = useState<FleetRow[] | null>(null);
   // Servers left out of the report (by name + address), remembered between openings.
   const [left, setLeft] = useState<Set<string>>(() => {
@@ -34,7 +35,7 @@ export function FleetReportDialog({ onClose }: { onClose: () => void }) {
         const s = live[p.id];
         let info: SystemInfo | null = null;
         if (s && (p.protocol ?? "sftp") === "sftp") info = await api.systemInfo(s.info.id).catch(() => null);
-        return fleetRow({ name: p.name, address: `${p.username}@${p.host}${p.port !== 22 ? `:${p.port}` : ""}`, group: p.groupName ?? "", info, metrics: s?.metrics[s.metrics.length - 1] ?? null });
+        return fleetRow({ name: p.name, address: `${p.username}@${p.host}${p.port !== 22 ? `:${p.port}` : ""}`, group: p.groupName ?? "", info, metrics: lastMetrics(s?.info.id) ?? null });
       }),
     ).then((r) => setRows(r.sort((a, b) => Number(b.connected) - Number(a.connected) || a.name.localeCompare(b.name))));
   }, []);

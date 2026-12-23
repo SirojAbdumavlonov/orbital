@@ -1,3 +1,4 @@
+import { lastMetrics } from "../lib/liveMetrics";
 import { AlertTriangle, CheckCircle2, RefreshCw, XCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
@@ -22,8 +23,7 @@ export function CheckupView({ s }: { s: SessionState }) {
       has("certbot") ? ok(api.certbotStatus(sid)) : Promise.resolve(null),
       s.info.dockerVersion ? ok(api.listContainers(sid)) : Promise.resolve(null),
     ]);
-    const all = useStore.getState().sessions[sid]?.metrics ?? [];
-    const metrics = all[all.length - 1] ?? null;
+    const metrics = lastMetrics(sid) ?? null;
     setFound(checkup({ info, metrics, sshd, ufw, certs, containers }));
     setAt(Date.now());
     setBusy(false);

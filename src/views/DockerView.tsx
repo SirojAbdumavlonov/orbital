@@ -1,13 +1,15 @@
+import { DockerPrune } from "../components/DockerPrune";
 import { Why } from "../components/Why";
 import { DockerSecurity } from "./DockerSecurity";
 import { PaneClose } from "../components/PaneClose";
-import { AlertTriangle, Gauge, Truck, Cable, SquareTerminal, ArrowDownWideNarrow, ArrowUpNarrowWide, Braces, Download, FileCode2, Pause, Pencil, Play, RefreshCw, RotateCw, ScrollText, Search, Square, Trash2, Upload } from "lucide-react";
+import { AlertTriangle, CircleArrowUp, Gauge, Truck, Cable, SquareTerminal, ArrowDownWideNarrow, ArrowUpNarrowWide, Braces, Download, FileCode2, Pause, Pencil, Play, RefreshCw, RotateCw, ScrollText, Search, Square, Trash2, Upload, Eraser } from "lucide-react";
+import { isOutdated, updateOf, updateSummary } from "../lib/imageUpdates";
 import { ReactNode, useEffect, useMemo, useState } from "react";
 import { DockerImages } from "./DockerImages";
 import { ContainerLimitsDialog } from "../components/ContainerLimitsDialog";
 import { confirm, StateDot, DrawerClose, Skeleton } from "../components/ui";
 import { Modal } from "../components/ui";
-import { api, asApiError, ComposeAction, ComposeTarget, Container, ContainerAction, ContainerStats, ExecOutput } from "../lib/api";
+import { api, asApiError, ImageUpdate, ComposeAction, ComposeTarget, Container, ContainerAction, ContainerStats, ExecOutput } from "../lib/api";
 import { crashFacts, explain } from "../lib/containerCrash";
 import { publishedPorts } from "../lib/ports";
 import { forward } from "./TunnelsView";
@@ -16,7 +18,7 @@ import { JobProgress } from "../components/JobProgress";
 import { VSplit } from "../components/VSplit";
 import { rangeIso, useLogPane } from "../components/LogPane";
 import { MoveContainerDialog } from "./MoveContainer";
-import { SessionState, useStore } from "../store";
+import { SessionState, useStore, useStoreKeys } from "../store";
 import { useKept } from "../lib/kept";
 import { useVisibleInterval } from "../lib/polling";
 
@@ -37,7 +39,7 @@ function composeOf(inspect: any): ComposeTarget | null {
 }
 
 function ComposePane({ s, inspect }: { s: SessionState; inspect: any }) {
-  const { openFile } = useStore();
+  const { openFile } = useStoreKeys("openFile");
   const sid = s.info.id;
   const job = useRunningJob(`compose:${sid}`);
   const target = composeOf(inspect);
@@ -139,6 +141,24 @@ function ContainersView({ s, modeSwitch }: { s: SessionState; modeSwitch: ReactN
   const [busy, setBusy] = useState(false);
   // Kept too, so the Move dialog survives connecting the target (which switches servers for a moment).
   const [movingId, setMovingId] = useKept<string | null>(`${s.info.id}:docker:moving`, null);
+  const [pruning, setPruning] = useState(false);
+  // Kept while the server is connected: asking the registries again costs them and the user time.
+  const [updates, setUpdates] = useKept<ImageUpdate[] | null>(`${s.info.id}:docker:updates`, null);
+  const [checking, setChecking] = useState(false);
+  const [updating, setUpdating] = useState(false);
+  const toast = useStore((x) => x.toast);
+  async function checkUpdates(quiet = false) {
+    setChecking(true);
+    try {
+      const r = await api.imageUpdates(sid);
+      setUpdates(r);
+      if (!quiet) toast({ kind: r.some(isOutdated) ? "info" : "success", title: updateSummary(r) });
+    } catch (e) {
+      if (!quiet) toast({ kind: "error", title: "Couldn't check for newer images", body: asApiError(e).message });
+    } finally {
+      setChecking(false);
+    }
+  }
   const [limitsFor, setLimitsFor] = useState<Container | null>(null);
 
   const load = async () => {
@@ -214,6 +234,43 @@ function ContainersView({ s, modeSwitch }: { s: SessionState; modeSwitch: ReactN
   }, [list, stats, q, stateFilter, sortKey, desc]);
   const counts = { running: list.filter((c) => c.state === "running").length, stopped: list.filter(isStopped).length, paused: list.filter((c) => c.state === "paused").length };
 
+  const curUpdate = cur ? updateOf(cur, updates) : null;
+  /** Download the newer image and recreate this service with it. */
+  async function updateService() {
+    const target = composeOf(inspect);
+    if (!cur || !target?.service) return;
+    const ok = await confirm({
+      title: `Update ${target.service}?`,
+      body: <>Downloads the newest <span className="mono">{cur.image}</span> and recreates the container with it. It is briefly unavailable, and anything written only inside it is lost; volumes are kept. Services it depends on are recreated too if their settings changed.</>,
+      confirmLabel: "Update",
+    });
+    if (!ok) return;
+    setUpdating(true);
+    try {
+      for (const action of ["pull", "up"] as const) {
+        const last = action === "up";
+        const o = await runJob((p) => api.composeAction(sid, target, action, p), {
+          key: `container:${sid}`,
+          title: last ? `Recreating ${target.service}` : `Downloading ${cur.image}`,
+          sid,
+          quietHere: !last,
+          done: (r) => (r.exitCode === 0 ? (last ? `Updated ${target.service}` : "Downloaded") : { failed: r.stderr.trim().split("\n").pop() || "Compose reported an error" }),
+        });
+        if (o.exitCode !== 0) return;
+      }
+      // Recreated under a new id: find it again by name.
+      const now = await api.listContainers(sid);
+      setList(now);
+      setSel(now.find((c) => c.names === cur.names)?.id ?? null);
+      void checkUpdates(true);
+    } catch {
+      // The job reports the error.
+    } finally {
+      setUpdating(false);
+      load();
+    }
+  }
+
   async function act(action: ContainerAction) {
     if (!cur) return;
     const destructive = action === "remove" || action === "forceRemove" || action === "stop";
@@ -266,8 +323,11 @@ function ContainersView({ s, modeSwitch }: { s: SessionState; modeSwitch: ReactN
         <button className="icon-btn" aria-label={desc ? "Descending; switch to ascending" : "Ascending; switch to descending"} title={desc ? "Descending" : "Ascending"} onClick={() => setDesc(!desc)}>
           {desc ? <ArrowDownWideNarrow size={15} /> : <ArrowUpNarrowWide size={15} />}
         </button>
+        <button className="btn" disabled={checking || list.length === 0} title="Asks each image's registry whether its tag has a newer version. Nothing is downloaded." onClick={() => void checkUpdates()}><CircleArrowUp size={13} /> {checking ? "Checking…" : "Check for updates"}</button>
+        <button className="btn" title="Remove stopped containers, unused images, networks and build cache in one go" onClick={() => setPruning(true)}><Eraser size={13} /> Prune…</button>
         <button className="icon-btn" aria-label="Refresh" onClick={load}><RefreshCw size={14} className={loading ? "spin" : ""} /></button>
       </div>
+      {pruning && <DockerPrune s={s} onClose={() => setPruning(false)} onDone={() => void load()} />}
       {error && <div className="alert" style={{ margin: 12 }}>{error}<Why service="docker" text={error} /></div>}
       <div className="split">
         <div className="scroll">
@@ -280,7 +340,7 @@ function ContainersView({ s, modeSwitch }: { s: SessionState; modeSwitch: ReactN
                   const st = statOf(c);
                   return (
                     <tr key={c.id} className={`click ${sel === c.id ? "sel" : ""}`} onClick={() => setSel(c.id)}>
-                      <td className="mono nowrap">{c.names}</td>
+                      <td className="mono nowrap">{c.names}{isOutdated(updateOf(c, updates)) && <span className="badge amber" title="The registry has a newer image for this tag" style={{ marginLeft: 8 }}><CircleArrowUp size={11} /> Update</span>}</td>
                       <td className="nowrap"><StateDot state={c.state} label={c.status} nonzero={c.state === "exited" && !c.status.includes("(0)")} /></td>
                       <td className="muted mono" style={{ maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.image}</td>
                       <td className="num">{st?.cpuPercent ?? "—"}</td>
@@ -323,6 +383,18 @@ function ContainersView({ s, modeSwitch }: { s: SessionState; modeSwitch: ReactN
                 <button className="btn" title="Memory and CPU caps, and whether Docker starts it again" onClick={() => setLimitsFor(cur)}><Gauge size={13} /> Limits…</button>
                 <button className="btn" title="Recreate it on another server: image, volumes, files, network and options" onClick={() => setMovingId(cur.id)}><Truck size={13} /> Move to server…</button>
               </div>
+              {curUpdate && (isOutdated(curUpdate) || curUpdate.state === "unknown") && (
+                <div className="port-forward image-update">
+                  <span className="faint">{
+                    curUpdate.state === "unknown" ? `Couldn't check for a newer image${curUpdate.detail ? `: ${curUpdate.detail}` : "."}`
+                      : curUpdate.state === "downloaded" ? "A newer image is on the server, but this container still runs the old one."
+                        : "The registry has a newer image for this tag."
+                  }</span>
+                  {isOutdated(curUpdate) && (cur.composeProject
+                    ? <button className="btn" disabled={busy || updating || !composeOf(inspect)?.service} onClick={() => void updateService()}><CircleArrowUp size={13} /> Update…</button>
+                    : <span className="faint">It wasn't started with Compose, so recreate it with the command it was started with.</span>)}
+                </div>
+              )}
               {cur.state === "running" && publishedPorts(cur.ports).length > 0 && (
                 <div className="port-forward">
                   <span className="faint">Use on this computer:</span>

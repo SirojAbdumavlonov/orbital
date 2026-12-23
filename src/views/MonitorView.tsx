@@ -1,3 +1,4 @@
+import { useMetricsOf } from "../lib/liveMetrics";
 import { HistoryChart } from "../components/HistoryChart";
 import { RangePicker } from "../components/RangePicker";
 import { diskForecast, useRangeHistory } from "../lib/metricHistory";
@@ -487,9 +488,10 @@ const average = (v: number[]) => (v.length ? v.reduce((a, b) => a + b, 0) / v.le
 export function MonitorView({ s }: { s: SessionState }) {
   const growth = useDiskGrowth(s.profile.id);
   const th = useSettings((x) => x.thresholds);
-  const m = s.metrics[s.metrics.length - 1];
+  const samples = useMetricsOf(s.info.id);
+  const m = samples[samples.length - 1];
   if (!m) return <div className="empty"><p>Collecting the first sample…</p></div>;
-  const hist = (f: (x: typeof m) => number) => s.metrics.map(f);
+  const hist = (f: (x: typeof m) => number) => samples.map(f);
   const memPct = m.memTotal ? (m.memUsed / m.memTotal) * 100 : 0;
   const cachePct = m.memTotal ? (Math.min(m.memCached, m.memAvailable) / m.memTotal) * 100 : 0;
   const swapPct = m.swapTotal ? (m.swapUsed / m.swapTotal) * 100 : 0;

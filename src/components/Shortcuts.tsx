@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
-import { isMac, KEYS, mod, isWindows } from "../lib/platform";
+import { isShortcut, useKeymap } from "../lib/keymap";
+import { isMac, KEYS, isWindows } from "../lib/platform";
 import { Modal } from "./ui";
 
 /** Every keyboard shortcut, as this platform writes them (Help page and the ⌘/ sheet). */
 export function ShortcutTable() {
+  useKeymap((k) => k.map); // the labels follow Settings → Shortcuts
   return (
     <table className="help-keys">
       <tbody>
@@ -17,7 +19,10 @@ export function ShortcutTable() {
         {!isMac && <tr><td><kbd>Ctrl+Shift+C</kbd> <kbd>Ctrl+Shift+V</kbd></td><td>In a terminal: copy and paste (also Ctrl+Insert, Shift+Insert and right-click{isWindows ? "; Ctrl+C copies selected text, Ctrl+V pastes" : ""})</td></tr>}
         <tr><td><kbd>{KEYS.zoomIn}</kbd> <kbd>{KEYS.zoomOut}</kbd> <kbd>{KEYS.zoomReset}</kbd></td><td>Bigger, smaller, back to normal: the terminal's text in a terminal, the editor's in the editor, the whole interface anywhere else</td></tr>
         <tr><td><kbd>{KEYS.gotoFolder}</kbd></td><td>In Files: go to a folder by typing its path</td></tr>
-        <tr><td><kbd>{isMac ? "⇧⌘Enter" : "Ctrl+Shift+Enter"}</kbd></td><td>On a server's Terminal tab: full screen, only the terminal and its tab bar (again to leave)</td></tr>
+        <tr><td><kbd>{KEYS.termFull}</kbd></td><td>On a server's Terminal tab: full screen, only the terminal and its tab bar (again to leave)</td></tr>
+        <tr><td><kbd>{KEYS.newTerminal}</kbd></td><td>Open a new terminal on this server</td></tr>
+        <tr><td><kbd>{KEYS.commands}</kbd></td><td>In a terminal: the commands that ran in it, and the server's history</td></tr>
+        <tr><td><kbd>{KEYS.prevCommand}</kbd> <kbd>{KEYS.nextCommand}</kbd></td><td>In a terminal: scroll to the previous or next command</td></tr>
         <tr><td><kbd>→</kbd></td><td>In the terminal, at the end of a line: accept the suggestion</td></tr>
         <tr><td><kbd>{KEYS.shortcuts}</kbd></td><td>This list</td></tr>
       </tbody>
@@ -30,7 +35,7 @@ export function ShortcutSheet() {
   const [open, setOpen] = useState(false);
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
-      if (e.key !== "/" || !mod(e) || e.altKey || e.shiftKey) return;
+      if (!isShortcut(e, "shortcuts")) return;
       const t = e.target as HTMLElement | null;
       if (typeof t?.closest === "function" && t.closest(".xterm, .monaco-editor")) return;
       e.preventDefault();

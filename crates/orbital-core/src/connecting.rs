@@ -4,7 +4,7 @@
 //! (`src/lib/connectHelp.ts`); raw system text is only a detail.
 
 use crate::error::{Error, Result};
-use russh::keys::PrivateKey;
+use russh::keys::{Certificate, PrivateKey};
 use serde::Serialize;
 use std::io::ErrorKind;
 use std::pin::Pin;
@@ -85,6 +85,21 @@ pub struct AuthDetail {
     pub keys_tried: usize,
     /// It hung up before every key was tried.
     pub cut_off: bool,
+    /// What happened with the key's SSH certificate; None when there is none.
+    pub certificate: Option<CertProblem>,
+}
+
+/// Why an SSH certificate didn't get us in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CertProblem {
+    Expired,
+    NotYet,
+    /// It belongs to another key.
+    OtherKey,
+    Unreadable,
+    /// The server looked at it and said no (an unknown CA, or not for this user).
+    Refused,
 }
 
 impl AuthDetail {
@@ -311,6 +326,40 @@ pub(crate) enum KeyProblem {
 
 /// Load a private key, telling a missing file, a public key, a damaged file
 /// and a wrong passphrase apart. Never puts file contents in an error.
+/// The certificate beside a key (`id_ed25519-cert.pub`, as ssh-keygen, step and Vault write it),
+/// when it is for this key. `Err` says why one that is there can't be used now.
+pub(crate) fn load_certificate(path: &str, key: &PrivateKey, now: u64) -> std::result::Result<Option<Certificate>, CertProblem> {
+    let Ok(text) = std::fs::read_to_string(format!("{path}-cert.pub")) else {
+        return Ok(None);
+    };
+    let Ok(cert) = Certificate::from_openssh(text.trim()) else {
+        return Err(CertProblem::Unreadable);
+    };
+    if cert.public_key() != key.public_key().key_data() {
+        return Err(CertProblem::OtherKey);
+    }
+    certificate_in_time(&cert, now).map(|()| Some(cert))
+}
+
+/// Whether a certificate may be used at `now` (Unix seconds).
+pub(crate) fn certificate_in_time(cert: &Certificate, now: u64) -> std::result::Result<(), CertProblem> {
+    if now >= cert.valid_before() {
+        Err(CertProblem::Expired)
+    } else if now < cert.valid_after() {
+        Err(CertProblem::NotYet)
+    } else {
+        Ok(())
+    }
+}
+
+/// Unix seconds now.
+pub(crate) fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
 pub(crate) fn load_key(path: &str, passphrase: Option<&str>) -> std::result::Result<PrivateKey, KeyProblem> {
     let bytes = std::fs::read(path).map(Zeroizing::new).map_err(|e| {
         let cause = match e.kind() {

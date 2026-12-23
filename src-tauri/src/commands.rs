@@ -1272,6 +1272,8 @@ pub async fn open_terminal(
         };
         let _ = on_event.send(msg);
     };
+    // Fast output (a build, `cat` of a big file) reaches the window as a few large messages, not thousands.
+    let sink = orbital_core::termbatch::batched(sink);
     let launch = launch.unwrap_or_default();
     if record.unwrap_or(false) {
         engine
@@ -1995,6 +1997,60 @@ pub async fn find_files(engine: Eng<'_>, session_id: String, dir: String, query:
 }
 
 #[tauri::command]
+pub async fn search_text(
+    engine: Eng<'_>,
+    session_id: String,
+    dir: String,
+    text: String,
+    match_case: bool,
+) -> R<orbital_core::fileops::TextReport> {
+    engine.search_text(&session_id, &dir, &text, match_case).await
+}
+
+#[tauri::command]
+pub async fn extract_archive(
+    engine: Eng<'_>,
+    session_id: String,
+    archive: String,
+    dest: String,
+    progress: Channel<ProgressEvent>,
+) -> R<()> {
+    progress::run_job(progress.id(), sink(progress), engine.extract_archive(&session_id, &archive, &dest)).await
+}
+
+#[tauri::command]
+pub async fn compress(
+    engine: Eng<'_>,
+    session_id: String,
+    dir: String,
+    names: Vec<String>,
+    archive: String,
+    progress: Channel<ProgressEvent>,
+) -> R<()> {
+    progress::run_job(progress.id(), sink(progress), engine.compress(&session_id, &dir, &names, &archive)).await
+}
+
+#[tauri::command]
+pub async fn chown(
+    engine: Eng<'_>,
+    session_id: String,
+    path: String,
+    owner: Option<String>,
+    group: Option<String>,
+    recursive: bool,
+    force: bool,
+) -> R<()> {
+    engine
+        .chown(&session_id, &path, owner.as_deref(), group.as_deref(), recursive, force)
+        .await
+}
+
+#[tauri::command]
+pub async fn image_updates(engine: Eng<'_>, session_id: String) -> R<Vec<orbital_core::imageupdates::ImageUpdate>> {
+    engine.image_updates(&session_id).await
+}
+
+#[tauri::command]
 pub async fn docker_version(engine: Eng<'_>, session_id: String) -> R<Option<String>> {
     engine.docker_version(&session_id).await
 }
@@ -2364,6 +2420,16 @@ pub async fn image_action(
     progress: Channel<ProgressEvent>,
 ) -> R<orbital_core::engine::ImageResult> {
     progress::run_job(progress.id(), sink(progress), engine.image_action(&session_id, &action)).await
+}
+
+#[tauri::command]
+pub async fn docker_prune(
+    engine: Eng<'_>,
+    session_id: String,
+    choice: orbital_core::images::PruneChoice,
+    progress: Channel<ProgressEvent>,
+) -> R<orbital_core::engine::PruneResult> {
+    progress::run_job(progress.id(), sink(progress), engine.docker_prune(&session_id, &choice)).await
 }
 
 #[tauri::command]

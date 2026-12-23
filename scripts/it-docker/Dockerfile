@@ -4,7 +4,7 @@ FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive container=docker
 RUN apt-get update && apt-get install -y --no-install-recommends \
       systemd systemd-sysv dbus openssh-server sudo ufw fail2ban iptables nftables \
-      nginx certbot python3-certbot-nginx python3-venv python3-pip tmux cron rsyslog \
+      nginx certbot python3-certbot-nginx python3-venv python3-pip tmux cron zip unzip rsyslog \
       docker.io docker-compose-v2 curl ca-certificates procps iproute2 lsof less \
       postgresql-client smartmontools apt-utils git \
     && apt-get clean && rm -rf /var/lib/apt/lists/*

@@ -1,3 +1,4 @@
+import { useKeymap } from "../lib/keymap";
 import { createPortal } from "react-dom";
 import { groupPath, groupTree, serversUnder, type GroupNode } from "../lib/groups";
 import { addGroup, deleteGroup, moveGroup, moveServer, useGroupFolders } from "../lib/groupFolders";
@@ -21,11 +22,12 @@ import { WorkspaceNav } from "./WorkspaceNav";
 import { sshCommand } from "../lib/sshCommand";
 import { useTags, withTags } from "../lib/tags";
 import { TagFilter } from "./TagFilter";
-import { goTo, useStore } from "../store";
+import { goTo, useStore, useStoreKeys } from "../store";
 import { useSessionHealth } from "../lib/health";
 
 export function Sidebar() {
-  const { profiles, sessions, active, connecting, connect, disconnect, setEditing, globalView, setGlobalView, wsShown } = useStore();
+  useKeymap((k) => k.map); // its shortcut labels follow Settings
+  const { profiles, sessions, active, connecting, connect, disconnect, setEditing, globalView, setGlobalView, wsShown } = useStoreKeys("profiles", "sessions", "active", "connecting", "connect", "disconnect", "setEditing", "globalView", "setGlobalView", "wsShown");
   const live = useMemo(() => {
     const m: Record<string, string> = {};
     for (const s of Object.values(sessions)) m[s.profile.id] = s.info.id;
@@ -272,7 +274,7 @@ export function Sidebar() {
  * fixed place, whether the sidebar is shown or hidden, so they never move.
  */
 export function NavButtons() {
-  const { navBack, navFwd, goBack, goForward } = useStore();
+  const { navBack, navFwd, goBack, goForward } = useStoreKeys("navBack", "navFwd", "goBack", "goForward");
   const hidden = useSettings((x) => x.sidebarHidden);
   const setPref = useSettings((x) => x.set);
   return (
@@ -288,7 +290,7 @@ export function NavButtons() {
 
 /** "+" at the top of the sidebar: add a server by hand or import from ~/.ssh/config. */
 function AddMenu({ onNewGroup }: { onNewGroup: () => void }) {
-  const { setEditing, setImportingSsh } = useStore();
+  const { setEditing, setImportingSsh } = useStoreKeys("setEditing", "setImportingSsh");
   const offerImport = useOfferSshImport();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);

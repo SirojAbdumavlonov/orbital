@@ -3,6 +3,13 @@
 What each release was checked with, and what was not verified at the time.
 Old entries are records, not the current state.
 
+## Status (reconnect, Docker prune, file tools, newer images, commands, shortcuts, certificates; 3.13.0, 2026-12-23)
+- Rust, mock-server (certificate: none, expired, not yet, other key, unreadable, refused, accepted) and vitest suites, Clippy on both crates, build. Demo-checked: reconnect with an open terminal and an unsaved file, command list, finish message, `exit` then Enter, prune, changing a shortcut.
+- All 82 live SSH tests passed on the Mac (`it-docker.sh`), one of them a real prune of a container, image, network and build cache.
+- Added after that: search inside files, archives, owners, newer images. Unit tests, two live tests (`files_searched_packed_and_given_away`, `newer_container_images_are_found`, the second against Docker Hub), demo-checked.
+- **Not yet verified** (these): Update… on a real Compose project, private registries. On BusyBox only the main commands were tried by hand: its grep may list a line from a binary file.
+- **Not yet verified**: not tried in the installed app: a real dropped connection, tmux picking up again, GPU context release with many terminals, notifications. No real CA or agent certificate. The redraw savings were not measured.
+
 ## Status (Server alerts, uncommitted as of 2026-12-02)
 - Watcher selftest, unit tests, `watch_mock.rs` (blocked → stops, test resumes; revoked token; 429; 502; nothing listening; supergroup migration; damaged config/state), notify mock (blocked chat skipped until Test), and the live test in Docker (install with Python missing, timer runs, failed unit found, message kept while Telegram is unreachable, pause/resume, nothing left after remove, token never in audit/log/unit). Demo-checked in both themes.
 - **Not yet verified**: never sent to the real Telegram; the cron path (no systemd), Alpine/BusyBox df and RHEL/CentOS 7 (Python 3.6) only reasoned through; the AI agent 1.4.1's blocked pause only self-tested; release notes fix applies from the next release.

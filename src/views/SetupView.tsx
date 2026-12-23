@@ -6,7 +6,7 @@ import { api, asApiError, LocalKey, SshProtection } from "../lib/api";
 import { runJob } from "../lib/jobs";
 import { useRemote, withSafetyOverride } from "../lib/remote";
 import { portsToAllow, SetupFacts, setupSteps, Step, StepId } from "../lib/serverSetup";
-import { SessionState, useStore } from "../store";
+import { SessionState, useStore, useStoreKeys } from "../store";
 import { offerKeyLogin } from "./SshKeysView";
 
 const PROTECTION: SshProtection = {
@@ -19,7 +19,7 @@ const or = <T,>(p: Promise<T>): Promise<T | null> => p.catch(() => null);
 
 export function SetupView({ s }: { s: SessionState }) {
   const sid = s.info.id;
-  const { toast, openTool, detectTools } = useStore();
+  const { toast, openTool, detectTools } = useStoreKeys("toast", "openTool", "detectTools");
   const has = (id: string) => !!s.tools?.some((t) => t.id === id && t.onHost !== false);
   const ufwInstalled = has("ufw");
   const fail2banInstalled = has("fail2ban");

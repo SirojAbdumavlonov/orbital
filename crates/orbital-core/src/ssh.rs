@@ -1,6 +1,6 @@
 //! SSH session: connect, verify host key, authenticate, run commands.
 
-use crate::connecting::{self, AuthDetail, ConnectCause, KeyProblem};
+use crate::connecting::{self, AuthDetail, CertProblem, ConnectCause, KeyProblem};
 use crate::db::Database;
 use crate::error::{Error, Result};
 use crate::known_hosts::{self, HostKeyStatus};
@@ -9,6 +9,7 @@ use crate::secondfactor::Answers;
 use crate::secrets::{secret_key, Secret, SecretKind, SecretStore};
 use crate::shell::quote;
 use russh::client::{self, Handle, KeyboardInteractiveAuthResponse};
+use russh::keys::agent::AgentIdentity;
 use russh::keys::{PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate};
 use russh::{ChannelMsg, Disconnect};
 use serde::Serialize;
@@ -487,13 +488,31 @@ impl SshSession {
                         return connecting::failed((Some(cause), said), &profile.host, profile.port, &profile.id);
                     }
                 };
-                let hash = handle.best_supported_rsa_hash().await?.flatten();
-                let r = handle
-                    .authenticate_publickey(user.clone(), PrivateKeyWithHashAlg::new(Arc::new(key), hash))
-                    .await?;
-                detail.refused(&r);
+                let key = Arc::new(key);
+                let mut ok = false;
+                // A certificate beside the key goes first, as with ssh; the plain key is the fallback.
+                match connecting::load_certificate(&path, &key, connecting::unix_now()) {
+                    Ok(Some(cert)) => {
+                        let r = handle.authenticate_openssh_cert(user.clone(), key.clone(), cert).await?;
+                        detail.refused(&r);
+                        ok = r.success();
+                        if !ok && !detail.partial {
+                            detail.certificate = Some(CertProblem::Refused);
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(why) => detail.certificate = Some(why),
+                }
+                // Accepted as a first step: what is left is the second, not another key.
+                if !ok && !detail.partial {
+                    let hash = handle.best_supported_rsa_hash().await?.flatten();
+                    let r = handle
+                        .authenticate_publickey(user.clone(), PrivateKeyWithHashAlg::new(key, hash))
+                        .await?;
+                    detail.refused(&r);
+                    ok = r.success();
+                }
                 detail.keys_tried = 1;
-                let ok = r.success();
                 (ok, typed.as_ref().map(|_| SecretKind::KeyPassphrase))
             }
             AuthMethod::Agent => match agent_auth(handle, &user, &mut detail).await? {
@@ -887,25 +906,36 @@ async fn agent_auth(
     }
     let hash = handle.best_supported_rsa_hash().await?.flatten();
     for id in identities {
-        if let russh::keys::agent::AgentIdentity::PublicKey { key, .. } = id {
-            detail.keys_tried += 1;
-            match handle.authenticate_publickey_with(user.to_string(), key, hash, &mut agent).await {
-                Ok(r) if r.success() => return Ok(Ok(true)),
-                Ok(r) => {
-                    detail.refused(&r);
-                    // This key was accepted: what's left is another step, not another key.
-                    if detail.partial {
-                        break;
-                    }
+        // An agent holds plain keys and certificates (`ssh-add`, step, Vault); each is offered as it is.
+        let tried = match id {
+            AgentIdentity::PublicKey { key, .. } => handle.authenticate_publickey_with(user.to_string(), key, hash, &mut agent).await,
+            AgentIdentity::Certificate { certificate, .. } => {
+                if let Err(why) = connecting::certificate_in_time(&certificate, connecting::unix_now()) {
+                    detail.certificate = Some(why);
+                    continue;
                 }
-                // The agent may refuse one key (a declined Touch ID) while the
-                // server still listens; one that hung up won't hear the rest.
-                Err(_) if handle.is_closed() => {
-                    detail.cut_off = true;
+                handle
+                    .authenticate_certificate_with(user.to_string(), certificate, hash, &mut agent)
+                    .await
+            }
+        };
+        detail.keys_tried += 1;
+        match tried {
+            Ok(r) if r.success() => return Ok(Ok(true)),
+            Ok(r) => {
+                detail.refused(&r);
+                // This key was accepted: what's left is another step, not another key.
+                if detail.partial {
                     break;
                 }
-                Err(_) => {}
             }
+            // The agent may refuse one key (a declined Touch ID) while the
+            // server still listens; one that hung up won't hear the rest.
+            Err(_) if handle.is_closed() => {
+                detail.cut_off = true;
+                break;
+            }
+            Err(_) => {}
         }
     }
     Ok(Ok(false))

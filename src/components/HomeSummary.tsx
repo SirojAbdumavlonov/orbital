@@ -1,3 +1,4 @@
+import { useLiveMetrics } from "../lib/liveMetrics";
 import { Activity, HeartPulse, History, LucideIcon, PackageCheck, ShieldCheck } from "lucide-react";
 import { ReactNode, useCallback, useEffect, useState } from "react";
 import { LiveNumber } from "./ui";
@@ -19,6 +20,7 @@ const MOST = 500;
  */
 export function HomeSummary({ list, live }: { list: Profile[]; live: Record<string, SessionState> }) {
   const failed = useFailed();
+  const samples = useLiveMetrics();
   const th = useSettings((x) => x.thresholds);
   const fleet = useFleet();
   const [checks, setChecks] = useState<CheckStatus[] | null>(null);
@@ -33,7 +35,7 @@ export function HomeSummary({ list, live }: { list: Profile[]; live: Record<stri
   const connected = list.filter((p) => live[p.id] && isSsh(live[p.id]));
   const troubled = connected.filter((p) => {
     const s = live[p.id];
-    const level = assess(s.metrics[s.metrics.length - 1], failed.bySession[s.info.id], failed.containers[s.info.id], th).level;
+    const level = assess(samples.by[s.info.id]?.slice(-1)[0], failed.bySession[s.info.id], failed.containers[s.info.id], th).level;
     return level === "warn" || level === "bad";
   });
   const checked = connected.filter((p) => fleet.updates[p.id]);

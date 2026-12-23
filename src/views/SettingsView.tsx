@@ -1,3 +1,4 @@
+import { ShortcutEditor } from "../components/ShortcutEditor";
 import { LANGUAGES, savedLanguage } from "../i18n";
 import { DataTransfer } from "../components/DataTransfer";
 import { ClosedAlerts } from "../components/ClosedAlerts";
@@ -19,7 +20,7 @@ import { HighlightRules } from "../components/HighlightRules";
 import { ACCENTS, codeFont, DEFAULT_THRESHOLDS, ThemePref, useResolvedTheme, useSettings } from "../lib/settings";
 import { bytes } from "../lib/format";
 import { useUpdates } from "../lib/updates";
-import { useStore } from "../store";
+import { useStore, useStoreKeys } from "../store";
 import { STATS_WHAT, useStats } from "../lib/stats";
 import { currentRelease } from "../lib/whatsNew";
 import { RELEASES, showWhatsNew } from "../components/WhatsNew";
@@ -106,7 +107,7 @@ export function SettingsView() {
   const st = useSettings();
   const stats = useStats((x) => x.state);
   const resolved = useResolvedTheme();
-  const { toast, setGlobalView } = useStore();
+  const { toast, setGlobalView } = useStoreKeys("toast", "setGlobalView");
   const [pickAccent, setPickAccent] = useState(false);
   const [version, setVersion] = useState("1.0.0");
   const [lockAvailable, setLockAvailable] = useState(false);
@@ -366,6 +367,13 @@ export function SettingsView() {
           <Row title="Open terminals in tmux" hint="New terminals run inside tmux (sessions orbital-1, orbital-2, …), so a long command keeps going when the connection drops, and opening a terminal again picks the session up. Needs tmux on the server; without it you get a normal shell.">
             <input type="checkbox" className="switch" checked={st.terminalTmux} onChange={(e) => st.set({ terminalTmux: e.target.checked })} />
           </Row>
+          <Row title="Say when a long command finishes" hint="When a command ran at least this long and its terminal isn't in view, a message says it's done, how long it took and, if the shell reports it, whether it failed. Only the program's name is shown, never its arguments.">
+            <div className="segmented">
+              {([[0, "Never"], [10, "10 s"], [30, "30 s"], [60, "1 min"], [300, "5 min"]] as const).map(([n, label]) => (
+                <button key={n} className={st.terminalAlertSecs === n ? "on" : ""} onClick={() => st.set({ terminalAlertSecs: n })}>{label}</button>
+              ))}
+            </div>
+          </Row>
           <Row title="Show typing at once" hint="What you type at a shell prompt appears immediately, without waiting for the server, so a distant server feels like a local one. The server's own echo then confirms it; if it differs, the server's version replaces it. Not used for passwords (they aren't echoed), in full-screen programs like vim or htop, or for keys other than plain characters.">
             <input type="checkbox" className="switch" checked={st.terminalLocalEcho} onChange={(e) => st.set({ terminalLocalEcho: e.target.checked })} />
           </Row>
@@ -377,6 +385,11 @@ export function SettingsView() {
           </Row>
           <Row title="Suggest commands" hint="Under the terminal: commands from the server's shell history that start with what you typed, and common next steps (after nginx -t, reload nginx). → or a click types one; Enter is always yours. History lines that look like they hold a password are left out.">
             <input type="checkbox" className="switch" checked={st.terminalSuggestions} onChange={(e) => st.set({ terminalSuggestions: e.target.checked })} />
+          </Row>
+
+          <h3 className="settings-title">Shortcuts</h3>
+          <Row title="Keyboard shortcuts" hint="Click one and press the keys you want instead. They work on any keyboard layout. Changes stay on this computer.">
+            <ShortcutEditor />
           </Row>
 
           <h3 className="settings-title">Starting Orbital</h3>

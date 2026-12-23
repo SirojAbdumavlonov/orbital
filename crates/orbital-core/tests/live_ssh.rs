@@ -4102,8 +4102,219 @@ async fn docker_volumes_listed_guarded_and_removed() {
         .await
         .is_err());
     engine.image_action(&s.id, &ImageAction::PruneDangling).await.unwrap();
+    // One prune, limited to things a year old, so nothing of the machine's own goes; volumes always stay.
+    use orbital_core::images::{PruneChoice, PruneImages};
+    assert!(engine.docker_prune(&s.id, &PruneChoice::default()).await.is_err());
+    let pruned = engine
+        .docker_prune(
+            &s.id,
+            &PruneChoice {
+                containers: true,
+                images: PruneImages::Untagged,
+                networks: true,
+                build_cache: true,
+                older_hours: Some(8760),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(pruned.failed.is_empty(), "{:?}", pruned.failed);
+    assert!(pruned.storage.volumes.iter().any(|v| v.name == vol));
     let after = engine.remove_volume(&s.id, &vol).await.unwrap();
     assert!(!after.volumes.iter().any(|v| v.name == vol));
+    engine.disconnect(&s.id).await.unwrap();
+}
+
+/// Text is found inside files, archives go there and back without overwriting,
+/// and an owner change that would break the key sign-in is stopped.
+#[tokio::test]
+async fn files_searched_packed_and_given_away() {
+    let Some(e) = env() else { return };
+    if std::env::var("ORBITAL_IT_NO_PASSWORD").is_ok() {
+        return;
+    }
+    let engine = engine();
+    let s = sudo_session(&engine, &e).await;
+    let d = format!("{}/it-files-{}", s.home, std::process::id());
+    let setup = format!("mkdir -p '{d}/my site' && printf 'a\\nlisten 8080; # $(id)\\n' > '{d}/my site/x.conf' && printf 'k\\n' > {d}/root.key && sudo -n true 2>/dev/null; true");
+    engine.run_command(&s.id, &setup, false).await.unwrap().check().unwrap();
+    let r = engine.search_text(&s.id, &d, "LISTEN 8080; # $(id)", false).await.unwrap();
+    assert_eq!(r.matches.len(), 1, "{r:?}");
+    assert_eq!((r.matches[0].line, r.matches[0].path.ends_with("/my site/x.conf")), (2, true));
+    assert!(engine.search_text(&s.id, &d, "LISTEN", true).await.unwrap().matches.is_empty());
+
+    // Something only root can read: packing falls back to sudo, and the user can still use the archive.
+    engine
+        .run_command(&s.id, &format!("chown root:root {d}/root.key && chmod 600 {d}/root.key"), true)
+        .await
+        .unwrap()
+        .check()
+        .unwrap();
+    let names = vec!["my site".to_string(), "root.key".to_string()];
+    let ar = format!("{d}/all.tar.gz");
+    engine.compress(&s.id, &d, &names, &ar).await.unwrap();
+    assert!(engine.compress(&s.id, &d, &names, &ar).await.is_err(), "never overwrites");
+    let l = engine.list_dir(&s.id, &d).await.unwrap();
+    let own = engine
+        .run_command(&s.id, &format!("stat -c '%U %a' {ar}"), true)
+        .await
+        .unwrap()
+        .stdout;
+    assert_eq!(own.trim(), format!("{} 600", e.user));
+    assert!(!l.iter().any(|x| x.name.starts_with(".orbital")));
+    engine.extract_archive(&s.id, &ar, &format!("{d}/out")).await.unwrap();
+    assert!(
+        engine.extract_archive(&s.id, &ar, &format!("{d}/out")).await.is_err(),
+        "never overwrites"
+    );
+    assert!(engine
+        .read_file(&s.id, &format!("{d}/out/my site/x.conf"))
+        .await
+        .unwrap()
+        .content
+        .contains("8080"));
+
+    // The same as a .zip, where the server has zip.
+    if engine
+        .run_command(&s.id, "command -v zip && command -v unzip", false)
+        .await
+        .unwrap()
+        .ok()
+    {
+        let z = format!("{d}/all [1].zip");
+        engine.compress(&s.id, &d, &names, &z).await.unwrap();
+        engine.extract_archive(&s.id, &z, &format!("{d}/unzipped")).await.unwrap();
+        assert!(engine
+            .read_file(&s.id, &format!("{d}/unzipped/my site/x.conf"))
+            .await
+            .unwrap()
+            .content
+            .contains("8080"));
+    } else {
+        eprintln!("skipped: no zip here");
+    }
+
+    engine
+        .chown(&s.id, &format!("{d}/out"), Some("www-data"), Some("www-data"), true, false)
+        .await
+        .unwrap();
+    let own = engine
+        .run_command(&s.id, &format!("find {d}/out -printf '%u:%g\n' | sort -u"), true)
+        .await
+        .unwrap()
+        .stdout;
+    assert_eq!(own.trim(), "www-data:www-data");
+    let ssh = format!("{}/.ssh", s.home);
+    let e2 = engine.chown(&s.id, &ssh, Some("www-data"), None, true, false).await.unwrap_err();
+    assert_eq!(e2.kind(), "PreflightFailed");
+    assert!(engine.chown(&s.id, "/etc", Some("www-data"), None, true, true).await.is_err());
+    assert!(engine.chown(&s.id, &d, Some("no-such-user-x"), None, false, false).await.is_err());
+    engine
+        .run_command(&s.id, &format!("rm -rf {d}"), true)
+        .await
+        .unwrap()
+        .check()
+        .unwrap();
+    engine.disconnect(&s.id).await.unwrap();
+}
+
+/// A tag moved on in the registry: found by asking for its digest, nothing downloaded.
+#[tokio::test]
+async fn newer_container_images_are_found() {
+    use orbital_core::imageupdates::UpdateState as U;
+    let Some(e) = env() else { return };
+    if std::env::var("ORBITAL_IT_USERS").is_err() || std::env::var("ORBITAL_IT_NO_PASSWORD").is_ok() {
+        eprintln!("skipped: set ORBITAL_IT_USERS=1 on a disposable machine with Docker");
+        return;
+    }
+    let engine = engine();
+    let s = sudo_session(&engine, &e).await;
+    if s.docker_version.is_none() {
+        eprintln!("skipped: no Docker here");
+        return;
+    }
+    let n = format!("orbital-it-upd-{}", std::process::id());
+    // An old exact image under a tag that has moved since, one up to date, and one built here.
+    let setup = format!(
+        "set -e; docker pull -q alpine:3.20.0; docker pull -q busybox:1.36; docker tag alpine:3.20.0 alpine:3.20; \
+         d=$(mktemp -d); printf 'FROM scratch\\nLABEL a=b\\n' > $d/Dockerfile; docker build -q -t {n}:1 $d; rm -r $d; \
+         docker create --name {n}-old alpine:3.20; docker create --name {n}-now busybox:1.36; docker create --name {n}-own {n}:1 /x"
+    );
+    let o = engine.run_command(&s.id, &setup, true).await.unwrap();
+    if !o.ok() {
+        eprintln!("skipped: the registry can't be reached here: {}", o.stderr);
+        return;
+    }
+    let list = engine.list_containers(&s.id).await.unwrap();
+    let r = engine.image_updates(&s.id).await.unwrap();
+    let state = |suffix: &str| {
+        let c = list.iter().find(|c| c.names == format!("{n}-{suffix}")).unwrap();
+        r.iter()
+            .find(|u| u.container.starts_with(&c.id))
+            .map(|u| (u.state, u.detail.clone()))
+    };
+    let got = (state("old"), state("now"), state("own"));
+    engine
+        .run_command(
+            &s.id,
+            &format!("docker rm {n}-old {n}-now {n}-own; docker rmi alpine:3.20 alpine:3.20.0 busybox:1.36 {n}:1"),
+            true,
+        )
+        .await
+        .unwrap();
+    assert_eq!(got.0.unwrap().0, U::Newer);
+    assert_eq!(got.1.unwrap().0, U::Current);
+    assert_ne!(got.2.unwrap().0, U::Newer);
+    engine.disconnect(&s.id).await.unwrap();
+}
+
+/// Prune for real, so only on a disposable machine: a stopped container, the image and network
+/// only it used and the build cache go in one run; a volume stays.
+#[tokio::test]
+async fn docker_prune_removes_what_nothing_uses_and_keeps_volumes() {
+    use orbital_core::images::{PruneChoice, PruneImages};
+    let Some(e) = env() else { return };
+    if std::env::var("ORBITAL_IT_USERS").is_err() || std::env::var("ORBITAL_IT_NO_PASSWORD").is_ok() {
+        eprintln!("skipped: set ORBITAL_IT_USERS=1 on a disposable machine with Docker");
+        return;
+    }
+    let engine = engine();
+    let s = sudo_session(&engine, &e).await;
+    if s.docker_version.is_none() {
+        eprintln!("skipped: no Docker here");
+        return;
+    }
+    let n = format!("orbital-it-prune-{}", std::process::id());
+    let setup = format!(
+        "set -e; d=$(mktemp -d); head -c 5000000 /dev/urandom > $d/x; printf 'FROM scratch\\nCOPY x /x\\n' > $d/Dockerfile; \
+         docker build -q -t {n}:1 $d; rm -r $d; docker network create {n}; docker volume create {n}; \
+         docker create --name {n} --network {n} -v {n}:/v {n}:1 /x"
+    );
+    engine.run_command(&s.id, &setup, true).await.unwrap().check().unwrap();
+    let before = engine.docker_storage(&s.id).await.unwrap();
+    assert!(before.images.iter().any(|i| i.reference.as_deref() == Some(&format!("{n}:1"))));
+    let r = engine
+        .docker_prune(
+            &s.id,
+            &PruneChoice {
+                containers: true,
+                images: PruneImages::Unused,
+                networks: true,
+                build_cache: true,
+                older_hours: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(r.failed.is_empty(), "{:?}", r.failed);
+    assert!(r.reclaimed >= 5_000_000, "freed {}", r.reclaimed);
+    assert!(!engine.list_containers(&s.id).await.unwrap().iter().any(|c| c.names == n));
+    let st = r.storage;
+    assert!(!st.images.iter().any(|i| i.reference.as_deref() == Some(&format!("{n}:1"))));
+    assert!(!st.networks.iter().any(|x| x.name == n));
+    assert!(st.build_cache.unwrap_or(0) < 5_000_000, "{:?}", st.build_cache);
+    assert!(st.volumes.iter().any(|v| v.name == n), "volumes stay");
+    engine.remove_volume(&s.id, &n).await.unwrap();
     engine.disconnect(&s.id).await.unwrap();
 }
 

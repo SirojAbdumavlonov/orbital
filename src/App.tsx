@@ -1,4 +1,4 @@
-import { isTermFullKey, useTermFull } from "./lib/termFull";
+import { useTermFull } from "./lib/termFull";
 import { useDomainWatch } from "./lib/domainWatch";
 import { closing } from "./lib/closing";
 import { ShortcutSheet } from "./components/Shortcuts";
@@ -18,7 +18,7 @@ import { NavButtons, Sidebar } from "./components/Sidebar";
 import { Toasts } from "./components/Toasts";
 import { ConfirmHost } from "./components/ui";
 import { Welcome } from "./components/Welcome";
-import { SessionState, useStore } from "./store";
+import { SessionState, useStore, useStoreKeys } from "./store";
 import { EditorPane, FilesView } from "./views/FilesView";
 import { useApplyTheme, useSettings } from "./lib/settings";
 import { usePanelResizing } from "./lib/resize";
@@ -26,8 +26,8 @@ import { useUpdateChecks } from "./lib/updates";
 import { useStatsPings } from "./lib/stats";
 import { StatsPrompt } from "./components/StatsPrompt";
 import { ChangesView, useWhatsNewAnnounce, WhatsNewDialog } from "./components/WhatsNew";
-import { isMac, isSidebarKey, mod } from "./lib/platform";
-import { isPaneKey, paneHidden, usePanes } from "./lib/panes";
+import { isShortcut, shellKey } from "./lib/keymap";
+import { paneHidden, usePanes } from "./lib/panes";
 import { useWorkspaces } from "./lib/workspaces";
 import { PaneKey, PaneShow } from "./components/PaneClose";
 import { FindBar } from "./components/FindBar";
@@ -226,7 +226,7 @@ function ToolTab({ s, id }: { s: SessionState; id: string }) {
 
 /** After connection settings of a connected server change: reconnect now, or later from the header. */
 function ReconnectPrompt() {
-  const { reconnectAsk, sessions, setReconnectAsk, reconnect } = useStore();
+  const { reconnectAsk, sessions, setReconnectAsk, reconnect } = useStoreKeys("reconnectAsk", "sessions", "setReconnectAsk", "reconnect");
   const s = reconnectAsk ? sessions[reconnectAsk] : null;
   if (!s) return null;
   const busy = s.terminals.length > 0;
@@ -245,18 +245,7 @@ function ReconnectPrompt() {
 }
 
 /** One mounted workspace per open server. Files and terminals stay alive when hidden. */
-/**
- * A hidden workspace doesn't need to redraw for each metrics sample: with many
- * servers connected, that was every sample of every server redrawing every page.
- * It catches up when it is shown (the flip re-renders it).
- */
-const Workspace = memo(WorkspaceBody, (a, b) => {
-  if (a.visible !== b.visible) return false;
-  if (a.s === b.s) return true;
-  if (b.visible) return false;
-  for (const k of Object.keys(b.s) as (keyof SessionState)[]) if (k !== "metrics" && a.s[k] !== b.s[k]) return false;
-  return true;
-});
+const Workspace = memo(WorkspaceBody);
 
 /** How long a server's heavy pages (header, Files) stay built after you leave it, for a quick return. */
 const WARM_MS = 45_000;
@@ -303,13 +292,14 @@ function WorkspaceBody({ s, visible }: { s: SessionState; visible: boolean }) {
       // Picking a row brings a hidden panel back, to show what was picked.
       onClickCapture={(e) => { if (s.tab !== "files" && (e.target as Element).closest?.("tr.click")) usePanes.getState().show(s.tab); }}
     >
-      {warm && <CrashGuard name="Server header" wrap={(m) => m}><ServerHeader s={s} hasPane={hasPane} /></CrashGuard>}
-      {warm && <div className="view" style={{ display: s.tab === "files" ? "flex" : "none" }}><CrashGuard name="Files" note={EDITS_KEPT}><FilesView s={s} /></CrashGuard></div>}
-      {/* On its own, so no other page's crash can close the shells. */}
+      {warm && <CrashGuard name="Server header" wrap={(m) => m}><ServerHeader key={s.info.id} s={s} hasPane={hasPane} /></CrashGuard>}
+      {warm && <div className="view" style={{ display: s.tab === "files" ? "flex" : "none" }}><CrashGuard name="Files" note={EDITS_KEPT}><FilesView key={s.info.id} s={s} /></CrashGuard></div>}
+      {/* No key: after a reconnect the terminals stay on screen and start new shells.
+          On its own, so no other page's crash can close the shells. */}
       {(warm || s.terminals.length > 0) && <div className="view" style={{ display: s.tab === "terminal" ? "flex" : "none" }}><CrashGuard name="Terminal" note="This server's terminals on this page closed; tmux sessions keep running on the server."><TerminalView s={s} /></CrashGuard></div>}
-      {visible && s.tab === "services" && <CrashGuard name="Services"><ServicesView s={s} /></CrashGuard>}
-      {visible && s.tab.startsWith("tool:") && <ToolTab s={s} id={s.tab.slice(5)} />}
-      {visible && s.tab === "monitor" && <CrashGuard name="Monitor"><MonitorView s={s} /></CrashGuard>}
+      {visible && s.tab === "services" && <CrashGuard name="Services"><ServicesView key={s.info.id} s={s} /></CrashGuard>}
+      {visible && s.tab.startsWith("tool:") && <ToolTab key={s.info.id} s={s} id={s.tab.slice(5)} />}
+      {visible && s.tab === "monitor" && <CrashGuard name="Monitor"><MonitorView key={s.info.id} s={s} /></CrashGuard>}
       {visible && s.tab === "activity" && <CrashGuard name="Activity"><ActivityView profileId={s.profile.id} /></CrashGuard>}
     </div>
     </PaneKey.Provider>
@@ -335,7 +325,7 @@ function MainWindowJobs() {
 }
 
 export default function App() {
-  const { loadProfiles, order, sessions, active, globalView, setEditing, setGlobalView, newWebsite } = useStore();
+  const { loadProfiles, order, sessions, active, globalView, setEditing, setGlobalView, newWebsite } = useStoreKeys("loadProfiles", "order", "sessions", "active", "globalView", "setEditing", "setGlobalView", "newWebsite");
   useNavigationGestures();
   useEffect(() => { watchStrayErrors((title, body) => useStore.getState().toast({ kind: "error", title, body })); }, []);
   useApplyTheme();
@@ -367,14 +357,13 @@ export default function App() {
     });
     const keys = (e: KeyboardEvent) => {
       // Ctrl shortcuts (Windows) mean something in a shell; the terminal keeps them.
-      if ((e.target as Element | null)?.closest?.(".xterm")) return;
-      // ⌃⌘S (Ctrl+Shift+S on Windows) hides and shows the sidebar, as in Finder.
-      if (isSidebarKey(e)) {
+      if (shellKey(e)) return;
+      if (isShortcut(e, "sidebar")) {
         e.preventDefault();
         const st = useSettings.getState();
         st.set({ sidebarHidden: !st.sidebarHidden });
       }
-      if (isPaneKey(e, isMac)) {
+      if (isShortcut(e, "pane")) {
         const st = useStore.getState();
         const sess = st.active && !st.globalView ? st.sessions[st.active] : null;
         if (sess) {
@@ -382,14 +371,22 @@ export default function App() {
           usePanes.getState().toggle(sess.tab);
         }
       }
-      if (mod(e) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "n") {
+      if (isShortcut(e, "newServer")) {
         e.preventDefault();
         setEditing("new");
+      }
+      if (isShortcut(e, "newTerminal")) {
+        const st = useStore.getState();
+        const sess = st.active && !st.globalView && !st.wsShown ? st.sessions[st.active] : null;
+        if (!sess || sess.lost || (sess.info.protocol ?? "sftp") !== "sftp" || document.querySelector("[role=dialog]")) return;
+        e.preventDefault();
+        st.openTerminal(sess.info.id, null);
+        st.setTab(sess.info.id, "terminal");
       }
     };
     // Terminal full screen is caught before the terminal sees the key, so it never types a newline.
     const fullKey = (e: KeyboardEvent) => {
-      if (!isTermFullKey(e, isMac)) return;
+      if (!isShortcut(e, "termFull")) return;
       const st = useStore.getState();
       if (st.globalView || !st.active || st.sessions[st.active]?.tab !== "terminal") return;
       e.preventDefault();
@@ -440,7 +437,7 @@ export default function App() {
         </div>
         </PaneKey.Provider>
       )}
-      {order.map((id) => <Workspace key={id} s={sessions[id]} visible={!!showWorkspace && id === active} />)}
+      {order.map((id) => <Workspace key={sessions[id].uiKey} s={sessions[id]} visible={!!showWorkspace && id === active} />)}
       {openedWs.map((id) => <CrashGuard key={id} name="Workspace" note="The workspace's terminals on this page closed; tmux sessions keep running on the servers."><WorkspaceView id={id} visible={wsShown === id} /></CrashGuard>)}
       {!globalView && !active && !wsShown && <div className="main"><CrashGuard name="Home"><Welcome /></CrashGuard></div>}
       <CrashGuard name="Search on page" layer><FindBar /></CrashGuard>

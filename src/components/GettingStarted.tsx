@@ -1,12 +1,12 @@
 import { Check, X } from "lucide-react";
 import { useGuide, guideSteps, GuideStep } from "../lib/guide";
 import { useWatched } from "../lib/serverWatch";
-import { useStore } from "../store";
+import { useStoreKeys } from "../store";
 
 /** Home's first-run checklist: add a server, connect, see its health, open a tool. Ticks itself off. */
 export function GettingStarted() {
   const g = useGuide();
-  const { profiles, sessions, setEditing, connect, setActive, setTab, openTool } = useStore();
+  const { profiles, sessions, setEditing, connect, setActive, setTab, openTool } = useStoreKeys("profiles", "sessions", "setEditing", "connect", "setActive", "setTab", "openTool");
   const watched = useWatched((w) => Object.keys(w.byProfile).length > 0);
   if (!g.ready || g.hidden) return null;
   const steps = guideSteps(g, profiles.length, watched);

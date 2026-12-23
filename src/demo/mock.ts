@@ -167,11 +167,12 @@ const addEntry = (path: string, kind = "file", size = 18_400_000) => {
   const dir = path.slice(0, path.lastIndexOf("/")) || "/";
   (added[dir] ??= []).push([path.slice(path.lastIndexOf("/") + 1), kind, size, kind === "dir" ? "rwxr-xr-x" : "rw-r--r--"]);
 };
+const owners: Record<string, { owner?: string; group?: string }> = {};
 const listing = (path: string) =>
   [...(dirs[path] ?? [["README.md", "file", 2048, "rw-r--r--"]]), ...(added[path] ?? [])].map(([name, kind, size, mode], i) => ({
     name, path: (path === "/" ? "" : path) + "/" + name, kind, size, mode, modeOctal: 0o644,
     mtime: now() - (i + 1) * 5400 * (i + 2), owner: path.startsWith("/etc") ? "root" : "deploy", group: path.startsWith("/etc") ? "root" : "deploy",
-    uid: 0, gid: 0, hidden: name.startsWith("."),
+    uid: 0, gid: 0, hidden: name.startsWith("."), ...owners[(path === "/" ? "" : path) + "/" + name],
   }));
 
 let cpuBase = [3712131, 46828483];
@@ -223,7 +224,7 @@ const services = [
   ["redis-server.service", "inactive", "dead", "Advanced key-value store", "disabled"],
 ].map(([unit, active, sub, description, unitFileState]) => ({ unit, load: "loaded", active, sub, description, unitFileState }));
 
-const containers = [
+let containers = [
   { id: "3f2a9c11aa01", names: "shop-web-1", image: "nginx:1.27-alpine", state: "running", status: "Up 2 weeks", ports: "0.0.0.0:8080->80/tcp", createdAt: "", composeProject: "shop" },
   { id: "8b1d0e22bb02", names: "shop-api-1", image: "registry.example.com/shop-api:2.14.0", state: "running", status: "Up 3 days (healthy)", ports: "8081/tcp", createdAt: "", composeProject: "shop" },
   { id: "c4e5f633cc03", names: "shop-worker-1", image: "registry.example.com/shop-api:2.14.0", state: "restarting", status: "Restarting (1) 12 seconds ago", ports: "", createdAt: "", composeProject: "shop" },
@@ -1171,6 +1172,20 @@ export function install() {
       }
       case "list_dir": return args.sessionId === "s-p4" ? storageListing(storage, args.path) : args.sessionId === "s-p5" ? storageListing(cloud, args.path) : listing(args.path);
       case "docker_storage": await new Promise((r) => setTimeout(r, 400)); return demoStorage();
+      case "docker_prune": {
+        const c = args.choice;
+        await progress(args.progress, [[0, "step", "Removing what you chose …"], [900, "line", "Deleted: sha256:…"]]);
+        // Nothing in the demo is younger than a day; the ages of the rest are only words.
+        const gone = c.containers ? containers.filter((x: any) => ["exited", "created", "dead"].includes(x.state)).map((x: any) => x.names) : [];
+        containers = containers.filter((x: any) => !gone.includes(x.names));
+        const rest = (l: any[]) => l.map((x) => ({ ...x, usedBy: x.usedBy.filter((u: string) => !gone.includes(u)) }));
+        demoImages = rest(demoImages); demoVolumes = rest(demoVolumes); demoNetworks = rest(demoNetworks);
+        let freed = 0;
+        demoImages = demoImages.filter((i) => { const go = c.images !== "none" && !i.usedBy.length && (c.images === "unused" || !i.reference); if (go) freed += i.size; return !go; });
+        if (c.networks) demoNetworks = demoNetworks.filter((n) => n.builtin || n.usedBy.length);
+        if (c.buildCache) { freed += demoBuildCache; demoBuildCache = 0; }
+        return { reclaimed: freed, failed: [], storage: demoStorage() };
+      }
       case "image_action": {
         const a = args.action;
         if (a.kind === "pull") {
@@ -1646,6 +1661,31 @@ export function install() {
         return n;
       }
       case "notify": return null;
+      case "search_text": {
+        await new Promise((r) => setTimeout(r, 600));
+        const lines: [string, number, string][] = [
+          ["/home/deploy/apps/shop/docker-compose.yml", 4, "    image: nginx:1.27-alpine"], ["/home/deploy/apps/shop/docker-compose.yml", 6, "      - \"8080:80\""],
+          ["/home/deploy/apps/shop/nginx.conf", 2, "  listen 80;"], ["/home/deploy/apps/shop/nginx.conf", 3, "  server_name shop.example.com;"], ["/home/deploy/apps/shop/.env.example", 1, "APP_URL=https://shop.example.com"],
+        ];
+        const has = (l: string) => (args.matchCase ? l.includes(args.text) : l.toLowerCase().includes(String(args.text).toLowerCase()));
+        return { matches: lines.filter(([p, , t]) => p.startsWith(args.dir === "/" ? "/" : args.dir + "/") && has(t)).map(([path, line, text]) => ({ path, line, text: text.trim() })), truncated: false, timedOut: false };
+      }
+      case "extract_archive":
+        await progress(args.progress, [[0, "step", `Unpacking ${args.archive} …`], [900, "line", ""]]);
+        addEntry(args.dest, "dir", 0);
+        return null;
+      case "compress":
+        await progress(args.progress, [[0, "step", `Packing ${args.archive} …`], [900, "line", ""]]);
+        addEntry(args.archive, "file", 48210);
+        return null;
+      case "chown": {
+        if (!args.force && /\/\.ssh(\/|$)/.test(args.path) && args.owner && args.owner !== "deploy") throw { kind: "PreflightFailed", message: "SSH access", data: { check: "SSH access", output: "SSH ignores your keys when your home folder or its .ssh folder belongs to somebody else. After this, deploy may not be able to sign in with a key." } };
+        owners[args.path] = { ...owners[args.path], ...(args.owner && { owner: args.owner }), ...(args.group && { group: args.group }) };
+        return null;
+      }
+      case "image_updates":
+        await new Promise((r) => setTimeout(r, 1200));
+        return containers.map((c: any) => ({ container: c.id, image: c.image, state: c.image.startsWith("nginx") && !c.updated ? "newer" : c.image.startsWith("registry.") ? "unknown" : c.names === "migrate-once" ? "newer" : "current", detail: c.image.startsWith("registry.") ? "unauthorized: authentication required" : null }));
       case "find_files": {
         await new Promise((r) => setTimeout(r, 500));
         const q = String(args.query).toLowerCase();
@@ -2067,6 +2107,7 @@ export function install() {
         return { Id: args.id, Config: { Image: c?.image ?? "nginx:1.27-alpine", Env: ["TZ=Asia/Tashkent"], Labels: labels }, State: { Status: "running", Health: { Status: "healthy" } } };
       }
       case "compose_action":
+        if (args.action === "up") for (const c of containers as any[]) if (c.composeProject === args.target.project && c.names.includes(`-${args.target.service ?? ""}`)) c.updated = true;
         await progress(args.progress, [
           [0, "step", `docker compose ${args.action} for ${args.target.project} …`],
           ...(args.action === "pull"
@@ -2243,6 +2284,11 @@ export function install() {
         for (const part of d.split(/(\r)/).filter(Boolean)) {
           if (part === "\r") {
             const cmd = line.trim();
+            line = "";
+            // `sleep 12` takes its time and `exit` ends the shell, to try what happens then.
+            const secs = Number(/^sleep (\d+)$/.exec(cmd)?.[1] ?? 0);
+            if (secs) { later("\r\n"); setTimeout(() => later(prompt), secs * 1000); continue; }
+            if (cmd === "exit") { later("\r\nlogout\r\n"); setTimeout(() => termCb?.({ type: "exit", code: 0 }), lag + 50); continue; }
             const out = cmd === "docker ps --format '{{.Names}}'" ? containers.map((c) => c.names).join("\r\n") + "\r\n" : cmd ? `${cmd}: demo shell\r\n` : "";
             later(`\r\n${out}${prompt}`);
             line = "";
