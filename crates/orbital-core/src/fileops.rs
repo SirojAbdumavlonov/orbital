@@ -363,10 +363,13 @@ mod tests {
         assert!(search_script("/srv", "a\nb", true).is_err());
     }
 
+    #[cfg(unix)]
     fn sh(s: &str) -> std::process::Output {
         std::process::Command::new("sh").arg("-c").arg(s).output().unwrap()
     }
 
+    // The script runs here, on a real folder.
+    #[cfg(unix)]
     #[test]
     fn archives_round_trip_and_never_overwrite() {
         let tmp = tempfile::tempdir().unwrap();
