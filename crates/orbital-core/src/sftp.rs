@@ -705,6 +705,7 @@ impl SshSession {
         let mut meter = Meter::default();
         crate::progress::step(format!("Uploading {} …", local.display()));
         let sftp = self.sftp().await?;
+        let ledger = Ledger::open(format!("up\n{}\n{}\n{remote}", self.profile.id, local.display()));
         let mut stack = vec![(local.to_path_buf(), remote.to_string())];
         while let Some((src_dir, dst_dir)) = stack.pop() {
             ensure_dir(&sftp, &dst_dir).await?;
@@ -726,11 +727,21 @@ impl SshSession {
                 } else if ft.is_file() {
                     // New files get the local permission bits (scripts stay
                     // executable); a file that is overwritten keeps its own.
-                    let is_new = !sftp.try_exists(&dst).await?;
-                    report.bytes += self.upload_metered(&entry.path(), &dst, &mut meter).await?;
-                    if is_new {
-                        set_mode(&sftp, &dst, local_mode(&entry.metadata().await?)).await;
+                    let there = sftp.metadata(&dst).await.ok();
+                    let meta = entry.metadata().await?;
+                    let mark = (meta.len(), mtime_of(&meta));
+                    if ledger.has(&dst, mark) && there.as_ref().and_then(|a| a.size) == Some(meta.len()) {
+                        meter.add(meta.len(), &dst);
+                        meter.file_done(&dst);
+                        report.bytes += meta.len();
+                        report.files += 1;
+                        continue;
                     }
+                    report.bytes += self.upload_metered(&entry.path(), &dst, &mut meter).await?;
+                    if there.is_none() {
+                        set_mode(&sftp, &dst, local_mode(&meta)).await;
+                    }
+                    ledger.add(&dst, mark);
                     report.files += 1;
                 } else {
                     report.skipped += 1;
@@ -738,6 +749,7 @@ impl SshSession {
             }
         }
         meter.finish(remote);
+        ledger.close();
         Ok(report)
     }
 
@@ -752,7 +764,9 @@ impl SshSession {
         validate_path(dst_path)?;
         let from = self.sftp().await?;
         let to = dst.sftp().await?;
-        if !overwrite && to.try_exists(dst_path).await? {
+        let ledger = Ledger::open(format!("copy\n{}\n{src_path}\n{}\n{dst_path}", self.profile.id, dst.profile.id));
+        // A folder this very copy began, before the connection dropped, is continued.
+        if !overwrite && !ledger.begun() && to.try_exists(dst_path).await? {
             return Err(Error::InvalidInput(format!("{dst_path} already exists on {}", dst.label())));
         }
         let mut report = TransferReport::default();
@@ -760,13 +774,14 @@ impl SshSession {
         let top = from.metadata(src_path).await?;
         if !top.is_dir() {
             let mut meter = Meter::default();
-            report.bytes = copy_file(&from, src_path, &to, dst_path, top.permissions, &mut meter).await?;
+            report.bytes = copy_file(&from, src_path, &to, dst_path, &top, &mut meter).await?;
             report.files = 1;
             meter.finish(src_path);
             return Ok(report);
         }
         let mut meter = Meter::default();
         crate::progress::step(format!("Copying {src_path} to {} …", dst.label()));
+        ledger.begin();
         let mut stack = vec![(src_path.to_string(), dst_path.to_string(), top.permissions)];
         while let Some((src_dir, dst_dir, perm)) = stack.pop() {
             ensure_dir(&to, &dst_dir).await?;
@@ -790,7 +805,15 @@ impl SshSession {
                 match kind_of(&a) {
                     EntryKind::Dir => stack.push((src, dst_child, a.permissions)),
                     EntryKind::File => {
-                        report.bytes += copy_file(&from, &src, &to, &dst_child, a.permissions, &mut meter).await?;
+                        let mark = (a.size.unwrap_or(0), u64::from(a.mtime.unwrap_or(0)));
+                        if ledger.has(&dst_child, mark) && to.metadata(&dst_child).await.ok().and_then(|m| m.size) == Some(mark.0) {
+                            meter.add(mark.0, &src);
+                            meter.file_done(&src);
+                            report.bytes += mark.0;
+                        } else {
+                            report.bytes += copy_file(&from, &src, &to, &dst_child, &a, &mut meter).await?;
+                            ledger.add(&dst_child, mark);
+                        }
                         report.files += 1;
                     }
                     _ => report.skipped += 1,
@@ -798,6 +821,7 @@ impl SshSession {
             }
         }
         meter.finish(src_path);
+        ledger.close();
         Ok(report)
     }
 
@@ -816,97 +840,199 @@ impl SshSession {
         // A big file goes to a part file beside the target and is renamed when whole, so a
         // failed upload never leaves half a file under the real name and can be continued.
         if meta.len() >= RESUME_MIN {
-            return self.upload_resumable(src, &meta, remote, meter).await;
+            let n = self.upload_resumable(src, &meta, remote, meter).await?;
+            meter.file_done(remote);
+            return Ok(n);
         }
-        let mut dst = self
+        let dst = self
             .sftp()
             .await?
             .open_with_flags(remote, OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::TRUNCATE)
             .await?;
-        let mut buf = vec![0u8; 256 * 1024];
-        let mut total = 0u64;
-        loop {
-            let n = src.read(&mut buf).await?;
-            if n == 0 {
-                break;
-            }
-            crate::progress::check()?;
-            dst.write_all(&buf[..n]).await?;
-            total += n as u64;
-            meter.add(n as u64, remote);
-        }
-        dst.shutdown().await?;
+        let total = pump(&mut src, dst, remote, meter).await?;
         meter.file_done(remote);
         Ok(total)
     }
 
-    async fn upload_resumable(&self, mut src: tokio::fs::File, meta: &std::fs::Metadata, remote: &str, meter: &mut Meter) -> Result<u64> {
-        use tokio::io::AsyncSeekExt;
-        let size = meta.len();
-        let mtime = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_secs());
-        let part = upload_part_path(remote, mtime, size);
-        validate_path(&part)?;
+    async fn upload_resumable(&self, src: tokio::fs::File, meta: &std::fs::Metadata, remote: &str, meter: &mut Meter) -> Result<u64> {
         let sftp = self.sftp().await?;
-        let have = sftp.metadata(&part).await.ok().and_then(|m| m.size).unwrap_or(0);
-        let resume = have > 0 && have <= size;
-        if resume {
-            crate::progress::step(format!("Continuing from {have} bytes of the earlier try …"));
-            meter.add(have, remote);
-            src.seek(std::io::SeekFrom::Start(have)).await?;
-        }
-        let flags = if resume {
-            OpenFlags::WRITE | OpenFlags::CREATE
-        } else {
-            OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::TRUNCATE
-        };
-        let mut dst = sftp.open_with_flags(&part, flags).await?;
-        if resume {
-            dst.seek(std::io::SeekFrom::Start(have)).await?;
-        }
-        let mut buf = vec![0u8; 256 * 1024];
-        let mut total = have.min(size);
-        loop {
-            let n = src.read(&mut buf).await?;
-            if n == 0 {
-                break;
-            }
-            crate::progress::check()?;
-            dst.write_all(&buf[..n]).await?;
-            total += n as u64;
-            meter.add(n as u64, remote);
-        }
-        dst.shutdown().await?;
-        drop(dst);
-        let there = sftp.metadata(&part).await?.size.unwrap_or(0);
-        if there != size || total != size {
-            return Err(Error::Remote {
-                code: 1,
-                stderr: format!("the upload stopped at {there} of {size} bytes; try again to continue it"),
-            });
-        }
-        // The new file takes the old one's permissions, as an overwrite in place would keep them.
-        let old = sftp.metadata(remote).await.ok();
-        if old.is_some() {
-            if sftp.rename(&part, remote).await.is_err() {
-                // Some servers refuse to rename over a file.
-                sftp.remove_file(remote).await?;
-                sftp.rename(&part, remote).await?;
-            }
-            set_mode(&sftp, remote, old.and_then(|m| m.permissions)).await;
-        } else {
-            sftp.rename(&part, remote).await?;
-        }
-        meter.file_done(remote);
-        Ok(size)
+        send_resumable(src, meta.len(), mtime_of(meta), &sftp, remote, remote, meter).await
+    }
+
+    /// Whether the connection is gone, asked after something on it failed: a
+    /// network that went away shows as a timeout long before SSH notices.
+    pub async fn gone(&self) -> bool {
+        self.is_closed()
+            || !matches!(
+                tokio::time::timeout(std::time::Duration::from_secs(8), self.exec("true")).await,
+                Ok(Ok(_))
+            )
     }
 }
 
+/// Send `src` to a part file beside `remote`, going on from what an earlier try
+/// left there, and give it its name once whole. `shown`: the path in the progress.
+async fn send_resumable<R>(
+    mut src: R,
+    size: u64,
+    mtime: u64,
+    sftp: &SftpSession,
+    remote: &str,
+    shown: &str,
+    meter: &mut Meter,
+) -> Result<u64>
+where
+    R: tokio::io::AsyncRead + tokio::io::AsyncSeek + Unpin,
+{
+    let part = upload_part_path(remote, mtime, size);
+    validate_path(&part)?;
+    // What is there now: a link is written through, and a file of someone else's keeps
+    // its owner, so those are written in place, as a rename would replace them.
+    let old = sftp.symlink_metadata(remote).await.ok();
+    let have = sftp.metadata(&part).await.ok().and_then(|m| m.size).unwrap_or(0);
+    let resume = have > 0 && have <= size;
+    let create = OpenFlags::WRITE | OpenFlags::CREATE;
+    let flags = if resume { create } else { create | OpenFlags::TRUNCATE };
+    let opened = match &old {
+        Some(o) if o.is_symlink() => None,
+        _ => match sftp.open_with_flags(&part, flags).await {
+            Ok(f) => {
+                let mine = f.metadata().await.ok().and_then(|m| m.uid);
+                if old.as_ref().is_some_and(|o| o.uid.is_some() && mine.is_some() && o.uid != mine) {
+                    drop(f);
+                    let _ = sftp.remove_file(&part).await;
+                    None
+                } else {
+                    Some(f)
+                }
+            }
+            // The folder takes no new files, but the file itself may be writable.
+            Err(_) if old.is_some() => None,
+            Err(e) => return Err(e.into()),
+        },
+    };
+    let Some(mut dst) = opened else {
+        let dst = sftp.open_with_flags(remote, create | OpenFlags::TRUNCATE).await?;
+        return pump(&mut src, dst, shown, meter).await;
+    };
+    let from = if resume { have } else { 0 };
+    if resume {
+        crate::progress::step(format!("Continuing from {have} bytes of the earlier try …"));
+        meter.add(have, shown);
+        src.seek(std::io::SeekFrom::Start(have)).await?;
+        dst.seek(std::io::SeekFrom::Start(have)).await?;
+    }
+    let total = from + pump(&mut src, dst, shown, meter).await?;
+    let there = sftp.metadata(&part).await?.size.unwrap_or(0);
+    if there != size || total != size {
+        if there > size || total != there {
+            // Not the file it was named after any more: never continue it.
+            let _ = sftp.remove_file(&part).await;
+        }
+        return Err(Error::Remote {
+            code: 1,
+            stderr: format!("the upload stopped at {there} of {size} bytes; try again to continue it"),
+        });
+    }
+    // The new file takes the old one's permissions, as an overwrite in place would keep them.
+    if let Some(old) = old {
+        if sftp.rename(&part, remote).await.is_err() {
+            // Some servers refuse to rename over a file.
+            sftp.remove_file(remote).await?;
+            sftp.rename(&part, remote).await?;
+        }
+        set_mode(sftp, remote, old.permissions).await;
+    } else {
+        sftp.rename(&part, remote).await?;
+    }
+    Ok(size)
+}
+
+/// Copy everything left in `src` into `dst` and close it. Returns the bytes.
+async fn pump<R: tokio::io::AsyncRead + Unpin>(
+    src: &mut R,
+    mut dst: russh_sftp::client::fs::File,
+    shown: &str,
+    meter: &mut Meter,
+) -> Result<u64> {
+    let mut buf = vec![0u8; 256 * 1024];
+    let mut total = 0u64;
+    loop {
+        let n = src.read(&mut buf).await?;
+        if n == 0 {
+            break;
+        }
+        crate::progress::check()?;
+        dst.write_all(&buf[..n]).await?;
+        total += n as u64;
+        meter.add(n as u64, shown);
+    }
+    dst.shutdown().await?;
+    Ok(total)
+}
+
+/// The files a folder transfer has finished, so trying again after a dropped
+/// connection doesn't send them once more. In memory, for an hour; a file counts
+/// only while its size and time at the source are the same.
+struct Ledger(String);
+
+#[derive(Default)]
+struct Pages {
+    begun: bool,
+    used: Option<std::time::Instant>,
+    files: std::collections::HashMap<String, (u64, u64)>,
+}
+
+static LEDGERS: once_cell::sync::Lazy<std::sync::Mutex<std::collections::HashMap<String, Pages>>> =
+    once_cell::sync::Lazy::new(Default::default);
+
+impl Ledger {
+    fn open(key: String) -> Self {
+        let l = Self(key);
+        let mut all = LEDGERS.lock().unwrap_or_else(|p| p.into_inner());
+        all.retain(|_, p| p.used.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(3600)));
+        drop(all);
+        l
+    }
+
+    fn with<T>(&self, f: impl FnOnce(&mut Pages) -> T) -> T {
+        let mut all = LEDGERS.lock().unwrap_or_else(|p| p.into_inner());
+        let p = all.entry(self.0.clone()).or_default();
+        p.used = Some(std::time::Instant::now());
+        f(p)
+    }
+
+    fn begun(&self) -> bool {
+        self.with(|p| p.begun)
+    }
+
+    fn begin(&self) {
+        self.with(|p| p.begun = true)
+    }
+
+    fn has(&self, path: &str, mark: (u64, u64)) -> bool {
+        self.with(|p| p.files.get(path) == Some(&mark))
+    }
+
+    fn add(&self, path: &str, mark: (u64, u64)) {
+        self.with(|p| p.files.insert(path.into(), mark));
+    }
+
+    /// The whole transfer is done: the next one starts afresh.
+    fn close(self) {
+        LEDGERS.lock().unwrap_or_else(|p| p.into_inner()).remove(&self.0);
+    }
+}
+
+fn mtime_of(m: &std::fs::Metadata) -> u64 {
+    m.modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs())
+}
+
 /// Files this big or bigger are uploaded in a way that can be continued.
-const RESUME_MIN: u64 = 64 * 1024 * 1024;
+const RESUME_MIN: u64 = 8 * 1024 * 1024;
 
 /// Where an upload waits until it is whole: beside the target, named after the local
 /// file's time and size, so a changed file never continues an old part.
@@ -943,25 +1069,18 @@ async fn set_mode(sftp: &SftpSession, path: &str, perm: Option<u32>) {
     }
 }
 
-async fn copy_file(from: &SftpSession, src: &str, to: &SftpSession, dst: &str, perm: Option<u32>, meter: &mut Meter) -> Result<u64> {
+async fn copy_file(from: &SftpSession, src: &str, to: &SftpSession, dst: &str, attrs: &FileAttributes, meter: &mut Meter) -> Result<u64> {
     let mut reader = from.open(src).await?;
-    let mut writer = to
-        .open_with_flags(dst, OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::TRUNCATE)
-        .await?;
-    let mut buf = vec![0u8; 256 * 1024];
-    let mut total = 0u64;
-    loop {
-        let n = reader.read(&mut buf).await?;
-        if n == 0 {
-            break;
+    let total = match (attrs.size, attrs.mtime) {
+        (Some(size), Some(mtime)) if size >= RESUME_MIN => send_resumable(reader, size, u64::from(mtime), to, dst, src, meter).await?,
+        _ => {
+            let writer = to
+                .open_with_flags(dst, OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::TRUNCATE)
+                .await?;
+            pump(&mut reader, writer, src, meter).await?
         }
-        crate::progress::check()?;
-        writer.write_all(&buf[..n]).await?;
-        total += n as u64;
-        meter.add(n as u64, src);
-    }
-    writer.shutdown().await?;
-    set_mode(to, dst, perm).await;
+    };
+    set_mode(to, dst, attrs.permissions).await;
     meter.file_done(src);
     Ok(total)
 }

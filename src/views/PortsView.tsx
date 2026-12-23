@@ -18,12 +18,12 @@ const WHERE: Record<ListeningPort["scope"], string> = {
 
 function FirewallBadge({ p, firewallActive }: { p: ListeningPort; firewallActive: boolean }) {
   if (p.scope === "local") return <span className="faint">Not reachable from outside</span>;
-  if (!firewallActive) return <span className="badge warn" title="No active ufw firewall: anyone who can reach the server can reach this port">No firewall</span>;
+  if (!firewallActive) return <span className="badge warn" title="No active firewall: anyone who can reach the server can reach this port">No firewall</span>;
   switch (p.firewall) {
-    case "open": return <span className="badge" title="ufw lets the internet reach this port">Allowed</span>;
-    case "blocked": return <span className="badge ok" title="ufw blocks this port for the internet">Blocked</span>;
-    case "restricted": return <span className="badge" title="ufw allows only some addresses">Some addresses</span>;
-    case "docker": return <span className="badge warn" title="Docker publishes container ports with its own iptables rules, past ufw. Bind it to 127.0.0.1 in the compose file if it shouldn't be public.">Docker bypasses ufw</span>;
+    case "open": return <span className="badge" title="The firewall lets the internet reach this port">Allowed</span>;
+    case "blocked": return <span className="badge ok" title="The firewall blocks this port for the internet">Blocked</span>;
+    case "restricted": return <span className="badge" title="The firewall allows only some addresses">Some addresses</span>;
+    case "docker": return <span className="badge warn" title="Docker publishes container ports with its own rules, past the firewall. Bind it to 127.0.0.1 in the compose file if it shouldn't be public.">Docker bypasses ufw</span>;
     default: return <span className="faint">—</span>;
   }
 }
@@ -55,7 +55,7 @@ export function PortsView({ s }: { s: SessionState }) {
 
   const toast = useStore((x) => x.toast);
   async function setBlocked(p: ListeningPort, block: boolean) {
-    if (block && !(await confirm({ title: `Block port ${p.port}/${p.protocol}?`, body: `The firewall (ufw) will refuse every new connection to it${p.process ? `, which ${p.process} is listening on` : ""}. You can unblock it here.`, confirmLabel: "Block port", danger: true }))) return;
+    if (block && !(await confirm({ title: `Block port ${p.port}/${p.protocol}?`, body: `The firewall will refuse every new connection to it${p.process ? `, which ${p.process} is listening on` : ""}. You can unblock it here.`, confirmLabel: "Block port", danger: true }))) return;
     try {
       await api.blockPort(sid, p.port, p.protocol, block);
       toast({ kind: "success", title: `Port ${p.port} ${block ? "blocked" : "no longer blocked by Orbital"}` });
@@ -104,7 +104,7 @@ export function PortsView({ s }: { s: SessionState }) {
                     {data.firewallActive && p.scope !== "local" && p.firewall !== "docker" && p.port !== 22 && p.port !== s.profile.port && (
                       p.firewall === "blocked"
                         ? <button className="icon-btn" aria-label={`Unblock port ${p.port}`} title="Remove Orbital's block (other rules stay)" onClick={() => void setBlocked(p, false)}><Undo2 size={13} /></button>
-                        : <button className="icon-btn" aria-label={`Block port ${p.port}`} title="Block with the firewall (ufw)" onClick={() => void setBlocked(p, true)}><Ban size={13} /></button>
+                        : <button className="icon-btn" aria-label={`Block port ${p.port}`} title="Block with the firewall" onClick={() => void setBlocked(p, true)}><Ban size={13} /></button>
                     )}
                     {p.protocol === "tcp" && p.port !== 22 && <button className="icon-btn" aria-label={`Open port ${p.port} on this computer`} title="Open on this computer (tunnel)" onClick={() => forward(s, p.port, p.scope === "address" ? p.address : "localhost")}><Cable size={13} /></button>}
                   </td>

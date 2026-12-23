@@ -1,5 +1,6 @@
 //! "Explain this": a failed service, a crashed container or some log lines,
-//! explained by Claude or ChatGPT with the user's own key.
+//! explained by Claude or ChatGPT with the user's own key, or by a model that
+//! runs on this computer (Ollama, LM Studio, llama.cpp), where nothing leaves it.
 //!
 //! What leaves this computer is one text. [`prepare`] builds it and hides
 //! what looks like a secret, an email address or a public IP address; the
@@ -99,6 +100,39 @@ pub struct Explanation {
 pub struct AiSettings {
     pub provider: Provider,
     pub model: String,
+    /// Where a model of your own answers; None for the others.
+    #[serde(default)]
+    pub address: Option<String>,
+}
+
+/// Where Ollama listens unless it's told otherwise.
+pub const OLLAMA: &str = "http://127.0.0.1:11434";
+
+/// The address of a model of your own, without the `/v1` of its API. Plain
+/// http only inside this computer or a private network: the text sent is log lines.
+pub fn check_address(address: &str) -> Result<String> {
+    let bad = |why: &str| Err(Error::InvalidInput(why.into()));
+    let a = address.trim().trim_end_matches('/');
+    let a = a.strip_suffix("/v1").unwrap_or(a).trim_end_matches('/');
+    let a = if a.contains("://") { a.to_string() } else { format!("http://{a}") };
+    let Ok(u) = reqwest::Url::parse(&a) else {
+        return bad("that isn't an address, such as http://127.0.0.1:11434");
+    };
+    let Some(host) = u.host_str().filter(|_| matches!(u.scheme(), "http" | "https")) else {
+        return bad("the address must start with http:// or https://");
+    };
+    if !u.username().is_empty() || u.password().is_some() || u.query().is_some() || u.fragment().is_some() {
+        return bad("leave names, passwords and options out of the address");
+    }
+    let near = match host.trim_matches(['[', ']']).parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => !public_v4(ip) && !ip.is_unspecified(),
+        Ok(std::net::IpAddr::V6(ip)) => !public_v6(ip) && !ip.is_unspecified(),
+        Err(_) => host == "localhost" || host.ends_with(".local") || host.ends_with(".localhost") || !host.contains('.'),
+    };
+    if u.scheme() == "http" && !near {
+        return bad("that address isn't on this computer or your network, so it needs https://");
+    }
+    Ok(a)
 }
 
 pub fn default_model(p: Provider) -> &'static str {
@@ -108,7 +142,7 @@ pub fn default_model(p: Provider) -> &'static str {
     }
 }
 
-static MODEL: Lazy<Regex> = Lazy::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$").unwrap());
+static MODEL: Lazy<Regex> = Lazy::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,149}$").unwrap());
 static API_KEY: Lazy<Regex> = Lazy::new(|| Regex::new(r"^[A-Za-z0-9_-]{20,300}$").unwrap());
 
 pub fn check_model(m: &str) -> Result<&str> {
@@ -562,6 +596,11 @@ pub fn parse_answer(p: Provider, reply: &str) -> Result<(String, String, bool)> 
             (c["message"]["content"].as_str().unwrap_or_default().to_string(), stop == "length")
         }
     };
+    // Some models of your own write their thinking into the answer.
+    let text = match text.split_once("</think>") {
+        Some((thinking, answer)) if p == Provider::Local && thinking.trim_start().starts_with("<think>") => answer.to_string(),
+        _ => text,
+    };
     let text = text.trim().to_string();
     if text.is_empty() {
         return Err(Error::Other("the AI sent an empty answer; try again".into()));
@@ -616,8 +655,99 @@ pub async fn models(bases: &Bases, p: Provider, key: &str) -> Result<Vec<AiModel
     Ok(found)
 }
 
+async fn send_local(r: reqwest::RequestBuilder, address: &str) -> Result<String> {
+    let r = r.send().await.map_err(|e| {
+        Error::Other(if e.is_connect() {
+            format!("nothing answers at {address}. Start Ollama (or the program that runs your model) and try again")
+        } else if e.is_timeout() {
+            "the model took too long to answer. Send fewer lines, or choose a smaller model".into()
+        } else {
+            format!("couldn't reach {address}: {}", crate::dns::net_error(&e))
+        })
+    })?;
+    let status = r.status().as_u16();
+    let body = r
+        .text()
+        .await
+        .map_err(|e| Error::Other(format!("the answer from {address} was cut off: {}", crate::dns::net_error(&e))))?;
+    if status == 200 {
+        return Ok(body);
+    }
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+    let why = v["error"]["message"].as_str().or_else(|| v["error"].as_str()).unwrap_or_default();
+    let why: String = why.chars().take(300).collect();
+    Err(Error::Other(
+        format!("{address} answered with an error ({status}) {why}").trim_end().into(),
+    ))
+}
+
+/// The models at an address of your own (Ollama, LM Studio, llama.cpp, vLLM).
+pub async fn local_models(address: &str) -> Result<Vec<AiModel>> {
+    let c = local_client(Duration::from_secs(10))?;
+    let body = send_local(c.get(format!("{address}/v1/models")), address).await?;
+    let found = crate::agent::parse_models(Provider::Local, &body);
+    if found.is_empty() {
+        return Err(Error::Other(format!(
+            "{address} answers, but has no model yet. With Ollama, get one with: ollama pull qwen3"
+        )));
+    }
+    Ok(found)
+}
+
+/// Straight to the address, never through a proxy set for the internet.
+fn local_client(timeout: Duration) -> Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(timeout)
+        .build()
+        .map_err(|e| Error::Other(e.to_string()))
+}
+
+/// Room for the instructions, [`MAX_CHARS`] of logs and the answer. Ollama's own
+/// default is smaller, and it drops the start of what doesn't fit without a word.
+const LOCAL_CONTEXT: usize = 16_384;
+
+async fn ask_local(address: &str, s: &AiSettings, text: &str) -> Result<Explanation> {
+    // A big model on a laptop first loads for a while, then writes slowly.
+    let c = local_client(Duration::from_secs(600))?;
+    let mut b = body(s, text);
+    let ollama = send_local(c.get(format!("{address}/api/version")).timeout(Duration::from_secs(5)), address)
+        .await
+        .is_ok_and(|v| v.contains("\"version\""));
+    let url = if ollama {
+        b["stream"] = false.into();
+        b["options"] = serde_json::json!({ "num_ctx": LOCAL_CONTEXT });
+        format!("{address}/api/chat")
+    } else {
+        format!("{address}/v1/chat/completions")
+    };
+    let r = c.post(url).header("content-type", "application/json").body(b.to_string());
+    let mut reply = send_local(r, address).await?;
+    if ollama {
+        // Its own API answers with one message instead of a list of choices.
+        let v: serde_json::Value = serde_json::from_str(&reply).unwrap_or_default();
+        reply = serde_json::json!({
+            "model": v["model"],
+            "choices": [{ "message": v["message"], "finish_reason": v["done_reason"] }],
+        })
+        .to_string();
+    }
+    let (answer, model, cut_short) = parse_answer(Provider::Local, &reply)?;
+    Ok(Explanation {
+        answer,
+        model: if model.is_empty() { s.model.clone() } else { model },
+        cut_short,
+        sent: text.into(),
+    })
+}
+
 /// Send `text` (already [`outgoing`]) and return the answer.
 pub async fn ask(bases: &Bases, s: &AiSettings, key: &str, text: &str) -> Result<Explanation> {
+    if s.provider == Provider::Local {
+        return ask_local(s.address.as_deref().unwrap_or(OLLAMA), s, text).await;
+    }
     let c = client(Duration::from_secs(180))?;
     let b = body(s, text);
     let mut r = match s.provider {
@@ -891,6 +1021,7 @@ mod tests {
                 &AiSettings {
                     provider,
                     model: model.into(),
+                    address: None,
                 },
                 "hello",
             )
@@ -940,5 +1071,37 @@ mod tests {
                 .2
         );
         assert!(gpt(r#"{"choices":[]}"#).is_err());
+    }
+
+    #[test]
+    fn addresses_of_your_own_models() {
+        for (given, want) in [
+            ("127.0.0.1:11434", "http://127.0.0.1:11434"),
+            (" http://localhost:1234/v1/ ", "http://localhost:1234"),
+            ("http://192.168.1.20:8080/", "http://192.168.1.20:8080"),
+            ("http://[::1]:11434", "http://[::1]:11434"),
+            ("http://gpu-box:11434", "http://gpu-box:11434"),
+            ("https://ai.example.com/llm/v1", "https://ai.example.com/llm"),
+        ] {
+            assert_eq!(check_address(given).unwrap(), want);
+        }
+        for bad in [
+            "",
+            "http://203.0.113.5:11434",
+            "http://ai.example.com",
+            "ftp://localhost",
+            "http://me:pw@localhost:1234",
+            "http://localhost/?a=1",
+        ] {
+            assert!(check_address(bad).is_err(), "{bad}");
+        }
+        assert!(check_model("qwen/qwen3-8b").is_ok() && check_model("qwen3:8b").is_ok() && check_model("a b").is_err());
+    }
+
+    #[test]
+    fn a_models_thinking_is_left_out() {
+        let reply = r#"{"choices":[{"message":{"content":"<think>\nhm\n</think>\n\nThe disk is full."},"finish_reason":"stop"}]}"#;
+        assert_eq!(parse_answer(Provider::Local, reply).unwrap().0, "The disk is full.");
+        assert!(parse_answer(Provider::Openai, reply).unwrap().0.starts_with("<think>"));
     }
 }

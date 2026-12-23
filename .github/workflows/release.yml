@@ -230,7 +230,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
-            libssl-dev patchelf rpm file xvfb dbus dbus-x11 desktop-file-utils
+            libssl-dev libudev-dev patchelf rpm file xvfb dbus dbus-x11 desktop-file-utils
       - run: npm ci
       - name: Update settings and destination
         id: prep

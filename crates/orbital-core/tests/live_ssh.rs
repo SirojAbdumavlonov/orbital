@@ -2331,7 +2331,18 @@ async fn tmux_session_survives_closing_the_terminal() {
     }
     let name = format!("orbital-it-{}", std::process::id());
     let tid = engine
-        .open_terminal(&a.id, 100, 30, None, false, Launch::Tmux { session: name.clone() }, |_| {})
+        .open_terminal(
+            &a.id,
+            100,
+            30,
+            None,
+            false,
+            Launch::Tmux {
+                session: name.clone(),
+                window: None,
+            },
+            |_| {},
+        )
         .await
         .unwrap();
     let mut listed = false;
@@ -2354,6 +2365,99 @@ async fn tmux_session_survives_closing_the_terminal() {
         .run_command(&a.id, &format!("tmux kill-session -t {name}"), false)
         .await
         .unwrap();
+}
+
+/// Windows of one tmux session, each in its own terminal: they show different windows at
+/// once, closing a tab keeps its window, and a window that closes ends its tab.
+#[tokio::test]
+async fn tmux_windows_open_as_separate_terminals() {
+    use orbital_core::terminal::{Launch, TermEvent};
+    use std::sync::Mutex;
+    let Some(e) = env() else { return };
+    let Some(key) = e.key.clone() else { return };
+    let engine = engine();
+    let p = engine.create_profile(profile(&e, AuthMethod::Key, Some(key))).unwrap();
+    let a = connect(&engine, &p.id, None).await;
+    let run = |c: String| {
+        let (engine, id) = (&engine, a.id.clone());
+        async move { engine.run_command(&id, &c, false).await.unwrap().stdout }
+    };
+    if run("command -v tmux || true".into()).await.trim().is_empty() {
+        return;
+    }
+    let name = format!("orbital-win-{}", std::process::id());
+    run(format!("tmux new-session -d -s {name} -n first 'cat; sleep 1'")).await;
+    let second = engine.tmux_new_window(&a.id, &name, false).await.unwrap();
+    let windows = || async {
+        let all = engine.tmux_sessions(&a.id, false).await.unwrap();
+        assert!(all.iter().all(|s| !s.name.starts_with("orbital-view")), "{all:?}");
+        all.into_iter().find(|s| s.name == name).unwrap().open
+    };
+    let two = windows().await;
+    assert_eq!(two.len(), 2);
+    assert!(two[0].active && two[0].name == "first" && two[1].id == second.id);
+
+    let mut tabs = Vec::new();
+    for w in &two {
+        let (seen, over) = (
+            Arc::new(Mutex::new(Vec::<u8>::new())),
+            Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        );
+        let (s2, o2) = (seen.clone(), over.clone());
+        let launch = Launch::Tmux {
+            session: name.clone(),
+            window: Some(w.id),
+        };
+        let id = engine
+            .open_terminal(&a.id, 90, 20, None, false, launch, move |ev| match ev {
+                TermEvent::Data(d) => s2.lock().unwrap().extend(d),
+                TermEvent::Exit(_) => o2.store(true, std::sync::atomic::Ordering::SeqCst),
+                TermEvent::Quiet(_) => {}
+            })
+            .await
+            .unwrap();
+        tabs.push((id, seen, over));
+    }
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    engine.terminal_write(&tabs[0].0, b"alpha-one\r").await.unwrap();
+    engine.terminal_write(&tabs[1].0, b"echo beta-$((40+2))\r").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    let text = |i: usize| String::from_utf8_lossy(&tabs[i].1.lock().unwrap()).to_string();
+    assert!(text(0).contains("alpha-one") && !text(0).contains("beta-42"), "{}", text(0));
+    assert!(text(1).contains("beta-42") && !text(1).contains("alpha-one"), "{}", text(1));
+
+    // Closing a tab keeps its window and removes only Orbital's view.
+    engine.terminal_close(&tabs[1].0).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(windows().await.len(), 2);
+    let views = run("tmux ls -F '#{session_name}'".into()).await;
+    assert_eq!(views.matches("orbital-view").count(), 1, "{views}");
+
+    // The program in the first window ends: its tab ends too, instead of showing the other window.
+    engine.terminal_write(&tabs[0].0, b"\x04").await.unwrap();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(tabs[0].2.load(std::sync::atomic::Ordering::SeqCst), "{}", text(0));
+    assert_eq!(windows().await.len(), 1, "the session and its other window stay");
+
+    // A window that is gone says so.
+    let seen = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let s2 = seen.clone();
+    let launch = Launch::Tmux {
+        session: name.clone(),
+        window: Some(two[0].id),
+    };
+    engine
+        .open_terminal(&a.id, 90, 20, None, false, launch, move |ev| {
+            if let TermEvent::Data(d) = ev {
+                s2.lock().unwrap().extend(d)
+            }
+        })
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert!(String::from_utf8_lossy(&seen.lock().unwrap()).contains("has been closed"));
+    run(format!("tmux kill-session -t ={name}")).await;
+    assert!(!run("tmux ls 2>&1 || true".into()).await.contains(&name));
 }
 
 /// Disk cleanup scans without changing anything; Stop process ends a process
@@ -4150,6 +4254,11 @@ async fn files_searched_packed_and_given_away() {
         .unwrap()
         .check()
         .unwrap();
+    // A folder whose default ACL lets others read new files, where the server has ACLs.
+    engine
+        .run_command(&s.id, &format!("setfacl -d -m u::rwx,g::rwx,o::r-x {d} 2>/dev/null || true"), true)
+        .await
+        .unwrap();
     let names = vec!["my site".to_string(), "root.key".to_string()];
     let ar = format!("{d}/all.tar.gz");
     engine.compress(&s.id, &d, &names, &ar).await.unwrap();
@@ -5601,7 +5710,7 @@ async fn run_in_terminal(engine: &Engine, sid: &str, command: &str) -> String {
         .await
         .unwrap();
     let mut text = String::new();
-    for _ in 0..100 {
+    for _ in 0..800 {
         tokio::time::sleep(Duration::from_millis(100)).await;
         text = String::from_utf8_lossy(&out.lock().unwrap()).into_owned();
         if text.contains("done-marker") {
@@ -5672,4 +5781,662 @@ async fn agent_is_forwarded_only_to_servers_that_were_picked() {
     let _ = agent.wait();
     assert!(!without.contains("orbital-forward-test"), "{without}");
     assert!(with.contains("orbital-forward-test"), "{with}");
+}
+
+/// A TCP relay to the test server that cuts every connection once `budget` bytes went through it.
+async fn cutting_relay(e: &Env, budget: std::sync::Arc<std::sync::atomic::AtomicI64>) -> u16 {
+    use std::sync::atomic::Ordering;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    let to = format!("{}:{}", e.host, e.port);
+    tokio::spawn(async move {
+        while let Ok((c, _)) = l.accept().await {
+            let Ok(s) = tokio::net::TcpStream::connect(&to).await else {
+                continue;
+            };
+            let budget = budget.clone();
+            tokio::spawn(async move {
+                let (mut cr, mut cw) = c.into_split();
+                let (mut sr, mut sw) = s.into_split();
+                let b = budget.clone();
+                let up = async move {
+                    let mut buf = vec![0u8; 65536];
+                    while let Ok(n) = cr.read(&mut buf).await {
+                        if n == 0 || b.fetch_sub(n as i64, Ordering::SeqCst) < 0 || sw.write_all(&buf[..n]).await.is_err() {
+                            break;
+                        }
+                    }
+                };
+                let down = async move {
+                    let mut buf = vec![0u8; 65536];
+                    while let Ok(n) = sr.read(&mut buf).await {
+                        if n == 0 || budget.fetch_sub(n as i64, Ordering::SeqCst) < 0 || cw.write_all(&buf[..n]).await.is_err() {
+                            break;
+                        }
+                    }
+                };
+                tokio::select! { _ = up => {}, _ = down => {} }
+            });
+        }
+    });
+    port
+}
+
+/// The connection drops in the middle of an upload, a download, a folder upload and a copy
+/// between servers: each says which connection was lost, leaves nothing half-written under
+/// the real name, and goes on from there on a new connection.
+#[tokio::test]
+async fn transfers_continue_after_the_connection_drops() {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    let Some(e) = env() else { return };
+    let Some(input) = key_profile(&e) else { return };
+    let engine = engine();
+    let budget = std::sync::Arc::new(AtomicI64::new(i64::MAX));
+    let port = cutting_relay(&e, budget.clone()).await;
+    let direct = engine.create_profile(input.clone()).unwrap();
+    let flaky = engine
+        .create_profile(orbital_core::profiles::ProfileInput { port: Some(port), ..input })
+        .unwrap();
+    let ok = connect(&engine, &direct.id, None).await;
+    let d = format!("{}/orbital-it-drop", ok.home);
+    engine.run_command(&ok.id, &format!("rm -rf {d}; mkdir {d}"), false).await.unwrap();
+    let sum = |p: String| {
+        let (engine, id) = (&engine, ok.id.clone());
+        async move {
+            let o = engine.run_command(&id, &format!("sha256sum < {p}"), false).await.unwrap();
+            o.stdout[..64].to_string()
+        }
+    };
+    let there = |p: String| {
+        let (engine, id) = (&engine, ok.id.clone());
+        async move { engine.run_command(&id, &format!("test -e {p}"), false).await.unwrap().ok() }
+    };
+    const MB: i64 = 1024 * 1024;
+    let unlimited = || budget.store(i64::MAX, Ordering::SeqCst);
+    let cut_after = |n: i64| budget.store(n, Ordering::SeqCst);
+    let lost = |r: Result<u64, Error>, id: &str| match r {
+        Err(Error::NotConnected(sid)) => assert_eq!(sid, id),
+        other => panic!("{other:?}"),
+    };
+
+    let tmp = tempfile::tempdir().unwrap();
+    let local = tmp.path().join("big.bin");
+    let data: Vec<u8> = (0..24 * MB as u64).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
+    std::fs::write(&local, &data).unwrap();
+
+    // Upload.
+    let s = connect(&engine, &flaky.id, None).await;
+    cut_after(12 * MB);
+    let up = format!("{d}/big.bin");
+    lost(engine.upload(&s.id, &local, &up).await, &s.id);
+    assert!(!there(up.clone()).await, "nothing half-written under the real name");
+    let part = engine
+        .run_command(&ok.id, &format!("stat -c %s {up}.orbital-part-*"), false)
+        .await
+        .unwrap();
+    let had: u64 = part.stdout.trim().parse().unwrap();
+    assert!(had > 4 * MB as u64, "{had}");
+    // The rest fits in this budget only if the first part isn't sent again.
+    cut_after(24 * MB - had as i64 + 2 * MB);
+    let s = engine.connect(&flaky.id, ConnectOptions::default()).await.unwrap();
+    assert_eq!(engine.upload(&s.id, &local, &up).await.unwrap(), data.len() as u64);
+    let want = sum(up.clone()).await;
+
+    // Download.
+    let back = tmp.path().join("back.bin");
+    cut_after(12 * MB);
+    lost(engine.download(&s.id, &up, &back).await, &s.id);
+    assert!(!back.exists());
+    unlimited();
+    let s = engine.connect(&flaky.id, ConnectOptions::default()).await.unwrap();
+    cut_after(20 * MB);
+    engine.download(&s.id, &up, &back).await.unwrap();
+    assert_eq!(std::fs::read(&back).unwrap(), data);
+
+    // Between servers: a folder with one big file and small ones.
+    let src = format!("{d}/src");
+    engine
+        .run_command(
+            &ok.id,
+            &format!("mkdir {src} && cp {up} {src}/big.bin && head -c 6000000 {up} > {src}/a.bin && cp {src}/a.bin {src}/b.bin"),
+            false,
+        )
+        .await
+        .unwrap()
+        .check()
+        .unwrap();
+    unlimited();
+    let s = engine.connect(&flaky.id, ConnectOptions::default()).await.unwrap();
+    cut_after(20 * MB);
+    let r = engine.copy_between(&ok.id, &src, &s.id, &format!("{d}/dst"), false).await;
+    lost(r.map(|r| r.bytes), &s.id);
+    unlimited();
+    let s = engine.connect(&flaky.id, ConnectOptions::default()).await.unwrap();
+    let rep = engine.copy_between(&ok.id, &src, &s.id, &format!("{d}/dst"), false).await.unwrap();
+    assert_eq!(rep.files, 3);
+    let o = engine
+        .run_command(&ok.id, &format!("diff -r {src} {d}/dst && ls -A {d}/dst | wc -l"), false)
+        .await
+        .unwrap();
+    assert_eq!(o.stdout.trim(), "3", "{o:?}");
+    // Finished: the same folder again is refused as usual.
+    let again = engine.copy_between(&ok.id, &src, &s.id, &format!("{d}/dst"), false).await;
+    assert!(matches!(again, Err(Error::InvalidInput(_))), "{again:?}");
+
+    // A folder upload doesn't send its finished files twice.
+    let tree = tmp.path().join("tree");
+    std::fs::create_dir(&tree).unwrap();
+    for i in 0..6 {
+        std::fs::write(tree.join(format!("{i}.bin")), &data[..4 * MB as usize]).unwrap();
+    }
+    cut_after(15 * MB);
+    lost(engine.upload(&s.id, &tree, &format!("{d}/tree")).await, &s.id);
+    unlimited();
+    let s = engine.connect(&flaky.id, ConnectOptions::default()).await.unwrap();
+    cut_after(20 * MB);
+    assert_eq!(engine.upload(&s.id, &tree, &format!("{d}/tree")).await.unwrap(), 24 * MB as u64);
+    unlimited();
+    let o = engine
+        .run_command(
+            &ok.id,
+            &format!("cat {d}/tree/*.bin | wc -c; sha256sum {d}/tree/*.bin | cut -c1-64 | sort -u | wc -l"),
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(o.stdout.split_whitespace().collect::<Vec<_>>(), [&(24 * MB).to_string(), "1"]);
+
+    // Over a link: the file it points to changes, the link stays.
+    engine
+        .run_command(&ok.id, &format!("echo x > {d}/real; ln -s {d}/real {d}/link"), false)
+        .await
+        .unwrap();
+    engine.upload(&ok.id, &local, &format!("{d}/link")).await.unwrap();
+    assert_eq!(sum(format!("{d}/real")).await, want);
+    assert!(engine.run_command(&ok.id, &format!("test -L {d}/link"), false).await.unwrap().ok());
+    engine.remove(&ok.id, &d, true).await.unwrap();
+}
+
+/// A wildcard through DNS up to where a real domain would be needed: the plugin is
+/// installed, the token is kept for root only, never logged, and goes when the request
+/// fails. Asks Let's Encrypt's staging server for a name nobody can own.
+#[tokio::test]
+async fn wildcard_certificate_token_stays_with_root_and_goes_on_failure() {
+    use orbital_core::certbot::{DnsIssueRequest, DnsProvider};
+    let Some(e) = env() else { return };
+    if std::env::var("ORBITAL_IT_NGINX").is_err() || std::env::var("ORBITAL_IT_NO_PASSWORD").is_ok() {
+        return;
+    }
+    let engine = engine();
+    let s = sudo_session(&engine, &e).await;
+    if engine.certbot_status(&s.id).await.is_err() {
+        eprintln!("skipped: no certbot");
+        return;
+    }
+    let root = |c: String| {
+        let (engine, id) = (&engine, s.id.clone());
+        async move { engine.run_command(&id, &c, true).await.unwrap().stdout.trim().to_string() }
+    };
+    let dir = "/etc/letsencrypt/orbital-dns";
+    let f = format!("{dir}/cloudflare.ini");
+    root(format!("rm -rf {dir}")).await;
+    let req = DnsIssueRequest {
+        domains: vec!["*.orbital-it.invalid".into()],
+        email: None,
+        provider: DnsProvider::Cloudflare,
+        staging: true,
+        agree_tos: true,
+    };
+    // New each run: sudo's log on the test server keeps the searches of earlier ones.
+    let token = format!("orbital-it-token-{:020}", chrono::Utc::now().timestamp_micros());
+    let token = token.as_str();
+    let o = engine.certbot_issue_dns(&s.id, req.clone(), Some(token)).await.unwrap();
+    assert!(!o.ok(), "{o:?}");
+    let st = engine.certbot_status(&s.id).await.unwrap();
+    assert!(st.plugins.iter().any(|p| p == "dns-cloudflare"), "{:?}", st.plugins);
+    assert!(st.dns_tokens.is_empty(), "a token that didn't work is removed");
+    // One that was there before comes back.
+    root(format!("mkdir -p {dir}; chmod 700 {dir}; echo before > {f}; chmod 600 {f}")).await;
+    engine.certbot_issue_dns(&s.id, req, Some(token)).await.unwrap();
+    assert_eq!(
+        root(format!("cat {f}; stat -c '%U %a' {f} {dir}; ls {dir}")).await,
+        "before\nroot 600\nroot 700\ncloudflare.ini"
+    );
+    assert_eq!(engine.certbot_status(&s.id).await.unwrap().dns_tokens, [DnsProvider::Cloudflare]);
+    let log = serde_json::to_string(&engine.audit_query(&AuditFilter::default()).unwrap()).unwrap();
+    assert!(!log.contains(token) && log.contains("certificate.dns_token"));
+    // The bracket keeps this search's own line in sudo's log from matching.
+    let find = token.replacen("token", "tok[e]n", 1);
+    assert_eq!(
+        root(format!("grep -rl {find} /var/log /etc/letsencrypt 2>/dev/null | wc -l")).await,
+        "0"
+    );
+    root(format!("rm -rf {dir}")).await;
+}
+
+/// firewalld on a real Rocky Linux (scripts/it-docker.sh rocky). Opt in with
+/// ORBITAL_IT_FIREWALLD_PORT, its sshd's port; the user and password are the usual ones.
+#[tokio::test]
+async fn firewalld_rules_blocks_and_the_lockout_check() {
+    use orbital_core::firewalld::{Action, FirewalldRule, Item, Protocol};
+    let Some(mut e) = env() else { return };
+    let Some(port) = std::env::var("ORBITAL_IT_FIREWALLD_PORT").ok().and_then(|p| p.parse().ok()) else {
+        eprintln!("skipped: set ORBITAL_IT_FIREWALLD_PORT");
+        return;
+    };
+    e.port = port;
+    let engine = engine();
+    let s = sudo_session(&engine, &e).await;
+    let sid = s.id.as_str();
+    let st = engine.firewalld_set_enabled(sid, true, false).await.unwrap();
+    assert!(st.active && st.zone == "public", "{st:?}");
+    let rule = |port: &str, address: Option<&str>, action| FirewalldRule {
+        zone: "public".into(),
+        action,
+        service: None,
+        port: Some(port.into()),
+        protocol: Protocol::Tcp,
+        address: address.map(String::from),
+    };
+    let has = |st: &orbital_core::firewalld::FirewalldStatus, i: &Item| st.has("public", i);
+    let web = Item::Port("8080/tcp".into());
+    let pg = Item::Rich("rule family=\"ipv4\" source address=\"10.0.0.0/8\" port port=\"5432\" protocol=\"tcp\" accept".into());
+    let st = engine.firewalld_add(sid, rule("8080", None, Action::Allow), false).await.unwrap();
+    assert!(has(&st, &web));
+    let st = engine
+        .firewalld_add(sid, rule("5432", Some("10.0.0.0/8"), Action::Allow), false)
+        .await
+        .unwrap();
+    assert!(has(&st, &pg), "{:?}", st.zone_named("public"));
+    // Saved too, not only running.
+    let saved = engine
+        .run_command(sid, "firewall-cmd --permanent --zone=public --list-all", true)
+        .await
+        .unwrap()
+        .stdout;
+    assert!(saved.contains("8080/tcp") && saved.contains("5432"), "{saved}");
+
+    // What would lock us out is refused, before anything is sent.
+    let ssh = Item::Service("ssh".into());
+    for r in [
+        engine.firewalld_remove(sid, "public", ssh.clone(), false).await,
+        engine.firewalld_add(sid, rule("22", None, Action::Drop), false).await,
+        engine.firewalld_add(sid, rule("1-65535", None, Action::Reject), false).await,
+    ] {
+        assert!(matches!(r, Err(Error::PreflightFailed { .. })), "{r:?}");
+    }
+    assert!(has(&engine.firewalld_status(sid).await.unwrap(), &ssh));
+
+    // Ports page and permanent blocks use it.
+    let ports = engine.listening_ports(sid).await.unwrap();
+    assert!(ports.firewall_active);
+    let p = ports.ports.iter().find(|p| p.port == 22 && !p.address.contains(':')).unwrap();
+    assert_eq!(p.firewall.as_deref(), Some("open"));
+    let b = engine.block_address(sid, "198.51.100.77").await.unwrap();
+    assert!(b.active && b.addresses == ["198.51.100.77"], "{b:?}");
+    assert!(engine.unblock_address(sid, "198.51.100.77").await.unwrap().addresses.is_empty());
+    engine.block_port(sid, 8080, "tcp", true).await.unwrap();
+    let st = engine.firewalld_status(sid).await.unwrap();
+    assert_eq!(st.verdict(st.zone_named("public").unwrap(), 8080, "tcp", None), "blocked");
+    engine.block_port(sid, 8080, "tcp", false).await.unwrap();
+
+    // Off: the saved rules can still be changed, and turning it on is checked against them.
+    let st = engine.firewalld_set_enabled(sid, false, false).await.unwrap();
+    assert!(!st.active && has(&st, &web) && has(&st, &pg));
+    let st = engine.firewalld_remove(sid, "public", ssh.clone(), false).await.unwrap();
+    assert!(!has(&st, &ssh));
+    let r = engine.firewalld_set_enabled(sid, true, false).await;
+    assert!(matches!(r, Err(Error::PreflightFailed { .. })), "{r:?}");
+    let mut open = rule("", None, Action::Allow);
+    (open.port, open.service) = (None, Some("ssh".into()));
+    engine.firewalld_add(sid, open, false).await.unwrap();
+    engine.firewalld_set_enabled(sid, true, false).await.unwrap();
+    engine.firewalld_remove(sid, "public", web.clone(), false).await.unwrap();
+    let st = engine.firewalld_remove(sid, "public", pg.clone(), false).await.unwrap();
+    assert!(!has(&st, &web) && !has(&st, &pg));
+    assert!(matches!(
+        engine.firewalld_remove(sid, "public", pg, false).await,
+        Err(Error::InvalidInput(_))
+    ));
+    let log = engine.audit_query(&AuditFilter::default()).unwrap();
+    assert!(log
+        .iter()
+        .any(|ev| ev.action == "firewall.rule_delete" && ev.outcome != Outcome::Success));
+}
+
+/// A security key in software: signs as FIDO2 says, so a real sshd can judge it.
+struct SoftKey {
+    ed25519: bool,
+    pin: Option<&'static str>,
+    touched: std::sync::atomic::AtomicBool,
+    keys: std::sync::Mutex<Vec<(Vec<u8>, Vec<u8>)>>,
+}
+
+impl orbital_core::securitykey::Authenticator for SoftKey {
+    fn sign(
+        &self,
+        r: &orbital_core::securitykey::Request<'_>,
+    ) -> std::result::Result<orbital_core::securitykey::Signed, orbital_core::securitykey::Problem> {
+        use orbital_core::securitykey::Problem;
+        use ring::signature as sig;
+        let keys = self.keys.lock().unwrap();
+        let (_, pkcs8) = keys.iter().find(|(h, _)| h == r.handle).ok_or(Problem::OtherDevice)?;
+        if r.pin.is_some() && r.pin != self.pin {
+            return Err(Problem::Pin { wrong: true });
+        }
+        if !self.touched.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(Problem::NotTouched);
+        }
+        let flags = 1 | if r.pin.is_some() { 4 } else { 0 };
+        let sha = |b: &[u8]| ring::digest::digest(&ring::digest::SHA256, b).as_ref().to_vec();
+        let mut data = sha(r.application.as_bytes());
+        data.push(flags);
+        data.extend_from_slice(&7u32.to_be_bytes());
+        data.extend_from_slice(&sha(r.message));
+        let signature = if self.ed25519 {
+            sig::Ed25519KeyPair::from_pkcs8(pkcs8).unwrap().sign(&data).as_ref().to_vec()
+        } else {
+            let rng = ring::rand::SystemRandom::new();
+            sig::EcdsaKeyPair::from_pkcs8(&sig::ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8, &rng)
+                .unwrap()
+                .sign(&rng, &data)
+                .unwrap()
+                .as_ref()
+                .to_vec()
+        };
+        Ok(orbital_core::securitykey::Signed {
+            signature,
+            flags,
+            counter: 7,
+        })
+    }
+
+    fn make(
+        &self,
+        application: &str,
+        pin: Option<&str>,
+    ) -> std::result::Result<orbital_core::securitykey::Made, orbital_core::securitykey::Problem> {
+        use ring::signature::{self as sig, KeyPair};
+        assert_eq!(application, "ssh:");
+        if self.pin.is_some() && pin != self.pin {
+            return Err(orbital_core::securitykey::Problem::Pin { wrong: pin.is_some() });
+        }
+        let rng = ring::rand::SystemRandom::new();
+        let (pkcs8, public) = if self.ed25519 {
+            let k = sig::Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
+            let public = sig::Ed25519KeyPair::from_pkcs8(k.as_ref()).unwrap().public_key().as_ref().to_vec();
+            (k.as_ref().to_vec(), public)
+        } else {
+            let alg = &sig::ECDSA_P256_SHA256_ASN1_SIGNING;
+            let k = sig::EcdsaKeyPair::generate_pkcs8(alg, &rng).unwrap();
+            let public = sig::EcdsaKeyPair::from_pkcs8(alg, k.as_ref(), &rng)
+                .unwrap()
+                .public_key()
+                .as_ref()
+                .to_vec();
+            (k.as_ref().to_vec(), public)
+        };
+        let handle = uuid::Uuid::new_v4().as_bytes().repeat(4);
+        self.keys.lock().unwrap().push((handle.clone(), pkcs8));
+        Ok(orbital_core::securitykey::Made { handle, public })
+    }
+}
+
+/// Keys kept in a security key: made, allowed on the server, and signed in with. The real
+/// sshd checks the signatures; only the USB conversation with a device isn't covered.
+#[tokio::test]
+async fn security_keys_sign_in_with_a_touch_and_a_pin() {
+    use orbital_core::connecting::ConnectCause;
+    use std::sync::atomic::Ordering;
+    let Some(e) = env() else { return };
+    if std::env::var("ORBITAL_IT_NO_PASSWORD").is_ok() {
+        return;
+    }
+    let engine = engine();
+    let admin = engine.create_profile(profile(&e, AuthMethod::Password, None)).unwrap();
+    let a = connect(&engine, &admin.id, Some(e.pass.clone())).await;
+    let touches = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = touches.clone();
+    orbital_core::securitykey::on_touch(move |w| log.lock().unwrap().push(w.map(String::from)));
+    for ed25519 in [true, false] {
+        let device = Arc::new(SoftKey {
+            ed25519,
+            pin: Some("touch-4821"),
+            touched: true.into(),
+            keys: Default::default(),
+        });
+        orbital_core::securitykey::set_authenticator(device.clone());
+        for verify in [false, true] {
+            let name = format!("id_sk_it_{}", uuid::Uuid::new_v4().simple());
+            assert!(
+                engine.generate_security_key(&name, "it", None, verify).await.is_err(),
+                "its PIN is needed"
+            );
+            let k = engine.generate_security_key(&name, "it", Some("touch-4821"), verify).await.unwrap();
+            assert!(k
+                .public_line
+                .starts_with(if ed25519 { "sk-ssh-ed25519@" } else { "sk-ecdsa-sha2-nistp256@" }));
+            let line = format!("{}{}", if verify { "verify-required " } else { "" }, k.public_line);
+            engine.add_authorized_key(&a.id, &line).await.unwrap();
+
+            let p = engine
+                .create_profile(profile(
+                    &e,
+                    AuthMethod::Key,
+                    Some(
+                        std::path::Path::new(&std::env::var("HOME").unwrap())
+                            .join(".ssh")
+                            .join(&name)
+                            .display()
+                            .to_string(),
+                    ),
+                ))
+                .unwrap();
+            let try_with = |pin: Option<&str>| {
+                let opts = ConnectOptions {
+                    codes: pin.map(|x| (format!("pin:{}", p.id), x.to_string())).into_iter().collect(),
+                    ..Default::default()
+                };
+                engine.connect(&p.id, opts)
+            };
+            if verify {
+                let err = try_with(None).await.unwrap_err();
+                assert!(
+                    matches!(
+                        err,
+                        Error::CodeRequired {
+                            security_key: true,
+                            rejected: false,
+                            ..
+                        }
+                    ),
+                    "{err:?}"
+                );
+                let err = try_with(Some("0000")).await.unwrap_err();
+                assert!(
+                    matches!(
+                        err,
+                        Error::CodeRequired {
+                            security_key: true,
+                            rejected: true,
+                            ..
+                        }
+                    ),
+                    "{err:?}"
+                );
+            }
+            touches.lock().unwrap().clear();
+            let s = try_with(verify.then_some("touch-4821")).await.unwrap();
+            assert_eq!(*touches.lock().unwrap(), [Some(e.host.clone()), None]);
+            engine.disconnect(&s.id).await.unwrap();
+
+            device.touched.store(false, Ordering::SeqCst);
+            let err = try_with(verify.then_some("touch-4821")).await.unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    Error::ConnectFailed {
+                        cause: ConnectCause::SecurityKeyNotTouched,
+                        ..
+                    }
+                ),
+                "{err:?}"
+            );
+            device.touched.store(true, Ordering::SeqCst);
+            let kept = std::mem::take(&mut *device.keys.lock().unwrap());
+            let err = try_with(verify.then_some("touch-4821")).await.unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    Error::ConnectFailed {
+                        cause: ConnectCause::SecurityKeyOther,
+                        ..
+                    }
+                ),
+                "{err:?}"
+            );
+            *device.keys.lock().unwrap() = kept;
+            engine.remove_authorized_key(&a.id, &line, false).await.unwrap();
+        }
+    }
+    let log = engine.audit_query(&AuditFilter::default()).unwrap();
+    let log = serde_json::to_string(&log).unwrap();
+    if let Some(i) = log.find("touch-4821") {
+        panic!(
+            "the PIN is in the activity log: {}",
+            &log[i.saturating_sub(120)..(i + 60).min(log.len())]
+        );
+    }
+}
+
+/// A terminal over Mosh against a real mosh-server: typing, programs that draw the whole
+/// screen, resizing, going on without its SSH connection, and ending both ways.
+/// `bash scripts/it-docker.sh mosh` starts the server and prints the port.
+#[tokio::test]
+async fn mosh_terminals_outlive_the_ssh_connection() {
+    use orbital_core::terminal::{Launch, TermEvent};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Mutex;
+    let Some(mut e) = env() else { return };
+    let Some(port) = std::env::var("ORBITAL_IT_MOSH_PORT").ok().and_then(|p| p.parse().ok()) else {
+        return;
+    };
+    let plain = e.port;
+    e.port = port;
+    let Some(key) = e.key.clone() else { return };
+    let engine = engine();
+    let p = engine.create_profile(profile(&e, AuthMethod::Key, Some(key.clone()))).unwrap();
+    let a = connect(&engine, &p.id, None).await;
+    // Not the ended ones a container without an init never clears away.
+    const COUNT: &str = "ps -eo stat,comm | grep -v '^Z' | grep -c mosh-server || true";
+    let before = engine.run_command(&a.id, COUNT, false).await.unwrap();
+    let seen = Arc::new(Mutex::new(vt100::Parser::new(24.try_into().unwrap(), 80.try_into().unwrap(), 0)));
+    let over = Arc::new(AtomicBool::new(false));
+    let (s2, o2) = (seen.clone(), over.clone());
+    let sink = move |ev| match ev {
+        TermEvent::Data(d) => s2.lock().unwrap().process(&d),
+        TermEvent::Exit(_) => o2.store(true, Ordering::SeqCst),
+        TermEvent::Quiet(_) => {}
+    };
+    let tid = engine
+        .open_terminal(&a.id, 80, 24, Some("/usr/share".into()), false, Launch::Mosh, sink)
+        .await
+        .unwrap();
+    let text = || seen.lock().unwrap().screen().contents();
+    let wait = |what: String| {
+        let text = &text;
+        async move {
+            // Long, for runs with packets lost on purpose.
+            for _ in 0..800 {
+                if text().contains(&what) {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            panic!("{what:?} never came:\n{}", text());
+        }
+    };
+    wait("$".into()).await;
+    for k in "pwd; echo sum-$((40+2)); tput cols\r".chars() {
+        engine.terminal_write(&tid, k.to_string().as_bytes()).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    wait("sum-42".into()).await;
+    wait("\n80".into()).await;
+    assert!(text().contains("/usr/share\n"), "{}", text());
+
+    seen.lock().unwrap().set_size(30.try_into().unwrap(), 100.try_into().unwrap());
+    engine.terminal_resize(&tid, 100, 30).await.unwrap();
+    engine
+        .terminal_write(&tid, "clear; stty size; echo '€ ünï 漢字'\r".as_bytes())
+        .await
+        .unwrap();
+    wait("30 100".into()).await;
+    wait("\n€ ünï 漢字".into()).await;
+
+    // Lots of output, then a full-screen program.
+    engine
+        .terminal_write(&tid, b"seq 1 20000; less /etc/ssh/sshd_config\r")
+        .await
+        .unwrap();
+    wait("system-wide configuration file".into()).await;
+    engine.terminal_write(&tid, b"q").await.unwrap();
+    engine.terminal_write(&tid, b"clear; cat > /tmp/pasted <<'EOF'\r").await.unwrap();
+    // A long paste comes through whole.
+    let paste: String = (0..1500).map(|i| format!("line {i} {}\r", uuid::Uuid::new_v4())).collect();
+    engine.terminal_write(&tid, paste.as_bytes()).await.unwrap();
+    engine
+        .terminal_write(&tid, b"EOF\rclear; echo pasted-$(wc -c < /tmp/pasted)\r")
+        .await
+        .unwrap();
+    wait(format!("pasted-{}", paste.len())).await;
+
+    // The connection goes and a new one comes: the same shell goes on.
+    engine.terminal_write(&tid, b"clear; STAYED=yes-it-did\r").await.unwrap();
+    let b = engine.connect(&p.id, ConnectOptions::default()).await.unwrap();
+    assert_eq!(engine.adopt_terminals(&a.id, &b.id).await.unwrap(), std::slice::from_ref(&tid));
+    engine.disconnect(&a.id).await.unwrap();
+    engine.terminal_write(&tid, b"echo $STAYED\r").await.unwrap();
+    wait("\nyes-it-did".into()).await;
+
+    // The shell ends by itself.
+    engine.terminal_write(&tid, b"exit\r").await.unwrap();
+    for _ in 0..60 {
+        if over.load(Ordering::SeqCst) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(over.load(Ordering::SeqCst), "{}", text());
+
+    // Closing the tab ends it on the server too.
+    let t2 = engine
+        .open_terminal(&b.id, 80, 24, None, false, Launch::Mosh, |_| {})
+        .await
+        .unwrap();
+    engine.terminal_close(&t2).await.unwrap();
+    // So does quitting Orbital, without a long wait.
+    engine
+        .open_terminal(&b.id, 80, 24, None, false, Launch::Mosh, |_| {})
+        .await
+        .unwrap();
+    let quit = std::time::Instant::now();
+    engine.end_independent_terminals().await;
+    assert!(quit.elapsed() < Duration::from_millis(1500));
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let left = engine.run_command(&b.id, COUNT, false).await.unwrap();
+    assert_eq!(left.stdout, before.stdout, "a mosh-server stays behind");
+    let log = serde_json::to_string(&engine.audit_query(&AuditFilter::default()).unwrap()).unwrap();
+    assert!(!log.contains("MOSH CONNECT"));
+
+    // A server without Mosh says so.
+    e.port = plain;
+    let p = engine.create_profile(profile(&e, AuthMethod::Key, Some(key))).unwrap();
+    let c = connect(&engine, &p.id, None).await;
+    let err = engine
+        .open_terminal(&c.id, 80, 24, None, false, Launch::Mosh, |_| {})
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("isn't installed"), "{err}");
 }

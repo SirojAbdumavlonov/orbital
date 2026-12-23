@@ -3,6 +3,11 @@
 What each release was checked with, and what was not verified at the time.
 Old entries are records, not the current state.
 
+## Status (transfers, wildcard certificates, firewalld, own model, security keys, tmux windows, Mosh, motion; 3.14.0, 2026-12-23)
+- Rust, mock-server and vitest suites, Clippy on both crates, build. All 88 live SSH tests passed on the Mac: Ubuntu, Rocky Linux 9 for firewalld (`it-docker.sh rocky`) and `mosh-server` (`it-docker.sh mosh`), Mosh also with 20% of packets lost.
+- Demo-checked: the tmux and Mosh menu, firewalld, wildcard certificate form, own model setup, new key on a security key and the touch note, closing menus, messages coming and going.
+- **Not yet verified**: no real security key was tried, only a software one signing in to a real sshd; the USB part has never spoken to hardware. No real Ollama or LM Studio, only a mock. No real wildcard certificate (needs a domain and a DNS token). Mosh was tried against `mosh-server` 1.4.0 on Ubuntu only, with the network silenced in a unit test, not by a real Wi-Fi change or sleep. The motion was checked in the demo (Chromium), not in the installed app's WKWebView.
+
 ## Status (reconnect, Docker prune, file tools, newer images, commands, shortcuts, certificates; 3.13.0, 2026-12-23)
 - Rust, mock-server (certificate: none, expired, not yet, other key, unreadable, refused, accepted) and vitest suites, Clippy on both crates, build. Demo-checked: reconnect with an open terminal and an unsaved file, command list, finish message, `exit` then Enter, prune, changing a shortcut.
 - All 82 live SSH tests passed on the Mac (`it-docker.sh`), one of them a real prune of a container, image, network and build cache.

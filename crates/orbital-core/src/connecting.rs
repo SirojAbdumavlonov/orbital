@@ -47,6 +47,15 @@ pub enum ConnectCause {
     KeyInvalid,
     AgentMissing,
     AgentEmpty,
+    /// The key file belongs to a security key that isn't plugged in.
+    SecurityKeyMissing,
+    /// Another security key is plugged in.
+    SecurityKeyOther,
+    SecurityKeyNotTouched,
+    SecurityKeyPinBlocked,
+    /// Windows leaves security keys to its own SSH agent.
+    SecurityKeyUnsupported,
+    SecurityKeyFailed,
 }
 
 impl ConnectCause {
@@ -69,6 +78,12 @@ impl ConnectCause {
             Self::KeyInvalid => "the chosen file isn't a private key Orbital can read".into(),
             Self::AgentMissing => "no SSH agent is running on this computer".into(),
             Self::AgentEmpty => "the SSH agent has no keys".into(),
+            Self::SecurityKeyMissing => "the security key isn't plugged in".into(),
+            Self::SecurityKeyOther => "the security key that's plugged in isn't the one this key was made on".into(),
+            Self::SecurityKeyNotTouched => "the security key wasn't touched in time".into(),
+            Self::SecurityKeyPinBlocked => "the security key is locked after too many wrong PINs".into(),
+            Self::SecurityKeyUnsupported => "on Windows, security keys work through the SSH agent".into(),
+            Self::SecurityKeyFailed => "the security key reported a problem".into(),
         }
     }
 }

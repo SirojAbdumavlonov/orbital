@@ -15,7 +15,7 @@ import { FindReport, TextReport, FolderDiff, api, asApiError, FileEntry, SafeWri
 import { runJob, useRunningJob } from "../lib/jobs";
 import { archiveName, byFile, isArchive, splitMatch, unpackFolder } from "../lib/archives";
 import { withSafetyOverride } from "../lib/remote";
-import { enqueue } from "../lib/transfers";
+import { enqueue, keepGoing, movedBy } from "../lib/transfers";
 import { dragged, startFileDrag } from "../lib/fileDrag";
 import { JobProgress } from "../components/JobProgress";
 import { GoToFolder } from "../components/GoToFolder";
@@ -247,7 +247,7 @@ function Browser({ s }: { s: SessionState }) {
       if (!src || src.lost) return toast({ kind: "error", title: `Reconnect ${from.server} first`, body: `${from.name} was copied from ${from.server}, which isn't connected now.` });
       if (!isSsh(src)) return toast({ kind: "error", title: "Can't paste here", body: "Copying between servers works for servers connected over SSH." });
       try {
-        await runJob((p) => api.copyBetween({ srcSessionId: from.sid, srcPath: from.path, dstSessionId: sid, dstPath: to, overwrite: false }, p), {
+        await runJob((p) => keepGoing(() => api.copyBetween({ srcSessionId: from.sid, srcPath: from.path, dstSessionId: sid, dstPath: to, overwrite: false }, p), () => movedBy(`copy:${sid}`)), {
           key: `copy:${sid}`, title: `Copying ${from.name} from ${from.server}`, sid, quietHere: false, done: () => `Copied ${from.name} from ${from.server} to ${s.cwd}`,
         });
       } catch {
@@ -617,7 +617,7 @@ function CopyDialog({ s, entries, initialPid = null, onClose }: { s: SessionStat
         async (p) => {
           const total = { files: 0, dirs: 0, bytes: 0, skipped: 0 };
           for (const entry of entries) {
-            const rep = await api.copyBetween({ srcSessionId: s.info.id, srcPath: entry.path, dstSessionId: target, dstPath: joinPath(dir, entry.name), overwrite }, p);
+            const rep = await keepGoing(() => api.copyBetween({ srcSessionId: s.info.id, srcPath: entry.path, dstSessionId: target, dstPath: joinPath(dir, entry.name), overwrite }, p), () => movedBy(key));
             total.files += rep.files;
             total.dirs += rep.dirs;
             total.bytes += rep.bytes;

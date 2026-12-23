@@ -44,7 +44,7 @@ pub struct PortsReport {
     pub source: String,
     /// Read with root's view: every process name is known.
     pub complete: bool,
-    /// ufw is installed and on.
+    /// ufw or firewalld is on.
     pub firewall_active: bool,
 }
 
@@ -212,6 +212,25 @@ fn firewall_verdict(p: &ListeningPort, rules: &[UfwRule], default_incoming: Opti
     )
 }
 
+/// The same answers where the firewall is firewalld.
+pub fn firewalld_verdicts(r: &mut PortsReport, st: &crate::firewalld::FirewalldStatus) {
+    let Some(zone) = st.zone_named(&st.outside_zone).filter(|_| st.active) else {
+        return;
+    };
+    r.firewall_active = true;
+    for p in r.ports.iter_mut().filter(|p| p.scope != "local") {
+        let docker = p.process.as_deref().is_some_and(|n| n.contains("docker-proxy"));
+        p.firewall = Some(
+            if docker {
+                "docker"
+            } else {
+                st.verdict(zone, p.port, &p.protocol, None)
+            }
+            .into(),
+        );
+    }
+}
+
 pub fn parse(out: &str, complete: bool) -> Result<PortsReport> {
     let mut sections: HashMap<&str, String> = HashMap::new();
     let mut cur = "";
@@ -275,7 +294,13 @@ pub fn parse(out: &str, complete: bool) -> Result<PortsReport> {
 impl SshSession {
     pub async fn listening_ports(&self) -> Result<PortsReport> {
         let (o, root) = self.exec_inspect(SCRIPT).await?;
-        parse(&o.stdout, root)
+        let mut r = parse(&o.stdout, root)?;
+        if !r.firewall_active {
+            if let Ok(st) = self.firewalld_status().await {
+                firewalld_verdicts(&mut r, &st);
+            }
+        }
+        Ok(r)
     }
 }
 

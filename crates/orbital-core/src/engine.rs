@@ -64,6 +64,8 @@ mod engine_backup;
 mod engine_domains;
 #[path = "engine_files.rs"]
 mod engine_files;
+#[path = "engine_firewalld.rs"]
+mod engine_firewalld;
 #[path = "engine_more.rs"]
 mod more;
 #[path = "engine_notify.rs"]
@@ -172,6 +174,19 @@ pub struct ImportReport {
 pub struct ImportFailure {
     pub name: String,
     pub error: String,
+}
+
+/// A transfer that failed because a connection went away says so, naming the
+/// session, so the app reconnects and continues it.
+async fn dropped<T>(on: &[&SshSession], r: Result<T>) -> Result<T> {
+    if let Err(Error::Sftp(_) | Error::Ssh(_) | Error::Io(_) | Error::Remote { .. }) = &r {
+        for s in on {
+            if s.gone().await {
+                return Err(Error::NotConnected(s.id.clone()));
+            }
+        }
+    }
+    r
 }
 
 impl Engine {
@@ -1564,6 +1579,7 @@ impl Engine {
                 r => r,
             }
         };
+        let up = async { dropped(&[&s], up.await).await };
         self.audited(&s, Category::File, "file.upload", Some(remote), None, up)
             .await
             .map(|r| r.bytes)
@@ -1595,6 +1611,7 @@ impl Engine {
                 r => r,
             }
         };
+        let r = dropped(&[&src, &dst], r).await;
         let from = format!("{}:{}", src.label(), src_path);
         let (outcome, details) = match &r {
             Ok(rep) => (
@@ -1630,8 +1647,8 @@ impl Engine {
             return self.storage_audited(&st, "file.download", remote, st.download(remote, local)).await;
         }
         let s = self.session(sid).await?;
-        self.audited(&s, Category::File, "file.download", Some(remote), None, s.download(remote, local))
-            .await
+        let down = async { dropped(&[&s], s.download(remote, local).await).await };
+        self.audited(&s, Category::File, "file.download", Some(remote), None, down).await
     }
 
     /// Files and folders whose names contain `query`, below `dir` (read-only).
@@ -2307,6 +2324,53 @@ impl Engine {
         Ok(out)
     }
 
+    /// A certificate proved through DNS (wildcards too). certbot renews by itself, so the
+    /// provider's token has to stay on the server: in a file only root can read, never in
+    /// Orbital. `token`: None uses the one already there. The web server's config isn't touched.
+    pub async fn certbot_issue_dns(&self, sid: &str, req: certbot::DnsIssueRequest, token: Option<&str>) -> Result<ExecOutput> {
+        let s = self.session(sid).await?;
+        const ACTION: &str = "certificate.issue";
+        let target = req.domains.join(", ");
+        let cmd = certbot::dns_issue_command(&req).map_err(|e| self.refused(&s, ACTION, &target, e))?;
+        let ini = token
+            .map(|t| certbot::dns_token_file(req.provider, t))
+            .transpose()
+            .map_err(|e| self.refused(&s, ACTION, &target, e))?;
+        progress::step(format!("Looking for certbot's {} plugin …", req.provider.id()));
+        let o = self
+            .security_exec(
+                &s,
+                "certificate.dns_plugin",
+                req.provider.id(),
+                &certbot::dns_plugin_script(req.provider),
+            )
+            .await?;
+        if !o.ok() {
+            return Ok(o);
+        }
+        if let Some(ini) = &ini {
+            let save = certbot::dns_token_save(req.provider);
+            let r = s
+                .exec_privileged_with(&save, Some(ini.as_bytes()), std::time::Duration::from_secs(30))
+                .await
+                .and_then(ExecOutput::check);
+            let file = req.provider.token_file();
+            match &r {
+                Ok(o) => self.record_exec(&s, Category::Security, "certificate.dns_token", &file, &save, o),
+                Err(e) => self.record_error(&s, Category::Security, "certificate.dns_token", &file, Some(save), e),
+            }
+            r?;
+        }
+        progress::step(format!("Asking Let's Encrypt for a certificate for {target} …"));
+        let out = self.security_exec(&s, ACTION, &target, &cmd).await;
+        if ini.is_some() {
+            // A token that didn't work isn't left behind, and one it replaced comes back.
+            let worked = matches!(&out, Ok(o) if o.ok());
+            s.exec_privileged(&certbot::dns_token_done(req.provider, worked)).await.ok();
+        }
+        out
+    }
+
     pub async fn certbot_renew(&self, sid: &str, name: Option<&str>, mode: RenewMode) -> Result<ExecOutput> {
         let s = self.session(sid).await?;
         let action = if mode == RenewMode::DryRun {
@@ -2346,7 +2410,12 @@ impl Engine {
             }
         }
         let cmd = certbot::delete_command(name)?;
-        self.security_exec(&s, ACTION, name, &cmd).await
+        let out = self.security_exec(&s, ACTION, name, &cmd).await?;
+        if out.ok() {
+            // A DNS token that no other certificate renews with has no use here any more.
+            s.exec_privileged(&certbot::dns_tokens_tidy()).await.ok();
+        }
+        Ok(out)
     }
 
     // ---------- port forwarding ----------
@@ -4516,9 +4585,9 @@ impl Engine {
             .lock()
             .await
             .values()
-            .filter(|(on, t)| on == sid && !t.ended())
+            .filter(|(on, t)| on == sid && !t.ended() && !t.independent())
             .count();
-        if open >= limit {
+        if open >= limit && launch != crate::terminal::Launch::Mosh {
             return Err(Error::InvalidInput(format!(
                 "{limit} terminals are already open on this server, the most its MaxSessions setting leaves room for. Close one, or use tmux windows inside a terminal."
             )));
@@ -4526,8 +4595,10 @@ impl Engine {
         let root = as_root && s.terminal_root_available();
         let what = match &launch {
             crate::terminal::Launch::Shell => cwd.as_deref().unwrap_or("~").to_string(),
-            crate::terminal::Launch::Tmux { session } => format!("tmux {session}"),
+            crate::terminal::Launch::Tmux { session, window: None } => format!("tmux {session}"),
+            crate::terminal::Launch::Tmux { session, window: Some(w) } => format!("tmux {session}, window @{w}"),
             crate::terminal::Launch::Container { id } => format!("container {id}"),
+            crate::terminal::Launch::Mosh => format!("{} over Mosh", cwd.as_deref().unwrap_or("~")),
         };
         let target = format!("{what}{}", if root { " (as root)" } else { "" });
         let tap = crate::recording::Tap::new(format!("{}: {}", s.label(), cwd.as_deref().unwrap_or("~")), cols, rows);
@@ -4554,6 +4625,47 @@ impl Engine {
         Ok(id)
     }
 
+    /// Mosh terminals outlive the connection that started them: after a reconnect they
+    /// belong to the new one. Returns the ones that go on.
+    pub async fn adopt_terminals(&self, old: &str, new: &str) -> Result<Vec<String>> {
+        let to = self.session(new).await?;
+        // Only within one server.
+        if let Ok(from) = self.session(old).await {
+            if from.profile.id != to.profile.id {
+                return Ok(Vec::new());
+            }
+        }
+        let mut moved = Vec::new();
+        for (id, (sid, t)) in self.terminals.lock().await.iter_mut() {
+            if sid == old && t.independent() && !t.ended() {
+                *sid = new.to_string();
+                moved.push(id.clone());
+            }
+        }
+        Ok(moved)
+    }
+
+    /// Before Orbital quits: ends the terminals that would go on without it (Mosh), since
+    /// nobody could come back to them. Waits a second at most for the servers to hear it.
+    pub async fn end_independent_terminals(&self) {
+        let all = self.terminals.lock().await;
+        let mine: Vec<_> = all
+            .values()
+            .map(|(_, t)| t.clone())
+            .filter(|t| t.independent() && !t.ended())
+            .collect();
+        drop(all);
+        for t in &mine {
+            t.close().await;
+        }
+        for _ in 0..50 {
+            if mine.iter().all(|t| t.ended()) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }
+
     /// How many terminals this connection may hold. Read-only.
     pub async fn terminal_limit(&self, sid: &str) -> Result<usize> {
         Ok(self.session(sid).await?.terminal_limit().await)
@@ -4562,6 +4674,20 @@ impl Engine {
     /// tmux sessions on the server, to reattach (root's for root terminals). Read-only.
     pub async fn tmux_sessions(&self, sid: &str, root: bool) -> Result<Vec<crate::terminal::TmuxSession>> {
         self.session(sid).await?.tmux_sessions(root).await
+    }
+
+    /// Open a new window in a tmux session.
+    pub async fn tmux_new_window(&self, sid: &str, session: &str, root: bool) -> Result<crate::terminal::TmuxWindow> {
+        let s = self.session(sid).await?;
+        self.audited(
+            &s,
+            Category::Terminal,
+            "terminal.tmux_window",
+            Some(session),
+            None,
+            s.tmux_new_window(session, root),
+        )
+        .await
     }
 
     pub(crate) async fn terminal_session(&self, tid: &str) -> Result<String> {
@@ -5034,7 +5160,21 @@ impl Engine {
     pub fn generate_ssh_key(&self, name: &str, comment: &str, passphrase: Option<&str>) -> Result<sshkeys::LocalKey> {
         let dir = sshkeys::ssh_dir().ok_or_else(|| Error::Other("couldn't find your home folder".into()))?;
         let r = sshkeys::generate(&dir, name, comment, passphrase);
-        let (outcome, details) = match &r {
+        self.record_new_key(name, &r);
+        r
+    }
+
+    /// Make a key pair in a plugged-in security key (YubiKey and the like); its
+    /// files go to ~/.ssh. `verify`: every sign-in asks for the device's PIN.
+    pub async fn generate_security_key(&self, name: &str, comment: &str, pin: Option<&str>, verify: bool) -> Result<sshkeys::LocalKey> {
+        let dir = sshkeys::ssh_dir().ok_or_else(|| Error::Other("couldn't find your home folder".into()))?;
+        let r = sshkeys::generate_security_key(&dir, name, comment, pin, verify).await;
+        self.record_new_key(name, &r);
+        r
+    }
+
+    fn record_new_key(&self, name: &str, r: &Result<sshkeys::LocalKey>) {
+        let (outcome, details) = match r {
             Ok(_) => (Outcome::Success, None),
             Err(e) => (Outcome::Failure, Some(serde_json::json!({ "error": e.to_string() }))),
         };
@@ -5053,7 +5193,6 @@ impl Engine {
                 ..Default::default()
             },
         );
-        r
     }
 
     /// Fingerprints of the keys this computer could sign in with: ~/.ssh,

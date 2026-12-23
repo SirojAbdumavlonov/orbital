@@ -11,19 +11,31 @@ const APPLY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 impl Engine {
     // ---------- blocking an address for good (Fail2ban tab) ----------
 
-    /// Orbital's permanent blocks and whether ufw can enforce them.
+    /// Orbital's permanent blocks and whether the firewall (ufw or firewalld) can enforce them.
     pub async fn blocked_addresses(&self, sid: &str) -> Result<crate::firewall::BlockList> {
         let s = self.session(sid).await?;
-        match s.ufw_status().await {
-            Ok(st) => Ok(crate::firewall::block_list(true, Some(&st))),
-            Err(Error::NotFound(_)) => Ok(crate::firewall::block_list(false, None)),
-            Err(e) => Err(e),
+        let ufw = match s.ufw_status().await {
+            Ok(st) => Some(crate::firewall::block_list(true, Some(&st))),
+            Err(Error::NotFound(_)) => None,
+            Err(e) => return Err(e),
+        };
+        match ufw {
+            Some(b) if b.active => Ok(b),
+            other => match s.firewalld_status().await {
+                Ok(st) => Ok(crate::firewall::BlockList {
+                    installed: true,
+                    active: st.active,
+                    addresses: crate::firewalld::blocked(&st),
+                }),
+                Err(Error::NotFound(_)) => Ok(other.unwrap_or_else(|| crate::firewall::block_list(false, None))),
+                Err(e) => Err(e),
+            },
         }
     }
 
     /// Block `ip` in the firewall until unblocked: a fail2ban ban ends after
     /// the jail's ban time. The connection's own address is refused with no
-    /// override, and a block is refused while ufw is missing or off (it would
+    /// override, and a block is refused while no firewall is on (it would
     /// do nothing).
     pub async fn block_address(&self, sid: &str, ip: &str) -> Result<crate::firewall::BlockList> {
         let s = self.session(sid).await?;
@@ -39,15 +51,13 @@ impl Engine {
                 return Err(self.refused(&s, ACTION, &target, e));
             }
         }
-        let off = match s.ufw_status().await {
-            Ok(st) if st.active => None,
-            Ok(_) => Some("the firewall (ufw) is off, so a block wouldn't stop anything: turn it on in the Firewall tab first"),
-            Err(Error::NotFound(_)) => Some("blocking for good uses the firewall (ufw), which isn't installed on this server: install it from the \"+\" menu and turn it on first"),
-            Err(e) => return Err(self.refused(&s, ACTION, &target, e)),
-        };
-        if let Some(why) = off {
-            return Err(self.refused(&s, ACTION, &target, Error::InvalidInput(why.into())));
+        let cmd = match self.blocker(&s).await {
+            Ok(engine_firewalld::Blocker::Ufw) => Ok(cmd),
+            Ok(engine_firewalld::Blocker::Firewalld(_)) => crate::firewalld::block_command(ip, true),
+            Ok(engine_firewalld::Blocker::None(why)) => Err(Error::InvalidInput(why.into())),
+            Err(e) => Err(e),
         }
+        .map_err(|e| self.refused(&s, ACTION, &target, e))?;
         self.security_exec(&s, ACTION, &target, &cmd).await?.check()?;
         self.blocked_addresses(sid).await
     }
@@ -57,6 +67,10 @@ impl Engine {
         const ACTION: &str = "firewall.unblock";
         let target = ip.trim().to_string();
         let cmd = crate::firewall::unblock_command(ip).map_err(|e| self.refused(&s, ACTION, &target, e))?;
+        let cmd = match self.blocker(&s).await {
+            Ok(engine_firewalld::Blocker::Firewalld(_)) => crate::firewalld::block_command(ip, false)?,
+            _ => cmd,
+        };
         self.security_exec(&s, ACTION, &target, &cmd).await?.check()?;
         self.blocked_addresses(sid).await
     }
@@ -70,7 +84,7 @@ impl Engine {
         self.session(sid).await?.connections().await
     }
 
-    /// Close a port to everyone with ufw (or open it again). The port SSH uses
+    /// Close a port to everyone in the firewall (or open it again). The port SSH uses
     /// is refused, with no override: it would lock everyone out.
     pub async fn block_port(&self, sid: &str, port: u16, protocol: &str, block: bool) -> Result<()> {
         let s = self.session(sid).await?;
@@ -86,16 +100,15 @@ impl Engine {
                 };
                 return Err(self.refused(&s, action, &target, e));
             }
-            let off = match s.ufw_status().await {
-                Ok(st) if st.active => None,
-                Ok(_) => Some("the firewall (ufw) is off: turn it on in the Firewall tab first"),
-                Err(Error::NotFound(_)) => Some("this needs the ufw firewall: install it from the \"+\" menu and turn it on first"),
-                Err(e) => return Err(self.refused(&s, action, &target, e)),
-            };
-            if let Some(why) = off {
-                return Err(self.refused(&s, action, &target, Error::InvalidInput(why.into())));
-            }
         }
+        let cmd = match self.blocker(&s).await {
+            Ok(engine_firewalld::Blocker::Ufw) => Ok(cmd),
+            Ok(engine_firewalld::Blocker::Firewalld(st)) => crate::firewalld::port_block_command(&st.outside_zone, port, protocol, block),
+            Ok(engine_firewalld::Blocker::None(why)) if block => Err(Error::InvalidInput(why.into())),
+            Ok(engine_firewalld::Blocker::None(_)) => Ok(cmd),
+            Err(e) => Err(e),
+        }
+        .map_err(|e| self.refused(&s, action, &target, e))?;
         self.security_exec(&s, action, &target, &cmd).await?.check()?;
         Ok(())
     }

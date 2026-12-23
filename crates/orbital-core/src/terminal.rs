@@ -19,10 +19,22 @@ use russh::{ChannelMsg, ChannelWriteHalf};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::task::JoinHandle;
+use zeroize::Zeroizing;
 
 pub enum TermEvent {
     Data(Vec<u8>),
     Exit(Option<u32>),
+    /// Mosh only: nothing has been heard from the server for a while (true), or it is back.
+    Quiet(bool),
+}
+
+/// How keys reach the shell.
+enum Line {
+    Ssh {
+        writer: Arc<ChannelWriteHalf<Msg>>,
+        gate: Arc<tokio::sync::Mutex<InputGate>>,
+    },
+    Mosh(tokio::sync::mpsc::UnboundedSender<crate::mosh::Ask>),
 }
 
 pub struct Terminal {
@@ -30,35 +42,55 @@ pub struct Terminal {
     pub cwd: Option<String>,
     /// The shell runs as root (through sudo).
     pub root: bool,
-    writer: Arc<ChannelWriteHalf<Msg>>,
-    gate: Arc<tokio::sync::Mutex<InputGate>>,
+    line: Line,
     reader_task: JoinHandle<()>,
 }
 
 impl Terminal {
+    /// It has its own way to the server, so it goes on without the SSH connection
+    /// (and takes none of its channels).
+    pub fn independent(&self) -> bool {
+        matches!(self.line, Line::Mosh(_))
+    }
+
     /// Whether the shell has ended, so its channel no longer counts against the server's limit.
     pub fn ended(&self) -> bool {
         self.reader_task.is_finished()
     }
 
     pub async fn write(&self, data: &[u8]) -> Result<()> {
-        // The lock is held while writing, so held keys always go out first.
-        let mut gate = self.gate.lock().await;
-        if let Some(now) = gate.push(data) {
-            self.writer.data(&now[..]).await?;
+        match &self.line {
+            Line::Ssh { writer, gate } => {
+                // The lock is held while writing, so held keys always go out first.
+                let mut gate = gate.lock().await;
+                if let Some(now) = gate.push(data) {
+                    writer.data(&now[..]).await?;
+                }
+            }
+            // It fails only when the shell has ended.
+            Line::Mosh(ask) => drop(ask.send(crate::mosh::Ask::Keys(data.to_vec()))),
         }
         Ok(())
     }
 
     pub async fn resize(&self, cols: u32, rows: u32) -> Result<()> {
-        self.writer.window_change(cols.max(1), rows.max(1), 0, 0).await?;
+        match &self.line {
+            Line::Ssh { writer, .. } => writer.window_change(cols.max(1), rows.max(1), 0, 0).await?,
+            Line::Mosh(ask) => drop(ask.send(crate::mosh::Ask::Size(cols, rows))),
+        }
         Ok(())
     }
 
     pub async fn close(&self) {
-        let _ = self.writer.eof().await;
-        let _ = self.writer.close().await;
-        self.reader_task.abort();
+        match &self.line {
+            Line::Ssh { writer, .. } => {
+                let _ = writer.eof().await;
+                let _ = writer.close().await;
+                self.reader_task.abort();
+            }
+            // Its task says goodbye to the server and then ends by itself.
+            Line::Mosh(ask) => drop(ask.send(crate::mosh::Ask::Close)),
+        }
     }
 }
 
@@ -94,9 +126,16 @@ pub enum Launch {
     Shell,
     /// A tmux session, created or reattached by name: it keeps running when
     /// Orbital disconnects, and the next terminal with that name picks it up.
-    Tmux { session: String },
+    /// With `window` (tmux's own number, `@3`), only that window of it.
+    Tmux {
+        session: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        window: Option<u32>,
+    },
     /// A shell inside a Docker container (bash when it has one, else sh).
     Container { id: String },
+    /// A login shell over Mosh (see mosh.rs).
+    Mosh,
 }
 
 /// tmux session names Orbital accepts: letters, digits, `-`, `_` and `.`.
@@ -125,7 +164,14 @@ pub(crate) fn launch_command(cwd: Option<&str>, root: Option<SudoMode>, launch: 
     let cd = cwd.map(|d| format!("cd -- {} 2>/dev/null || cd; ", quote(d))).unwrap_or_default();
     match launch {
         Launch::Shell => Ok(shell_command(cwd, root)),
-        Launch::Tmux { session } => {
+        Launch::Tmux {
+            session,
+            window: Some(window),
+        } => {
+            validate_tmux_name(session)?;
+            Ok(Some(sudo(&format!("sh -c {}", quote(&window_script(session, *window))))))
+        }
+        Launch::Tmux { session, window: None } => {
             let name = quote(validate_tmux_name(session)?);
             let fallback = shell_command(cwd, root).unwrap_or_else(|| "exec \"${SHELL:-/bin/sh}\" -l".into());
             // The fallback repeats the cd; harmless.
@@ -136,6 +182,7 @@ pub(crate) fn launch_command(cwd: Option<&str>, root: Option<SudoMode>, launch: 
                 quote(NO_TMUX)
             )))
         }
+        Launch::Mosh => Err(Error::InvalidInput("Mosh doesn't run over the SSH connection".into())),
         Launch::Container { id } => {
             let id = crate::shell::validate_container(id)?;
             let inner = quote("command -v bash >/dev/null 2>&1 && exec bash || exec sh");
@@ -144,12 +191,41 @@ pub(crate) fn launch_command(cwd: Option<&str>, root: Option<SudoMode>, launch: 
     }
 }
 
+/// Views Orbital opens on single windows; never listed.
+const VIEW: &str = "orbital-view-";
+
+/// Shows one window of a session, without tmux's own bar. The view is a second
+/// session in the same group, so every tab can be on a different window. It goes
+/// when the tab closes (the windows stay), and closes itself when its window does.
+fn window_script(session: &str, window: u32) -> String {
+    let gone = quote("Orbital: this tmux window has been closed.");
+    format!(
+        "has() {{ tmux list-windows -t '={session}' -F '#{{window_id}}' 2>/dev/null | grep -qx '@{window}'; }}; \
+         if ! has; then printf '%s\\r\\n' {gone}; exit 0; fi; v={VIEW}{window}-$$; \
+         exec tmux new-session -t '={session}' -s \"$v\" \\; set-option destroy-unattached on \\; set-option status off \\; \
+         set-hook -t \"$v\" window-unlinked \"if-shell \\\"tmux list-windows -t =$v -F '##{{window_id}}' | grep -qx @{window}\\\" '' 'kill-session -t =$v'\" \\; \
+         select-window -t '@{window}'"
+    )
+}
+
+/// A window of a tmux session.
+#[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TmuxWindow {
+    /// tmux's number for it, which never changes.
+    pub id: u32,
+    pub index: u32,
+    pub name: String,
+    pub active: bool,
+}
+
 /// A tmux session on the server.
 #[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct TmuxSession {
     pub name: String,
     pub windows: u32,
+    pub open: Vec<TmuxWindow>,
     /// Shown in another terminal right now.
     pub attached: bool,
     /// Unix seconds.
@@ -157,10 +233,28 @@ pub struct TmuxSession {
 }
 
 pub(crate) const TMUX_LIST: &str =
-    "tmux ls -F '#{session_name}|#{session_windows}|#{session_attached}|#{session_created}' 2>/dev/null; true";
+    "tmux ls -F '#{session_name}|#{session_windows}|#{session_attached}|#{session_created}' 2>/dev/null; echo '--windows--'; \
+     tmux list-windows -a -F '#{session_name}|#{window_id}|#{window_index}|#{window_active}|#{window_name}' 2>/dev/null; true";
+
+fn parse_tmux_window(l: &str) -> Option<(&str, TmuxWindow)> {
+    let mut f = l.splitn(5, '|');
+    let session = f.next()?;
+    let w = TmuxWindow {
+        id: f.next()?.strip_prefix('@')?.parse().ok()?,
+        index: f.next()?.parse().ok()?,
+        active: f.next()? == "1",
+        name: f.next()?.trim().to_string(),
+    };
+    Some((session, w))
+}
 
 pub fn parse_tmux_ls(out: &str) -> Vec<TmuxSession> {
-    out.lines()
+    let (sessions, windows) = out.split_once("--windows--").unwrap_or((out, ""));
+    let windows: Vec<_> = windows.lines().filter_map(parse_tmux_window).collect();
+    let windows_of = |name: &str| windows.iter().filter(|(s, _)| *s == name).map(|(_, w)| w.clone()).collect();
+    sessions
+        .lines()
+        .filter(|l| !l.starts_with(VIEW))
         .filter_map(|l| {
             let mut f = l.split('|');
             let name = f.next()?.trim();
@@ -170,6 +264,7 @@ pub fn parse_tmux_ls(out: &str) -> Vec<TmuxSession> {
             (!name.is_empty()).then(|| TmuxSession {
                 name: name.to_string(),
                 windows,
+                open: windows_of(name),
                 attached,
                 created,
             })
@@ -381,6 +476,22 @@ impl SshSession {
         self.elevation_needed()
     }
 
+    /// A new window in a session, without showing it there.
+    pub async fn tmux_new_window(&self, session: &str, root: bool) -> Result<TmuxWindow> {
+        let name = validate_tmux_name(session)?;
+        let cmd = format!("tmux new-window -d -P -F '#{{session_name}}|#{{window_id}}|#{{window_index}}|0|#{{window_name}}' -t '={name}:'");
+        let out = if root && self.elevation_needed() {
+            self.exec_privileged(&cmd).await?
+        } else {
+            self.exec(&cmd).await?
+        };
+        out.stdout
+            .lines()
+            .find_map(parse_tmux_window)
+            .map(|(_, w)| w)
+            .ok_or_else(|| Error::Other(format!("tmux didn't open a window: {}", out.stderr.trim())))
+    }
+
     /// tmux sessions on the server (root's when `root` and sudo works).
     pub async fn tmux_sessions(&self, root: bool) -> Result<Vec<TmuxSession>> {
         let out = if root && self.elevation_needed() {
@@ -389,6 +500,36 @@ impl SshSession {
             self.exec(TMUX_LIST).await?
         };
         Ok(parse_tmux_ls(&out.stdout))
+    }
+
+    async fn open_mosh<F>(&self, cols: u32, rows: u32, cwd: Option<String>, as_root: bool, sink: F) -> Result<Terminal>
+    where
+        F: Fn(TermEvent) + Send + Sync + 'static,
+    {
+        if as_root && self.elevation_needed() {
+            return Err(Error::InvalidInput(
+                "a Mosh terminal opens as your own user; run sudo -i in it".into(),
+            ));
+        }
+        let Some(ip) = self.peer else {
+            return Err(Error::InvalidInput(
+                "Mosh needs a direct way to the server over UDP, and this connection goes through a jump host or a proxy. Use tmux here instead.".into(),
+            ));
+        };
+        let out = Zeroizing::new(self.exec(&crate::mosh::start_script(cwd.as_deref())).await?.stdout);
+        if out.contains(crate::mosh::NOT_INSTALLED) {
+            return Err(Error::InvalidInput("Mosh isn't installed on this server".into()));
+        }
+        let ticket = crate::mosh::parse_ticket(&out)
+            .ok_or_else(|| Error::Other(format!("mosh-server didn't start: {}", crate::mosh::complaint(&out))))?;
+        let (ask, reader_task) = crate::mosh::open_session((ip, ticket.port).into(), &ticket, cols, rows, sink).await?;
+        Ok(Terminal {
+            id: uuid::Uuid::new_v4().to_string(),
+            cwd,
+            root: self.profile.username == "root",
+            line: Line::Mosh(ask),
+            reader_task,
+        })
     }
 
     pub async fn open_terminal<F>(
@@ -403,6 +544,9 @@ impl SshSession {
     where
         F: Fn(TermEvent) + Send + Sync + 'static,
     {
+        if *launch == Launch::Mosh {
+            return self.open_mosh(cols, rows, cwd, as_root, sink).await;
+        }
         let root_mode = (as_root && self.elevation_needed()).then_some(self.profile.sudo_mode);
         // Logged in as root already: a plain shell is root.
         let root = root_mode.is_some() || self.profile.username == "root";
@@ -547,8 +691,7 @@ impl SshSession {
             id: uuid::Uuid::new_v4().to_string(),
             cwd,
             root,
-            writer,
-            gate,
+            line: Line::Ssh { writer, gate },
             reader_task,
         })
     }
@@ -576,7 +719,10 @@ mod tests {
 
     #[test]
     fn launch_commands() {
-        let tmux = |n: &str| Launch::Tmux { session: n.into() };
+        let tmux = |n: &str| Launch::Tmux {
+            session: n.into(),
+            window: None,
+        };
         let user = launch_command(None, None, &tmux("work")).unwrap().unwrap();
         assert!(
             user.starts_with("if command -v tmux >/dev/null 2>&1; then exec tmux new-session -A -s work; fi;"),
@@ -607,6 +753,16 @@ mod tests {
 
     #[test]
     fn parses_tmux_ls() {
+        let two = parse_tmux_ls("work|2|0|5\norbital-view-3-812|2|1|6\n--windows--\nwork|@3|0|1|logs|x\nwork|@7|2|0|vim\norbital-view-3-812|@3|0|1|logs\nbad|3|0|1|x\n");
+        assert_eq!(two.len(), 1, "Orbital's own views aren't listed");
+        assert_eq!(
+            two[0]
+                .open
+                .iter()
+                .map(|w| (w.id, w.index, w.active, w.name.as_str()))
+                .collect::<Vec<_>>(),
+            [(3, 0, true, "logs|x"), (7, 2, false, "vim")]
+        );
         let s = parse_tmux_ls("work|3|1|1763300000\nbuild|1|0|1763303600\n\nnoise\n");
         assert_eq!(s.len(), 2);
         assert_eq!((s[0].name.as_str(), s[0].windows, s[0].attached), ("work", 3, true));

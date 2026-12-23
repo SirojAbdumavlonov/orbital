@@ -7,6 +7,7 @@ use crate::known_hosts::{self, HostKeyStatus};
 use crate::profiles::{AuthMethod, Profile, SudoMode};
 use crate::secondfactor::Answers;
 use crate::secrets::{secret_key, Secret, SecretKind, SecretStore};
+use crate::securitykey::Problem as SkProblem;
 use crate::shell::quote;
 use russh::client::{self, Handle, KeyboardInteractiveAuthResponse};
 use russh::keys::agent::AgentIdentity;
@@ -34,7 +35,8 @@ pub struct ConnectOptions {
     pub secret: Option<String>,
     /// Secrets typed for other profiles on the route (jump hosts), by profile id.
     pub hop_secrets: HashMap<String, String>,
-    /// One-time codes typed for servers on the route, by profile id. Used once, never saved.
+    /// One-time codes typed for servers on the route, by profile id, and a
+    /// security key's PIN as `pin:<profile id>`. Used once, never saved.
     pub codes: HashMap<String, String>,
     /// Save typed secrets to the Keychain on successful login.
     pub remember: bool,
@@ -222,6 +224,8 @@ pub struct SshSession {
     pub(crate) forward_agent: bool,
     /// See [`SshSession::terminal_limit`].
     pub(crate) terminal_limit: tokio::sync::OnceCell<usize>,
+    /// The server's own address, when this computer is connected straight to it.
+    pub(crate) peer: Option<std::net::IpAddr>,
 }
 
 /// The user's home folder: `HOME` on macOS and Linux, `USERPROFILE` on Windows.
@@ -277,7 +281,8 @@ impl SshSession {
         // Only the server you connect to: never a jump host on the way there.
         let forward_agent = is_target && crate::agentforward::get(&db, &profile.id).unwrap_or(false);
         match Self::open(db, secrets, &profile, via.as_ref(), opts, is_target).await {
-            Ok((handle, sudo_password)) => Ok(Self {
+            Ok((handle, sudo_password, peer)) => Ok(Self {
+                peer,
                 id: uuid::Uuid::new_v4().to_string(),
                 profile,
                 handle,
@@ -306,7 +311,7 @@ impl SshSession {
         via: Option<&SshSession>,
         opts: &ConnectOptions,
         is_target: bool,
-    ) -> Result<(Handle<ClientHandler>, Option<Secret>)> {
+    ) -> Result<(Handle<ClientHandler>, Option<Secret>, Option<std::net::IpAddr>)> {
         let config = Arc::new(client::Config {
             inactivity_timeout: None,
             keepalive_interval: Some(Duration::from_secs(20)),
@@ -342,6 +347,7 @@ impl SshSession {
         };
         // Set when something that isn't an SSH server answered.
         let other = std::sync::OnceLock::new();
+        let mut peer = None;
         let transport = async {
             match via {
                 None => match match &proxy {
@@ -349,6 +355,9 @@ impl SshSession {
                     None => connecting::dial(&profile.host, profile.port, &progress).await,
                 } {
                     Ok(tcp) => {
+                        if proxy.is_none() {
+                            peer = tcp.peer_addr().ok().map(|a| a.ip().to_canonical());
+                        }
                         let (tcp, flag) = connecting::Listening::new(tcp);
                         let _ = other.set(flag);
                         client::connect_stream(config, tcp, handler).await
@@ -406,7 +415,7 @@ impl SshSession {
             Ok(Ok(h)) => h,
         };
         let sudo_password = Self::authenticate(&mut handle, secrets, profile, opts, is_target).await?;
-        Ok((handle, sudo_password))
+        Ok((handle, sudo_password, peer))
     }
 
     /// Authenticate one hop. Returns the sudo password for the target (jump
@@ -436,6 +445,7 @@ impl SshSession {
         let ask = |question: String, rejected: bool| Error::CodeRequired {
             question,
             rejected,
+            security_key: false,
             user: user.clone(),
             host: profile.host.clone(),
             profile_id: profile.id.clone(),
@@ -490,10 +500,35 @@ impl SshSession {
                 };
                 let key = Arc::new(key);
                 let mut ok = false;
+                let pin = opts.codes.get(&format!("pin:{}", profile.id));
+                let mut device = crate::securitykey::Signer::new(&key, &profile.host, pin.map(String::as_str));
+                let sk_failed = |p: SkProblem| match p {
+                    SkProblem::Pin { wrong } => Error::CodeRequired {
+                        question: "PIN of your security key".into(),
+                        rejected: wrong,
+                        security_key: true,
+                        user: user.clone(),
+                        host: profile.host.clone(),
+                        profile_id: profile.id.clone(),
+                    },
+                    p => match connecting::failed::<()>((Some(p.cause()), p.detail()), &profile.host, profile.port, &profile.id) {
+                        Err(e) => e,
+                        Ok(()) => Error::Other("the security key reported a problem".into()),
+                    },
+                };
+                if device.as_ref().is_some_and(|d| d.needs_pin()) {
+                    return Err(sk_failed(SkProblem::Pin { wrong: false }));
+                }
                 // A certificate beside the key goes first, as with ssh; the plain key is the fallback.
                 match connecting::load_certificate(&path, &key, connecting::unix_now()) {
                     Ok(Some(cert)) => {
-                        let r = handle.authenticate_openssh_cert(user.clone(), key.clone(), cert).await?;
+                        let r = match &mut device {
+                            Some(d) => handle
+                                .authenticate_certificate_with(user.clone(), cert, None, d)
+                                .await
+                                .map_err(&sk_failed)?,
+                            None => handle.authenticate_openssh_cert(user.clone(), key.clone(), cert).await?,
+                        };
                         detail.refused(&r);
                         ok = r.success();
                         if !ok && !detail.partial {
@@ -505,10 +540,18 @@ impl SshSession {
                 }
                 // Accepted as a first step: what is left is the second, not another key.
                 if !ok && !detail.partial {
-                    let hash = handle.best_supported_rsa_hash().await?.flatten();
-                    let r = handle
-                        .authenticate_publickey(user.clone(), PrivateKeyWithHashAlg::new(key, hash))
-                        .await?;
+                    let r = match &mut device {
+                        Some(d) => handle
+                            .authenticate_publickey_with(user.clone(), key.public_key().clone(), None, d)
+                            .await
+                            .map_err(&sk_failed)?,
+                        None => {
+                            let hash = handle.best_supported_rsa_hash().await?.flatten();
+                            handle
+                                .authenticate_publickey(user.clone(), PrivateKeyWithHashAlg::new(key, hash))
+                                .await?
+                        }
+                    };
                     detail.refused(&r);
                     ok = r.success();
                 }

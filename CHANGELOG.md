@@ -4,6 +4,16 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **Mosh terminals**: a terminal that goes on when your network drops or changes, or the computer sleeps. Open one from the layers button above a terminal; Orbital can install Mosh on the server. It needs UDP ports 60000 to 61000 open and a direct way to the server, not a jump host.
+- **tmux windows as tabs**: the same menu lists the windows of each tmux session. Open one, or all of them, in their own Orbital tabs, and add new windows.
+- **Interrupted transfers go on**: an upload or a file download cut off by a lost connection continues where it stopped, instead of starting again. A folder download starts again.
+- **Wildcard certificates**: get a certificate for *.example.com, proved through your DNS at Cloudflare, DigitalOcean or Linode. It renews by itself.
+- **firewalld**: the firewall of RHEL, Rocky, Alma and Fedora has its own tab with rules by zone. Orbital stops a change that would lock you out, and permanent blocks and Checkup work with it too. Server alerts also tell you when it stops running.
+- **Explain with your own model**: Explain this can use a model on your computer through Ollama, LM Studio or anything with an OpenAI-style address. It's free and nothing leaves your computer.
+- **Security keys**: sign in with a YubiKey or another FIDO2 key, and make a new key on one in SSH keys. Orbital tells you when to touch it and asks for its PIN when it needs one. Not on Windows yet.
+- **Smoother motion**: menus and messages fade out instead of vanishing, what is below a message glides instead of jumping, and every movement takes about the same short time. A closing dialog no longer shows its fields empty for a moment, and nothing waits for an animation. Settings → Motion still turns it down.
+- **Fixed**: an archive made with Compress could be readable by other users of the server in a folder with default access rules (ACLs). It's now always private to its owner.
+
 ## 3.13.0 (2026-12-23)
 
 - **Terminals survive a reconnect**: when the connection drops, what a terminal shows stays on screen, and a new shell opens in the same place once the server is back. One in tmux picks its session up again. Splits, tabs and workspaces stay as they were.

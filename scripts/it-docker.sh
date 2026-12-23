@@ -3,13 +3,48 @@
 # Docker): Ubuntu 24.04 with systemd, sshd on 127.0.0.1:2222, Fail2ban, ufw,
 # nginx, Docker and cron, set up like scripts/it-sshd.sh does on Linux.
 #   bash scripts/it-docker.sh        # start; prints the variables to export
-#   bash scripts/it-docker.sh stop   # remove it
+#   bash scripts/it-docker.sh rocky  # Rocky Linux 9 with firewalld, on port 2223
+#   bash scripts/it-docker.sh mosh   # Ubuntu with Mosh, on port 2224
+#   bash scripts/it-docker.sh stop   # remove them all
+# The last two are for the tests that need them; start the first one too.
 set -euo pipefail
 NAME=orbital-it
-if [ "${1:-}" = stop ]; then docker rm -f "$NAME" >/dev/null 2>&1 || true; exit 0; fi
+if [ "${1:-}" = stop ]; then docker rm -f "$NAME" "$NAME-rocky" "$NAME-mosh" >/dev/null 2>&1 || true; exit 0; fi
 DIR=$(cd "$(dirname "$0")" && pwd)
 KEYDIR="${KEYDIR:-${TMPDIR:-/tmp}/orbital-it-keys}"
 PASS="${ORBITAL_IT_PASS:-s3cret-Pass}"
+# The user the tests sign in as, with a password and sudo.
+ACCOUNT="id orbital >/dev/null 2>&1 || useradd -m -s /bin/bash orbital
+echo 'orbital:$PASS' | chpasswd
+echo 'orbital ALL=(ALL) ALL' > /etc/sudoers.d/orbital && chmod 440 /etc/sudoers.d/orbital"
+if [ "${1:-}" = rocky ]; then
+  docker rm -f "$NAME-rocky" >/dev/null 2>&1 || true
+  docker run -d --name "$NAME-rocky" --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw --tmpfs /run \
+    -p 127.0.0.1:2223:22 rockylinux/rockylinux:9-ubi-init /sbin/init >/dev/null
+  docker exec -i "$NAME-rocky" bash -s >&2 <<SETUP
+set -e
+dnf install -y -q openssh-server sudo firewalld iproute
+$ACCOUNT
+systemctl enable --now sshd firewalld
+SETUP
+  echo "export ORBITAL_IT_FIREWALLD_PORT=2223"
+  exit 0
+fi
+if [ "${1:-}" = mosh ]; then
+  docker rm -f "$NAME-mosh" >/dev/null 2>&1 || true
+  # NET_ADMIN is for losing packets on purpose: tc qdisc add dev eth0 root netem loss 20% delay 60ms
+  docker run -d --name "$NAME-mosh" --cap-add NET_ADMIN -p 127.0.0.1:2224:22 -p 127.0.0.1:60001-60006:60001-60006/udp \
+    ubuntu:24.04 sleep infinity >/dev/null
+  docker exec -i "$NAME-mosh" bash -s >&2 <<SETUP
+set -e
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq && apt-get install -y -qq openssh-server sudo mosh less procps iproute2
+$ACCOUNT
+mkdir -p /run/sshd && /usr/sbin/sshd
+SETUP
+  echo "export ORBITAL_IT_MOSH_PORT=2224"
+  exit 0
+fi
 docker build -q -t orbital-it:24.04 "$DIR/it-docker" >/dev/null
 docker rm -f "$NAME" >/dev/null 2>&1 || true
 docker run -d --name "$NAME" --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw \

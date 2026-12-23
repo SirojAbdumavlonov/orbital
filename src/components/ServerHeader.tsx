@@ -127,7 +127,7 @@ function AddToolMenu({ s }: { s: SessionState }) {
   async function install(o: InstallOption) {
     const ok = await confirm({
       title: `Install ${o.name} on ${s.profile.name}?`,
-      body: `From the server's own package repositories (apt: ${o.apt.join(" ")}; dnf: ${o.dnf.join(" ")}), then started${o.id === "ufw" ? " (ufw stays off until you turn it on in its tab)" : ""}. It takes a minute or two; you can keep working.`,
+      body: `From the server's own package repositories (apt: ${o.apt.join(" ")}; dnf: ${o.dnf.join(" ")}), then started${o.id === "ufw" || o.id === "firewalld" ? " (it stays off until you turn it on in its tab)" : ""}. It takes a minute or two; you can keep working.`,
       confirmLabel: "Install",
     });
     if (!ok) return;

@@ -53,6 +53,8 @@ pub enum Error {
         question: String,
         /// A code was typed and the sign-in was still refused.
         rejected: bool,
+        /// The question is the PIN of a security key on this computer, not the server's.
+        security_key: bool,
         user: String,
         host: String,
         profile_id: String,
@@ -150,10 +152,13 @@ impl Error {
             Error::CodeRequired {
                 question,
                 rejected,
+                security_key,
                 user,
                 host,
                 profile_id,
-            } => json!({ "question": question, "rejected": rejected, "user": user, "host": host, "profileId": profile_id }),
+            } => {
+                json!({ "question": question, "rejected": rejected, "securityKey": security_key, "user": user, "host": host, "profileId": profile_id })
+            }
             Error::CredentialsRequired {
                 what,
                 user,
@@ -174,6 +179,7 @@ impl Error {
                 profile_id,
                 detail,
             } => json!({ "cause": cause, "host": host, "port": port, "profileId": profile_id, "detail": detail }),
+            Error::NotConnected(id) => json!({ "sessionId": id }),
             Error::Remote { code, stderr } => json!({ "code": code, "stderr": stderr }),
             Error::Conflict { remote_mtime } => json!({ "remoteMtime": remote_mtime }),
             Error::ValidationFailed { validator, output } => json!({ "validator": validator, "output": output }),

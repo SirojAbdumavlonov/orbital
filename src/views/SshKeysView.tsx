@@ -4,6 +4,7 @@ import { confirm, Modal, Rows } from "../components/ui";
 import { api, asApiError, AuthorizedKey, AuthorizedKeys, LocalKey } from "../lib/api";
 import { useRemote, withSafetyOverride } from "../lib/remote";
 import { useKept } from "../lib/kept";
+import { isWindows } from "../lib/platform";
 import { KeyAuditList } from "./KeyAudit";
 import { isSsh, SessionState, useStore } from "../store";
 
@@ -56,12 +57,23 @@ export function NewKeyDialog({ existing, base = "id_ed25519", defaultComment, su
   const [pass2, setPass2] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const mismatch = pass !== pass2;
+  // Made in a plugged-in security key (YubiKey and the like); Windows doesn't let apps do that.
+  const [device, setDevice] = useState(false);
+  const [verify, setVerify] = useState(false);
+  const mismatch = !device && pass !== pass2;
+  const nameFor = (inDevice: boolean) => freeKeyName(inDevice ? base.replace("ed25519", "ed25519_sk") : base, existing);
+  const pick = (inDevice: boolean) => {
+    if (name === nameFor(device)) setName(nameFor(inDevice)); // a name you typed stays
+    setDevice(inDevice);
+    setPass("");
+    setPass2("");
+    setError(null);
+  };
   async function make() {
     setBusy(true);
     setError(null);
     try {
-      onMade(await api.generateSshKey(name.trim(), comment.trim(), pass || null));
+      onMade(await (device ? api.generateSecurityKey(name.trim(), comment.trim(), pass || null, verify) : api.generateSshKey(name.trim(), comment.trim(), pass || null)));
     } catch (e) {
       setError(asApiError(e).message);
     } finally {
@@ -70,8 +82,17 @@ export function NewKeyDialog({ existing, base = "id_ed25519", defaultComment, su
   }
   return (
     <Modal title="New SSH key" subtitle={subtitle ?? "An Ed25519 key pair, made on this computer and saved in ~/.ssh. The private key never leaves this computer."} onClose={onClose}
-      footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy || !name.trim() || mismatch} onClick={make}>{busy ? "Making the key…" : "Make key"}</button></>}>
+      footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy || !name.trim() || mismatch || (device && verify && !pass)} onClick={make}>{busy ? "Making the key…" : "Make key"}</button></>}>
       <div className="form">
+        {!isWindows && (
+          <div className="field"><span>Keep the key</span>
+            <div className="segmented">
+              <button type="button" className={device ? "" : "on"} aria-pressed={!device} onClick={() => pick(false)}>In a file</button>
+              <button type="button" className={device ? "on" : ""} aria-pressed={device} onClick={() => pick(true)}>In a security key</button>
+            </div>
+            {device && <small className="hint">Plug in your YubiKey or another FIDO2 key. The secret never leaves it, and every sign-in needs a touch. Servers need OpenSSH 8.2 or newer.</small>}
+          </div>
+        )}
         <label className="field"><span>File name</span>
           <div className="input-suffix"><span className="mono faint">~/.ssh/</span><input className="input mono" value={name} onChange={(e) => setName(e.target.value)} /></div>
           <small className="hint">The public half is saved beside it as <span className="mono">{name || "…"}.pub</span>.</small>
@@ -79,11 +100,18 @@ export function NewKeyDialog({ existing, base = "id_ed25519", defaultComment, su
         <label className="field"><span>Comment</span><input className="input mono" value={comment} onChange={(e) => setComment(e.target.value)} />
           <small className="hint">A label that shows up next to the key on servers, so you can tell keys apart.</small>
         </label>
+        {device ? <>
+          <label className="field"><span>PIN of the security key</span><input className="input" type="password" autoComplete="off" value={pass} onChange={(e) => setPass(e.target.value)} />
+            <small className="hint">Leave it empty if the key has none. Orbital doesn't save it.</small>
+          </label>
+          <label className="check"><input type="checkbox" checked={verify} onChange={(e) => setVerify(e.target.checked)} /> Ask for the PIN at every sign-in, not only a touch</label>
+        </> : <>
         <div className="row-fields">
           <label className="field"><span>Passphrase (optional)</span><input className="input" type="password" value={pass} onChange={(e) => setPass(e.target.value)} /></label>
           <label className="field"><span>Repeat it</span><input className="input" type="password" value={pass2} onChange={(e) => setPass2(e.target.value)} /></label>
         </div>
         <small className="hint">{mismatch ? <span className="bad-text">The passphrases don't match.</span> : "A passphrase encrypts the key file, so a copy of it is useless without the passphrase. Orbital doesn't store it unless you save it for a server."}</small>
+        </>}
         {error && <div className="notice bad-text" style={{ margin: 0 }}>{error}</div>}
       </div>
     </Modal>

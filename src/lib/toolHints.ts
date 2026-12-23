@@ -10,6 +10,7 @@ export const DETECTED_HINTS: Record<string, string> = {
   mysql: "Databases, their sizes, backups and a SQL console.",
   mongodb: "Databases and collections, and backups.",
   redis: "Memory use, hit rate and settings of Redis, and safe actions on it.",
+  firewalld: "Firewall rules, by zone. Orbital refuses a change that would lock out your own connection.",
   ufw: "Firewall rules. Orbital refuses a change that would lock out your own connection.",
   fail2ban: "Who has been banned for repeated failed logins, and which protections are on.",
   certbot: "HTTPS certificates: when they expire, renewing and getting new ones.",

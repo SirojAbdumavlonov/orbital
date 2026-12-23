@@ -23,22 +23,37 @@ const reconnecting = new Map<string, Promise<string | null>>();
 const replacedBy = new Map<string, string>();
 
 /** The store replaced a session itself (Reconnect): calls still holding the old id go to the new one. */
-export const noteReplaced = (from: string, to: string) => void replacedBy.set(from, to);
+export const noteReplaced = (from: string, to: string) => {
+  replacedBy.set(from, to);
+  for (const f of onReplaced) f();
+};
+/** Told whenever a lost server is connected again (transfers waiting for it go on). */
+const onReplaced = new Set<() => void>();
+export const whenReconnected = (f: () => void) => void onReplaced.add(f);
+/** The session that stands for `sid` now. */
+export function currentSession(sid: string): string {
+  while (replacedBy.has(sid)) sid = replacedBy.get(sid)!;
+  return sid;
+}
 
 /** Calls that are never repeated on a new connection: connecting itself, and terminals (they died with it). */
 export const NO_RETRY = /^(connect|test_connection|disconnect|session_info|open_window|terminal_|open_terminal|close_terminal|resize_terminal|write_terminal|tmux_)/;
 
+const SESSION_ARGS = ["sessionId", "srcSessionId", "dstSessionId"] as const;
+
 /** The same arguments, pointing at the new session. */
 export function withSession(args: Record<string, unknown>, from: string, to: string): Record<string, unknown> {
   const out: Record<string, unknown> = { ...args };
-  for (const k of ["sessionId", "srcSessionId", "dstSessionId"]) if (out[k] === from) out[k] = to;
+  for (const k of SESSION_ARGS) if (out[k] === from) out[k] = to;
   return out;
 }
 
-const sessionOf = (args?: Record<string, unknown>) => {
-  const sid = args && (args.sessionId ?? args.srcSessionId ?? args.dstSessionId);
-  return typeof sid === "string" ? sid : null;
-};
+/** Which of the call's servers was lost: the one the engine names (a copy has two), or the only one. Pure; tested. */
+export function lostSession(e: unknown, args?: Record<string, unknown>): string | null {
+  const ids = SESSION_ARGS.map((k) => args?.[k]).filter((x): x is string => typeof x === "string");
+  const named = (e as { data?: { sessionId?: unknown } | null } | null)?.data?.sessionId;
+  return ids.find((x) => x === named) ?? ids[0] ?? null;
+}
 const isNotConnected = (e: unknown) => !!e && typeof e === "object" && (e as { kind?: string }).kind === "NotConnected";
 
 /**
@@ -59,16 +74,14 @@ async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T
 
 async function invokeReconnecting<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   // A call made with the id of a session that was already replaced goes to its replacement.
-  let sid = sessionOf(args);
-  if (sid && replacedBy.has(sid) && args) {
-    let to = sid;
-    while (replacedBy.has(to)) to = replacedBy.get(to)!;
-    args = withSession(args, sid, to);
-    sid = to;
+  for (const k of SESSION_ARGS) {
+    const was = args?.[k];
+    if (typeof was === "string" && replacedBy.has(was)) args = withSession(args!, was, currentSession(was));
   }
   try {
     return await tauriInvoke<T>(cmd, args);
   } catch (e) {
+    const sid = lostSession(e, args);
     if (!isNotConnected(e) || !sid || !args) throw e;
     if (!reconnector || NO_RETRY.test(cmd)) {
       onNotConnected?.(sid);
@@ -76,7 +89,7 @@ async function invokeReconnecting<T>(cmd: string, args?: Record<string, unknown>
     }
     let job = reconnecting.get(sid);
     if (!job) {
-      job = reconnector(sid).finally(() => reconnecting.delete(sid!));
+      job = reconnector(sid).finally(() => reconnecting.delete(sid));
       reconnecting.set(sid, job);
     }
     const fresh = await job.catch(() => null);
@@ -89,7 +102,7 @@ async function invokeReconnecting<T>(cmd: string, args?: Record<string, unknown>
   }
 }
 
-/** Addresses blocked for good in the firewall (ufw), from the Fail2ban tab. */
+/** Addresses blocked for good in the firewall, from the Fail2ban tab. */
 export interface BlockList {
   installed: boolean;
   active: boolean;
@@ -204,7 +217,7 @@ export interface ApiError {
 
 // ---------- Explain this ----------
 
-export interface AiSettings { provider: AiProvider; model: string }
+export interface AiSettings { provider: AiProvider | "local"; model: string; /** Of a model of your own. */ address: string | null }
 export interface ExplainSubject {
   kind: "service" | "container" | "log";
   name: string;
@@ -1043,7 +1056,7 @@ export interface ListeningPort {
   process: string | null;
   pid: number | null;
   unit: string | null;
-  /** What ufw does with traffic from the internet; null with no active firewall or for local ports. */
+  /** What the firewall does with traffic from the internet; null with no active firewall or for local ports. */
   firewall: "open" | "blocked" | "restricted" | "docker" | null;
 }
 
@@ -1088,6 +1101,44 @@ export interface UfwRuleInput {
 }
 
 export type UfwRuleRef = Pick<UfwRule, "number" | "raw">;
+
+// ---------- firewalld ----------
+
+export interface FirewalldZone {
+  name: string;
+  /** `default` and `%%REJECT%%` refuse what no rule matches, `DROP`, `ACCEPT`. */
+  target: string;
+  interfaces: string[];
+  sources: string[];
+  services: string[];
+  ports: string[];
+  richRules: string[];
+}
+
+export interface FirewalldStatus {
+  active: boolean;
+  defaultZone: string;
+  zones: FirewalldZone[];
+  servicePorts: Record<string, string[]>;
+  services: string[];
+  /** The zone this SSH connection comes through. */
+  zone: string;
+  outsideZone: string;
+}
+
+export interface FirewalldRule {
+  zone: string;
+  action: "allow" | "drop" | "reject";
+  service: string | null;
+  port: string | null;
+  protocol: "tcp" | "udp" | "both";
+  address: string | null;
+}
+
+export interface FirewalldItem {
+  kind: "service" | "port" | "rich";
+  value: string;
+}
 
 // ---------- fail2ban ----------
 
@@ -1169,6 +1220,19 @@ export interface CertbotStatus {
   error: string | null;
   /** Another certbot run holds the lock; the list is unavailable for now. */
   busy: boolean;
+  /** Providers whose DNS token is on the server already. */
+  dnsTokens: DnsProvider[];
+}
+
+export type DnsProvider = "cloudflare" | "digitalocean" | "linode";
+
+/** A certificate proved by a DNS record, wildcards included. */
+export interface DnsIssueRequest {
+  domains: string[];
+  email: string | null;
+  provider: DnsProvider;
+  staging: boolean;
+  agreeTos: boolean;
 }
 
 export type CertMethod = "nginx" | "apache" | "webroot" | "standalone";
@@ -1280,7 +1344,7 @@ export type DnsType = "A" | "AAAA" | "CNAME" | "TXT" | "MX";
 export interface ResolverAnswer { resolver: string; status: string; values: string[]; ok: boolean; error: string | null; /** Seconds the resolver keeps serving this answer. */ ttl?: number | null }
 export interface DnsCheck { name: string; type: DnsType; expected: string[]; answers: ResolverAnswer[]; verified: boolean; checkedAt: string }
 
-export type TermMessage = { type: "data"; data: string } | { type: "exit"; code: number | null };
+export type TermMessage = { type: "data"; data: string } | { type: "exit"; code: number | null } | { type: "quiet"; on: boolean };
 
 // ---------- system updates ----------
 
@@ -1464,9 +1528,12 @@ export interface CleanupItem {
 /** SFTP-only accounts on a server (Users tab). */
 export interface SftpState { includesDropins: boolean; enabled: boolean; users: string[]; passwordLogin: boolean | null }
 
-export type TermLaunch = { kind: "shell" } | { kind: "tmux"; session: string } | { kind: "container"; id: string };
+export type TermLaunch = { kind: "shell" } | { kind: "tmux"; session: string; /** Only this window of it (tmux's own number). */ window?: number; /** That window's name, for its tab. */ name?: string } | { kind: "container"; id: string } | { kind: "mosh" };
+
+export interface TmuxWindow { id: number; index: number; name: string; active: boolean }
 
 export interface TmuxSession {
+  open: TmuxWindow[];
   name: string;
   windows: number;
   attached: boolean;
@@ -1654,6 +1721,8 @@ export const api = {
   aiModels: () => invoke<{ id: string; name: string }[]>("ai_models"),
   /** Checks the key with its provider (free), then saves it. */
   saveAiKey: (provider: AiProvider, key: string, model: string | null) => invoke<AiSettings>("save_ai_key", { provider, key, model }),
+  localAiModels: (address: string) => invoke<{ id: string; name: string }[]>("local_ai_models", { address }),
+  saveLocalAi: (address: string, model: string | null) => invoke<AiSettings>("save_local_ai", { address, model }),
   setAiModel: (model: string) => invoke<AiSettings>("set_ai_model", { model }),
   removeAiKey: () => invoke<void>("remove_ai_key"),
   /** The text to review. Sends nothing. */
@@ -1731,11 +1800,17 @@ export const api = {
   ufwDelete: (sessionId: string, rules: UfwRuleRef[], force = false) => invoke<UfwStatus>("ufw_delete", { sessionId, rules, force }),
   ufwSetEnabled: (sessionId: string, enabled: boolean, force = false) =>
     invoke<UfwStatus>("ufw_set_enabled", { sessionId, enabled, force }),
+  firewalldStatus: (sessionId: string) => invoke<FirewalldStatus>("firewalld_status", { sessionId }),
+  firewalldAdd: (sessionId: string, rule: FirewalldRule, force = false) => invoke<FirewalldStatus>("firewalld_add", { sessionId, rule, force }),
+  firewalldRemove: (sessionId: string, zone: string, item: FirewalldItem, force = false) =>
+    invoke<FirewalldStatus>("firewalld_remove", { sessionId, zone, item, force }),
+  firewalldSetEnabled: (sessionId: string, enabled: boolean, force = false) =>
+    invoke<FirewalldStatus>("firewalld_set_enabled", { sessionId, enabled, force }),
 
   fail2banStatus: (sessionId: string) => invoke<Fail2banStatus>("fail2ban_status", { sessionId }),
   fail2banUnban: (sessionId: string, jail: string | null, ip: string) => invoke<Fail2banStatus>("fail2ban_unban", { sessionId, jail, ip }),
   fail2banBan: (sessionId: string, jail: string, ip: string) => invoke<Fail2banStatus>("fail2ban_ban", { sessionId, jail, ip }),
-  /** Orbital's permanent blocks (ufw deny rules) and whether ufw can enforce them. */
+  /** Orbital's permanent blocks and whether the server's firewall can enforce them. */
   blockedAddresses: (sessionId: string) => invoke<BlockList>("blocked_addresses", { sessionId }),
   blockAddress: (sessionId: string, ip: string) => invoke<BlockList>("block_address", { sessionId, ip }),
   unblockAddress: (sessionId: string, ip: string) => invoke<BlockList>("unblock_address", { sessionId, ip }),
@@ -1750,6 +1825,9 @@ export const api = {
   certbotStatus: (sessionId: string) => invoke<CertbotStatus>("certbot_status", { sessionId }),
   certbotIssue: (sessionId: string, request: IssueRequest, onProgress?: OnProgress) =>
     invoke<ExecOutput>("certbot_issue", { sessionId, request, progress: progressChannel(onProgress) }),
+  /** `token` goes to a root-only file on the server (certbot renews with it); null uses the one there. */
+  certbotIssueDns: (sessionId: string, request: DnsIssueRequest, token: string | null, onProgress?: OnProgress) =>
+    invoke<ExecOutput>("certbot_issue_dns", { sessionId, request, token, progress: progressChannel(onProgress) }),
   certbotRenew: (sessionId: string, name: string | null, mode: RenewMode, onProgress?: OnProgress) =>
     invoke<ExecOutput>("certbot_renew", { sessionId, name, mode, progress: progressChannel(onProgress) }),
   certbotDelete: (sessionId: string, name: string, force = false, onProgress?: OnProgress) =>
@@ -1885,6 +1963,9 @@ export const api = {
   terminalRecord: (terminalId: string, on: boolean) => invoke<void>("terminal_record", { terminalId, on }),
   /** tmux sessions on the server, to reattach (root's for root terminals). */
   terminalLimit: (sessionId: string) => invoke<number>("terminal_limit", { sessionId }),
+  /** After a reconnect: Mosh terminals of the old connection go on under the new one. */
+  adoptTerminals: (old: string, next: string) => invoke<string[]>("adopt_terminals", { old, new: next }),
+  tmuxNewWindow: (sessionId: string, session: string, root: boolean) => invoke<TmuxWindow>("tmux_new_window", { sessionId, session, root }),
   tmuxSessions: (sessionId: string, root: boolean) => invoke<TmuxSession[]>("tmux_sessions", { sessionId, root }),
   terminalWrite: (terminalId: string, data: string) => invoke<void>("terminal_write", { terminalId, data }),
   terminalResize: (terminalId: string, cols: number, rows: number) => invoke<void>("terminal_resize", { terminalId, cols, rows }),
@@ -1949,6 +2030,8 @@ export const api = {
   addExampleSnippets: () => invoke<Snippet[]>("add_example_snippets"),
   runSnippet: (id: string, sessionIds: string[], values: Record<string, string>, withSudo = false) => invoke<SnippetRun[]>("run_snippet", { id, sessionIds, values, withSudo }),
   localSshKeys: () => invoke<LocalKey[]>("local_ssh_keys"),
+  /** Makes a key pair in the plugged-in security key; `verify` asks for its PIN at every sign-in. */
+  generateSecurityKey: (name: string, comment: string, pin: string | null, verify: boolean) => invoke<LocalKey>("generate_security_key", { name, comment, pin, verify }),
   generateSshKey: (name: string, comment: string, passphrase: string | null) => invoke<LocalKey>("generate_ssh_key", { name, comment, passphrase }),
   authorizedKeys: (sessionId: string) => invoke<AuthorizedKeys>("authorized_keys", { sessionId }),
   addAuthorizedKey: (sessionId: string, line: string) => invoke<AuthorizedKeys>("add_authorized_key", { sessionId, line }),

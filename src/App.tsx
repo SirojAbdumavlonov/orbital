@@ -53,9 +53,11 @@ import { isDemoSite } from "./lib/platform";
 import { useGlide } from "./lib/glide";
 import { useRowKeys } from "./lib/rowKeys";
 import { useExitFade } from "./lib/exitFade";
+import { useMakeRoom } from "./lib/makeRoom";
 import { useCloseGuard } from "./lib/closeGuard";
 import { useAppLock } from "./lib/appLock";
 import { AppLock } from "./components/AppLock";
+import { SecurityKeyTouch } from "./components/SecurityKeyTouch";
 import { useExplain } from "./lib/explain";
 import { lazyView } from "./lib/lazyView";
 import { ToolHint } from "./components/ToolHint";
@@ -76,6 +78,7 @@ const ApacheView = lazyView(() => import("./views/WebServerViews").then((m) => m
 const BackupsView = lazyView(() => import("./views/BackupsView").then((m) => m.BackupsView));
 const CertbotView = lazyView(() => import("./views/CertbotView").then((m) => m.CertbotView));
 const CheckupView = lazyView(() => import("./views/CheckupView").then((m) => m.CheckupView));
+const FirewalldView = lazyView(() => import("./views/FirewalldView").then((m) => m.FirewalldView));
 const CleanupView = lazyView(() => import("./views/CleanupView").then((m) => m.CleanupView));
 const CronView = lazyView(() => import("./views/CronView").then((m) => m.CronView));
 const DatabaseView = lazyView(() => import("./views/DatabaseView").then((m) => m.DatabaseView));
@@ -153,6 +156,7 @@ const TOOL_VIEWS: Record<string, (p: { s: SessionState }) => JSX.Element> = {
   docker: DockerView,
   nginx: NginxView,
   ufw: FirewallView,
+  firewalld: FirewalldView,
   fail2ban: Fail2banView,
   certbot: CertbotView,
   sshd: SshdView,
@@ -342,6 +346,7 @@ export default function App() {
   useGlide();
   useRowKeys();
   useExitFade();
+  useMakeRoom();
   useCloseGuard();
   const locked = useAppLock();
   useFailedPolling();
@@ -409,6 +414,7 @@ export default function App() {
     <div className={`app ${sidebarHidden ? "no-sidebar" : ""} ${termFull ? "term-full" : ""}`} data-tauri-drag-region>
       <CrashGuard name="Sidebar" wrap={(m) => <aside className="sidebar crashed-side">{m}</aside>}><Sidebar /></CrashGuard>
       <CrashGuard name="Back and forward buttons" layer><NavButtons /></CrashGuard>
+      <CrashGuard name="Security key note" layer><SecurityKeyTouch /></CrashGuard>
       <CrashGuard name="Lock screen" layer><AppLock locked={locked} /></CrashGuard>
       <CrashGuard name="Guided tour" layer onDismiss={() => useTour.getState().stop()}><TourOverlay /></CrashGuard>
       {globalView && !wsShown && (

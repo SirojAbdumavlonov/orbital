@@ -42,9 +42,9 @@ export function undoFor(e: Pick<AuditEvent, "action" | "target" | "outcome" | "t
     case "docker.pause": return container("unpause", "Resume it", `Resumes container ${t}.`);
     case "docker.unpause": return container("pause", "Pause it again", `Freezes container ${t} until it is resumed.`);
     case "firewall.enable":
-      return { label: "Turn the firewall off", title: "Turn the firewall off?", body: "The firewall stops filtering: every port the server listens on becomes reachable from outside.", run: (sid) => api.ufwSetEnabled(sid, false) };
+      return { label: "Turn the firewall off", title: "Turn the firewall off?", body: "The firewall stops filtering: every port the server listens on becomes reachable from outside.", run: (sid) => t === "firewalld" ? api.firewalldSetEnabled(sid, false) : api.ufwSetEnabled(sid, false) };
     case "firewall.disable":
-      return { label: "Turn the firewall back on", title: "Turn the firewall back on?", body: "Its rules apply again. Orbital first checks they leave your SSH connection open, and refuses if they don't.", run: (sid) => api.ufwSetEnabled(sid, true) };
+      return { label: "Turn the firewall back on", title: "Turn the firewall back on?", body: "Its rules apply again. Orbital first checks they leave your SSH connection open, and refuses if they don't.", run: (sid) => t === "firewalld" ? api.firewalldSetEnabled(sid, true) : api.ufwSetEnabled(sid, true) };
     default: return null;
   }
 }

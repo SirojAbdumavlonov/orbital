@@ -32,6 +32,9 @@ pub enum Provider {
     Openrouter,
     /// No AI: the bot's buttons only, so no key.
     None,
+    /// A model on this computer or network, for "Explain this" only: the agent
+    /// runs on a server, which can't reach it.
+    Local,
 }
 
 impl Provider {
@@ -46,6 +49,7 @@ impl Provider {
             Self::Gemini => "gemini",
             Self::Openrouter => "openrouter",
             Self::None => "none",
+            Self::Local => "local",
         }
     }
 
@@ -59,7 +63,7 @@ impl Provider {
             Self::Mistral => "https://api.mistral.ai/v1",
             Self::Gemini => "https://generativelanguage.googleapis.com/v1beta/openai",
             Self::Openrouter => "https://openrouter.ai/api/v1",
-            Self::None => "",
+            Self::None | Self::Local => "",
         }
     }
 }
@@ -473,6 +477,11 @@ pub fn parse_models(provider: Provider, body: &str) -> Vec<AiModel> {
                     (!not_chat).then(|| (format!("{when:020}"), AiModel { name: id.clone(), id }))
                 }
                 Provider::None => None,
+                Provider::Local => {
+                    let not_chat = ["embed", "rerank", "whisper"].iter().any(|w| id.to_lowercase().contains(w));
+                    let when = m.get("created").and_then(|x| x.as_i64()).unwrap_or(0);
+                    (!not_chat).then(|| (format!("{when:020}"), AiModel { name: id.clone(), id }))
+                }
                 Provider::Claude => {
                     let name = m.get("display_name").and_then(|x| x.as_str()).unwrap_or(&id).to_string();
                     let when = m.get("created_at").and_then(|x| x.as_str()).unwrap_or("").to_string();
@@ -510,6 +519,11 @@ pub fn parse_models(provider: Provider, body: &str) -> Vec<AiModel> {
 /// Whether the AI key works, and which models it can use (listing models is
 /// free: nothing is generated).
 pub async fn check_ai_key(provider: Provider, key: &str) -> Result<Vec<AiModel>> {
+    if provider == Provider::Local {
+        return Err(Error::InvalidInput(
+            "the agent runs on the server, so it can't use a model on this computer".into(),
+        ));
+    }
     if provider == Provider::None {
         return Ok(vec![]);
     }

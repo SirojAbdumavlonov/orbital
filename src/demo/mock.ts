@@ -251,10 +251,11 @@ const audit = [
 }));
 
 // ---------- Explain this ----------
-let demoAi: { provider: "claude" | "openai"; model: string } | null = null;
+let demoAi: { provider: "claude" | "openai" | "local"; model: string; address: string | null } | null = null;
 const demoAiModels = {
   claude: [{ id: "claude-opus-5-5", name: "Claude Opus 5.5" }, { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" }, { id: "claude-haiku-5-5", name: "Claude Haiku 5.5" }],
   openai: [{ id: "gpt-5", name: "gpt-5" }],
+  local: [{ id: "qwen3:8b", name: "qwen3:8b" }, { id: "llama3.2:3b", name: "llama3.2:3b" }],
 };
 /** A short stand-in for the engine's own rules (explain.rs). */
 function demoClean(text: string) {
@@ -359,6 +360,7 @@ const tools = ([
   { id: "fail2ban", name: "Fail2ban", category: "Access", running: true, binary: "/usr/bin/fail2ban-server", unit: "fail2ban.service", unitState: "active", paths: [{ path: "/etc/fail2ban", isDir: true }] },
   { id: "ufw", name: "UFW firewall", category: "Access", running: true, binary: "/usr/sbin/ufw", unit: "ufw.service", unitState: "active", paths: [{ path: "/etc/ufw", isDir: true }, { path: "/etc/default/ufw", isDir: false }] },
   { id: "certbot", name: "HTTPS certificates", category: "Certificates", running: true, binary: "/usr/bin/certbot", unit: "certbot.timer", unitState: "active", paths: [{ path: "/etc/letsencrypt/renewal", isDir: true }, { path: "/var/log/letsencrypt", isDir: true }] },
+  { id: "firewalld", name: "firewalld", category: "Access", running: true, binary: "/usr/bin/firewall-cmd", unit: "firewalld.service", unitState: "active", paths: [{ path: "/etc/firewalld", isDir: true }] },
   { id: "apache", name: "Apache", category: "Web server", running: true, binary: "/usr/sbin/apache2", unit: "apache2.service", unitState: "active", paths: [{ path: "/etc/apache2", isDir: true }] },
   { id: "haproxy", name: "HAProxy", category: "Load balancer", running: true, binary: "/usr/sbin/haproxy", unit: "haproxy.service", unitState: "active", paths: [{ path: "/etc/haproxy/haproxy.cfg", isDir: false }] },
   { id: "mysql", name: "MySQL / MariaDB", category: "Database", running: true, binary: "/usr/sbin/mysqld", unit: "mysql.service", unitState: "active", paths: [{ path: "/etc/mysql", isDir: true }] },
@@ -478,8 +480,22 @@ const f2b = () => ({
   ],
 });
 const days = (n: number) => new Date(Date.now() + n * 86400e3).toISOString();
+const demoDnsTokens: string[] = [];
+const demoTmux = [
+  { name: "orbital-1", attached: false, created: Math.floor(Date.now() / 1000) - 3 * 3600, open: [{ id: 0, index: 0, name: "bash", active: true }, { id: 2, index: 1, name: "htop", active: false }] },
+  { name: "deploy", attached: false, created: Math.floor(Date.now() / 1000) - 86400, open: [{ id: 1, index: 0, name: "deploy.sh", active: true }] },
+];
+const demoFirewalld = {
+  active: true, defaultZone: "public", zone: "public", outsideZone: "public",
+  services: ["cockpit", "http", "https", "mysql", "postgresql", "ssh"], servicePorts: { ssh: ["22/tcp"], http: ["80/tcp"], https: ["443/tcp"], cockpit: ["9090/tcp"], postgresql: ["5432/tcp"], mysql: ["3306/tcp"] },
+  zones: [
+    { name: "drop", target: "DROP", interfaces: [], sources: ["198.51.100.23"], services: [], ports: [], richRules: [] },
+    { name: "public", target: "default", interfaces: ["eth0"], sources: [], services: ["ssh", "http", "https"], ports: ["8080/tcp"], richRules: ['rule family="ipv4" source address="10.0.0.0/8" port port="5432" protocol="tcp" accept'] },
+  ] as any[],
+};
 const certs = () => ({
   version: "2.9.0", plugins: ["nginx", "standalone", "webroot"], error: null,
+  dnsTokens: demoDnsTokens,
   autoRenew: { via: "certbot.timer", active: true, nextRun: "Sun 2026-11-15 22:41:00 UTC" },
   certificates: [
     { name: "shop.example.com", domains: ["shop.example.com", "www.shop.example.com"], expires: days(56), daysLeft: 56, valid: true, keyType: "ECDSA", certificatePath: "/etc/letsencrypt/live/shop.example.com/fullchain.pem", privateKeyPath: "/etc/letsencrypt/live/shop.example.com/privkey.pem", status: "VALID: 56 days" },
@@ -492,7 +508,7 @@ const stopped = new Set<number>();
 const demoWatch: Record<string, any> = {};
 const nowS = () => Date.now() / 1000;
 const watchLine = (event: string, extra: any = {}, agoS = 0) => JSON.stringify({ time: new Date(Date.now() - agoS * 1000).toISOString().slice(0, 19), event, ...extra });
-const DEMO_WATCHER = "1.5.1";
+const DEMO_WATCHER = "1.5.2";
 /** An Activity line for the alert script's update after an Orbital update. */
 function demoAuditNote(profileId: string, note: string, outcome: string) {
   const p = profiles.find((x) => x.id === profileId);
@@ -1330,7 +1346,7 @@ export function install() {
       case "safe_write": return { path: args.path, bytes: args.content.length, privileged: args.privileged, backupPath: args.path + ".orbital-bak-20261115011500", validator: "nginx", validatorOutput: "syntax is ok", newMtime: now(), suggestedReload: "nginx.service" };
       case "write_file": return now();
       case "metrics": return metric();
-      case "detect_tools": return [...(profiles.find((x) => String(args.sessionId).startsWith("s-" + x.id))?.name === "staging" ? tools.filter((t) => ["sshd", "cron"].includes(t.id)) : tools), ...[...demoInstalled].filter((id) => !tools.some((t) => t.id === id)).map((id) => ({ id, name: id === "certbot" ? "HTTPS certificates" : id[0].toUpperCase() + id.slice(1), category: "Installed", running: true, binary: `/usr/bin/${id}`, unit: `${id}.service`, unitState: "active", paths: [], onHost: true, containers: [] }))];
+      case "detect_tools": return [...(profiles.find((x) => String(args.sessionId).startsWith("s-" + x.id))?.name === "staging" ? tools.filter((t) => ["sshd", "cron", "firewalld"].includes(t.id)) : tools.filter((t) => t.id !== "firewalld")), ...[...demoInstalled].filter((id) => !tools.some((t) => t.id === id)).map((id) => ({ id, name: id === "certbot" ? "HTTPS certificates" : id[0].toUpperCase() + id.slice(1), category: "Installed", running: true, binary: `/usr/bin/${id}`, unit: `${id}.service`, unitState: "active", paths: [], onHost: true, containers: [] }))];
       case "nginx_config": return structuredClone(nginxConfig);
       case "website_plan": {
         await new Promise((r) => setTimeout(r, 250));
@@ -1777,7 +1793,14 @@ export function install() {
       case "agent_set_daily": agent.dailyReport = args.time; return null;
       case "agent_remove": Object.assign(agent, { installed: false, running: false, owner: null }); agentLog.length = 0; return null;
       case "terminal_limit": return 7;
-      case "tmux_sessions": return [{ name: "orbital-1", windows: 2, attached: false, created: Math.floor(Date.now() / 1000) - 3 * 3600 }, { name: "deploy", windows: 1, attached: false, created: Math.floor(Date.now() / 1000) - 86400 }];
+      case "tmux_sessions": return demoTmux.map((t) => ({ ...t, windows: t.open.length }));
+      case "adopt_terminals": return [];
+      case "tmux_new_window": {
+        const t = demoTmux.find((x) => x.name === args.session)!;
+        const w = { id: Math.max(...demoTmux.flatMap((x) => x.open.map((o) => o.id))) + 1, index: t.open.length, name: "bash", active: false };
+        t.open.push(w);
+        return w;
+      }
       case "cleanup_scan": return cleanupItems();
       case "cleanup_run":
         await progress(args.progress, [[0, "step", "Freeing space …"], [700, "line", args.id === "journal" ? "Vacuuming done, freed 612.0M of archived journals from /var/log/journal/3f2a." : args.id.startsWith("docker") ? "Total reclaimed space: 1.9GB" : "Done."], [600, "step", "Measuring again …"]]);
@@ -1957,6 +1980,22 @@ export function install() {
       case "recordings": return demoRecordings.map((r) => ({ ...r }));
       case "read_recording": return DEMO_CAST;
       case "delete_recording": demoRecordings = demoRecordings.filter((r) => r.name !== args.name); return null;
+      case "firewalld_status": return structuredClone(demoFirewalld);
+      case "firewalld_add": {
+        const r = args.rule, z = demoFirewalld.zones.find((x) => x.name === r.zone);
+        const src = r.address ? ` family="ipv4" source address="${r.address}"` : "", act = r.action === "allow" ? "accept" : r.action;
+        const plain = r.action === "allow" && !r.address;
+        if (r.service) plain ? z.services.push(r.service) : z.richRules.push(`rule${src} service name="${r.service}" ${act}`);
+        else for (const p of r.port.split(",")) for (const pr of r.protocol === "both" ? ["tcp", "udp"] : [r.protocol]) plain ? z.ports.push(`${p.trim()}/${pr}`) : z.richRules.push(`rule${src} port port="${p.trim()}" protocol="${pr}" ${act}`);
+        return structuredClone(demoFirewalld);
+      }
+      case "firewalld_remove": {
+        if (args.item.value === "ssh" && !args.force) throw lockout;
+        const z = demoFirewalld.zones.find((x) => x.name === args.zone), k = { service: "services", port: "ports", rich: "richRules" }[args.item.kind as "service"];
+        z[k] = z[k].filter((x: string) => x !== args.item.value);
+        return structuredClone(demoFirewalld);
+      }
+      case "firewalld_set_enabled": demoFirewalld.active = args.enabled; return structuredClone(demoFirewalld);
       case "ufw_status": return ufw();
       case "ufw_add": {
         const r = args.rule;
@@ -2019,6 +2058,15 @@ export function install() {
         return f2b();
       }
       case "certbot_status": return certs();
+      case "certbot_issue_dns":
+        await progress(args.progress, [
+          [0, "step", "Installing certbot's DNS plugin …"],
+          [1200, "step", `Asking Let's Encrypt for a certificate for ${args.request.domains.join(", ")} …`],
+          [900, "line", "Waiting 30 seconds for DNS changes to propagate"],
+          [1800, "line", "Successfully received certificate."],
+        ]);
+        if (!demoDnsTokens.includes(args.request.provider)) demoDnsTokens.push(args.request.provider);
+        return certbotOut("Successfully received certificate.");
       case "certbot_issue":
         await progress(args.progress, [
           [0, "step", `Asking Let's Encrypt for a certificate for ${args.request.domains.join(", ")} …`],
@@ -2175,6 +2223,16 @@ export function install() {
         });
       }
       case "local_ssh_keys": return localKeys.map((k) => ({ ...k }));
+      case "generate_security_key": {
+        const touch = (detail: string | null) => window.dispatchEvent(new CustomEvent("orbital-demo-security-key", { detail }));
+        if (localKeys.some((k) => k.name === args.name)) throw { kind: "InvalidInput", message: `~/.ssh/${args.name} already exists; choose another name` };
+        touch("");
+        await new Promise((r) => setTimeout(r, 2500));
+        touch(null);
+        const sk = { name: args.name, path: `~/.ssh/${args.name}`, algorithm: "sk-ssh-ed25519@openssh.com", comment: args.comment, fingerprint: "SHA256:" + Math.random().toString(36).slice(2) + "SecurityKey", publicLine: `sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5${Math.random().toString(36).slice(2, 12)}Demo ${args.comment}`, encrypted: false };
+        localKeys = [...localKeys, sk].sort((a, b) => a.name.localeCompare(b.name));
+        return sk;
+      }
       case "generate_ssh_key": {
         if (localKeys.some((k) => k.name === args.name)) throw { kind: "InvalidInput", message: `~/.ssh/${args.name} already exists; choose another name` };
         const b64 = "AAAAC3NzaC1lZDI1NTE5AAAAI" + Math.random().toString(36).slice(2, 12) + "Demo";
@@ -2321,6 +2379,7 @@ export function install() {
         { id: "redis", name: "Redis", category: "Database", hint: "In-memory cache and queue; memory, keys and hit rate at a glance", apt: ["redis-server"], dnf: ["redis"] },
         { id: "certbot", name: "HTTPS certificates", category: "Certificates", hint: "Free HTTPS certificates from Let's Encrypt, renewed automatically", apt: ["certbot", "python3-certbot-nginx"], dnf: ["certbot", "python3-certbot-nginx"] },
         { id: "fail2ban", name: "Fail2ban", category: "Access", hint: "Bans addresses that keep failing to sign in over SSH", apt: ["fail2ban"], dnf: ["fail2ban"] },
+        { id: "firewalld", name: "firewalld", category: "Access", hint: "The firewall of RHEL, Rocky, Alma and Fedora; turn it on from its tab with a lock-out check", apt: ["firewalld"], dnf: ["firewalld"] },
         { id: "ufw", name: "UFW firewall", category: "Access", hint: "A simple firewall; installed off, turn it on from its tab with a lock-out check", apt: ["ufw"], dnf: ["ufw"] },
         { id: "haproxy", name: "HAProxy", category: "Load balancer", hint: "Load balancer; backends, servers and their state", apt: ["haproxy"], dnf: ["haproxy"] },
         { id: "apache", name: "Apache", category: "Web server", hint: "Apache web server; sites, virtual hosts and modules", apt: ["apache2"], dnf: ["httpd"] },
@@ -2334,6 +2393,7 @@ export function install() {
         { id: "wireguard", name: "WireGuard", category: "Network", hint: "Fast VPN; tools installed, write /etc/wireguard/wg0.conf, then start wg-quick@wg0", apt: ["wireguard-tools"], dnf: ["wireguard-tools"] },
         { id: "node-exporter", name: "Prometheus node exporter", category: "Monitoring", hint: "Server metrics for Prometheus on port 9100; keep that port closed except to Prometheus", apt: ["prometheus-node-exporter"], dnf: ["golang-github-prometheus-node-exporter"] },
         { id: "git", name: "Git", category: "System", hint: "Version control; the Deploy tab pulls your apps with it", apt: ["git"], dnf: ["git"] },
+        { id: "mosh", name: "Mosh", category: "System", hint: "Terminals that go on when your network drops or changes (needs UDP ports 60000 to 61000 open; on RHEL also the EPEL repository)", apt: ["mosh"], dnf: ["mosh"] },
         { id: "tmux", name: "tmux", category: "System", hint: "Terminals that keep running when you disconnect", apt: ["tmux"], dnf: ["tmux"] },
         { id: "rclone", name: "rclone", category: "System", hint: "Copy backups to S3, Google Drive and other storage", apt: ["rclone"], dnf: ["rclone"] },
         { id: "rabbitmq", name: "RabbitMQ", category: "Process manager", hint: "Message queue for apps and workers", apt: ["rabbitmq"], dnf: ["rabbitmq"] },
@@ -2391,9 +2451,14 @@ export function install() {
         await new Promise((r) => setTimeout(r, 700));
         if (!args.key.startsWith("sk-") || args.key.includes("wrong")) throw { kind: "InvalidInput", message: "The provider didn't accept this key. Check that you copied all of it, and that it hasn't been deleted." };
         const provider = args.provider as "claude" | "openai";
-        demoAi = { provider, model: args.model ?? demoAiModels[provider][0].id };
+        demoAi = { provider, model: args.model ?? demoAiModels[provider][0].id, address: null };
         return demoAi;
       }
+      case "local_ai_models": return demoAiModels.local;
+      case "save_local_ai":
+        await new Promise((r) => setTimeout(r, 500));
+        demoAi = { provider: "local", model: args.model ?? "qwen3:8b", address: args.address };
+        return demoAi;
       case "set_ai_model":
         if (!demoAi) throw { kind: "NotFound", message: "AI explanations aren't set up yet." };
         demoAi = { ...demoAi, model: args.model };

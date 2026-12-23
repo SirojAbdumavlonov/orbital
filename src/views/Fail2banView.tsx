@@ -22,7 +22,7 @@ export function Fail2banView({ s }: { s: SessionState }) {
   const [busy, setBusy] = useState(false);
   const [protecting, setProtecting] = useState(false);
   const [moreJails, setMoreJails] = useState<string | null>(null);
-  // Blocks for good live in the firewall (ufw); a fail2ban ban ends after the jail's ban time.
+  // Blocks for good live in the firewall; a fail2ban ban ends after the jail's ban time.
   const [blocks, setBlocks] = useState<BlockList | null>(null);
   const loadBlocks = () => api.blockedAddresses(sid).then(setBlocks).catch(() => setBlocks(null));
   useEffect(() => { void loadBlocks(); }, [sid]);
@@ -68,7 +68,7 @@ export function Fail2banView({ s }: { s: SessionState }) {
     if (!ip) return;
     const ok = await confirm({
       title: `Block ${ip} permanently?`,
-      body: <>A firewall (ufw) rule will drop everything from <span className="mono">{ip}</span>, on every port, until you unblock it here. Unlike a ban, it doesn't run out and survives restarts.</>,
+      body: <>A firewall rule will drop everything from <span className="mono">{ip}</span>, on every port, until you unblock it here. Unlike a ban, it doesn't run out and survives restarts.</>,
       confirmLabel: "Block permanently",
       danger: true,
     });
@@ -177,8 +177,8 @@ export function Fail2banView({ s }: { s: SessionState }) {
             )}
             <div className="section-title">Blocked permanently{blocks?.addresses.length ? ` · ${blocks.addresses.length}` : ""}</div>
             {!blocks ? <p className="faint" style={{ margin: "0 16px", fontSize: 12.5 }}>Couldn't read the firewall.</p>
-              : !blocks.installed ? <p className="faint" style={{ margin: "0 16px", fontSize: 12.5 }}>Blocking for good uses the firewall (ufw), which isn't installed here. Bans above end after the jail's ban time.</p>
-              : !blocks.active ? <p className="faint" style={{ margin: "0 16px", fontSize: 12.5 }}>The firewall (ufw) is off, so permanent blocks can't be enforced. Turn it on in the Firewall tab first.</p>
+              : !blocks.installed ? <p className="faint" style={{ margin: "0 16px", fontSize: 12.5 }}>Blocking for good uses a firewall (ufw or firewalld), and none is installed here. Bans above end after the jail's ban time.</p>
+              : !blocks.active ? <p className="faint" style={{ margin: "0 16px", fontSize: 12.5 }}>The firewall is off, so permanent blocks can't be enforced. Turn it on in the Firewall tab first.</p>
               : blocks.addresses.length === 0 ? <p className="faint" style={{ margin: "0 16px", fontSize: 12.5 }}>Nothing is blocked permanently. Bans end after the jail's ban time; <i>Block permanently</i> keeps an address out until you unblock it.</p>
               : (
                 <table className="table">

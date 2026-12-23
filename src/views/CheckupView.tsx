@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2, RefreshCw, XCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { checkup, type Finding } from "../lib/checkup";
+import { readFirewall } from "../lib/firewall";
 import { SessionState, useStore } from "../store";
 
 /** One-click health check: what needs attention on this server, worst first, each with the tab that fixes it. */
@@ -16,15 +17,15 @@ export function CheckupView({ s }: { s: SessionState }) {
   async function run() {
     setBusy(true);
     const ok = <T,>(p: Promise<T>) => p.catch(() => null);
-    const [info, sshd, ufw, certs, containers] = await Promise.all([
+    const [info, sshd, firewall, certs, containers] = await Promise.all([
       ok(api.systemInfo(sid)),
       ok(api.sshdReport(sid)),
-      s.tools === null ? Promise.resolve(null) : has("ufw") ? ok(api.ufwStatus(sid)) : Promise.resolve("absent" as const),
+      s.tools === null ? Promise.resolve(null) : ok(readFirewall(sid, has)),
       has("certbot") ? ok(api.certbotStatus(sid)) : Promise.resolve(null),
       s.info.dockerVersion ? ok(api.listContainers(sid)) : Promise.resolve(null),
     ]);
     const metrics = lastMetrics(sid) ?? null;
-    setFound(checkup({ info, metrics, sshd, ufw, certs, containers }));
+    setFound(checkup({ info, metrics, sshd, firewall, certs, containers }));
     setAt(Date.now());
     setBusy(false);
   }

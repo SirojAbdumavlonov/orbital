@@ -82,7 +82,7 @@ export interface SessionState {
 export type Loc = { sid: string; tab: Tab; cwd?: string } | { global: NonNullable<State["globalView"]> } | null;
 
 /** Software with its own tab view (the rest get the generic one). */
-export const DEDICATED_TOOLS = ["setup", "checkup", "timeline", "agent", "updates", "cleanup", "docker", "nginx", "ufw", "fail2ban", "certbot", "sshd", "ports", "postgresql", "mysql", "mongodb", "redis", "memcached", "caches", "apache", "haproxy", "users", "cron", "deploy", "logs", "tunnels", "network", "sshkeys", "sudo", "backups", "notes", "stacks", "logins", "secaudit", "kernel", "processes", "disks", "packages", "system", "confighistory", "compare", "whydown", "statuspage"];
+export const DEDICATED_TOOLS = ["setup", "checkup", "timeline", "agent", "updates", "cleanup", "docker", "nginx", "ufw", "firewalld", "fail2ban", "certbot", "sshd", "ports", "postgresql", "mysql", "mongodb", "redis", "memcached", "caches", "apache", "haproxy", "users", "cron", "deploy", "logs", "tunnels", "network", "sshkeys", "sudo", "backups", "notes", "stacks", "logins", "secaudit", "kernel", "processes", "disks", "packages", "system", "confighistory", "compare", "whydown", "statuspage"];
 
 /** Profile fields that only take effect on a new connection. */
 const CONNECTION_FIELDS = ["host", "port", "username", "authMethod", "keyPath", "sudoMode", "initialPath", "jumpProfileId"] as const;
@@ -98,7 +98,7 @@ export type Prompt =
   // `forProfileId` is the hop that needs the secret: the server itself or one of its jump hosts.
   | { type: "credentials"; profileId: string; forProfileId: string; what: string; user: string; host: string; error?: string; opts?: ConnectOpts }
   // The server's own question (a one-time code); the answer is used once and never saved.
-  | { type: "code"; profileId: string; forProfileId: string; question: string; user: string; host: string; error?: string; opts?: ConnectOpts }
+  | { type: "code"; profileId: string; forProfileId: string; question: string; user: string; host: string; error?: string; opts?: ConnectOpts; /** The PIN of a security key on this computer, not a question from the server. */ securityKey?: boolean }
   // Nothing more to ask: what went wrong with `forProfileId` (the server or a jump host) and what to try.
   | { type: "failed"; profileId: string; forProfileId: string; error: ApiError };
 
@@ -443,7 +443,7 @@ export const useStore = create<State>((set, get) => ({
     const run: TermLaunch = launch ?? (useSettings.getState().terminalTmux ? { kind: "tmux", session: `orbital-${n}` } : { kind: "shell" });
     const where = cwd ? cwd.split("/").filter(Boolean).pop() ?? "/" : null;
     const title =
-      run.kind === "tmux" ? `tmux ${run.session}` : run.kind === "container" ? run.id : where ?? (root || sess.profile.username === "root" ? "root" : "shell");
+      run.kind === "tmux" ? (run.window === undefined ? `tmux ${run.session}` : run.name || `${run.session} @${run.window}`) : run.kind === "container" ? run.id : where ?? (run.kind === "mosh" ? "mosh" : root || sess.profile.username === "root" ? "root" : "shell");
     get().patch(sessionId, (s) => {
       const terminals = [...s.terminals, { key, title, cwd, root: root || s.profile.username === "root", launch: run, ...(startCmd ? { startCmd } : {}) }];
       // Several terminals on screen: the new one takes the place of the one you are in, the rest stay as they are.
@@ -615,7 +615,10 @@ function takeOver(oldId: string, info: SessionInfo) {
   const kept = takeKept(`${oldId}:`);
   // Before the old id starts to mean the new session, or this would close the new one.
   // (One that another window made stays open there.)
-  if (!useStore.getState().sessions[oldId]?.attached) void api.disconnect(oldId).catch(() => {});
+  // Mosh terminals move over first: they don't need the old connection.
+  const was = useStore.getState().sessions[oldId];
+  const mosh = was?.terminals.some((t) => t.launch?.kind === "mosh") && sameMachine(was.info, info);
+  if (!was?.attached) void (mosh ? api.adoptTerminals(oldId, info.id).catch(() => {}) : Promise.resolve()).then(() => api.disconnect(oldId)).catch(() => {});
   noteReplaced(oldId, info.id);
   useStore.setState((st) => {
     const cur = st.sessions[oldId];
@@ -753,9 +756,10 @@ function handleConnectError(profileId: string, e: ApiError, opts?: ConnectOpts) 
       // A refused or missing code is never sent again.
       const id: string = e.data.profileId ?? profileId;
       const codes = { ...carried.codes };
-      delete codes[id];
-      setPrompt({ type: "code", profileId, forProfileId: id, question: e.data.question, user: e.data.user, host: e.data.host, opts: { ...carried, codes },
-        error: e.data.rejected ? "The server didn't accept that. A code works once, so wait for a new one; if it keeps failing, check the password too." : undefined });
+      const securityKey = !!e.data.securityKey;
+      delete codes[securityKey ? `pin:${id}` : id];
+      setPrompt({ type: "code", securityKey, profileId, forProfileId: id, question: e.data.question, user: e.data.user, host: e.data.host, opts: { ...carried, codes },
+        error: !e.data.rejected ? undefined : securityKey ? "That isn't the PIN of this security key. After several wrong PINs the key locks itself." : "The server didn't accept that. A code works once, so wait for a new one; if it keeps failing, check the password too." });
       break;
     }
     case "CredentialsRequired":

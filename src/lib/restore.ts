@@ -34,11 +34,15 @@ export function snapshot(): Saved {
 const MAX_TERMINALS = 8;
 const MAX_FILES = 10;
 
+/** The window part of a saved tmux terminal, if it is well formed. */
+export const tmuxWindow = (l: { window?: unknown; name?: unknown }) =>
+  Number.isInteger(l.window) && (l.window as number) >= 0 ? { window: l.window as number, ...(typeof l.name === "string" ? { name: l.name.slice(0, 80) } : {}) } : {};
+
 /** What a saved place may hold when read back: wrong types are dropped, lists are capped. Pure; tested. */
 export function cleanPlace(p: any): SavedPlace {
   const launch = (l: any): TermLaunch | undefined =>
-    l?.kind === "shell" ? { kind: "shell" }
-      : l?.kind === "tmux" && typeof l.session === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(l.session) ? { kind: "tmux", session: l.session }
+    l?.kind === "shell" || l?.kind === "mosh" ? { kind: l.kind }
+      : l?.kind === "tmux" && typeof l.session === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(l.session) ? { kind: "tmux", session: l.session, ...tmuxWindow(l) }
       : undefined; // container shells aren't reopened: the container may be gone
   const terminals = (Array.isArray(p.terminals) ? p.terminals : [])
     .filter((t: any) => t && t.launch?.kind !== "container")

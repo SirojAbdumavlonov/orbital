@@ -1,6 +1,6 @@
 import { create } from "zustand";
-import { api, asApiError } from "./api";
-import { runJob } from "./jobs";
+import { api, asApiError, currentSession, whenReconnected } from "./api";
+import { runJob, useJobs } from "./jobs";
 
 // The transfer queue: uploads and downloads wait here and run two at a time,
 // whichever tab the user is on. Each running one is a job (progress, Stop,
@@ -20,6 +20,8 @@ export interface Transfer {
   local: string;
   status: "waiting" | "running" | "failed";
   error?: string;
+  /** It failed because the server's connection went away: it goes on by itself once that's back. */
+  lost?: boolean;
   /** Called when it finishes (a folder listing reloads itself). Not saved. */
   onDone?: () => void;
 }
@@ -32,6 +34,31 @@ export function startable(items: Pick<Transfer, "id" | "status">[], max = MAX_RU
   const running = items.filter((t) => t.status === "running").length;
   return items.filter((t) => t.status === "waiting").slice(0, Math.max(0, max - running)).map((t) => t.id);
 }
+
+/** Drops in a row without a byte moving before it gives up (each one already waited for a reconnect). */
+const MAX_STALLS = 2;
+
+/**
+ * Repeat a transfer that loses its connection for as long as each try gets further than the
+ * one before; the engine goes on from what is already there. `moved`: bytes so far. Tested.
+ */
+export async function keepGoing<T>(run: () => Promise<T>, moved: () => number): Promise<T> {
+  let best = 0;
+  for (let stalls = 0; ; ) {
+    try {
+      return await run();
+    } catch (e) {
+      if (asApiError(e).kind !== "NotConnected") throw e;
+      const now = moved();
+      stalls = now > best ? 0 : stalls + 1;
+      best = Math.max(best, now);
+      if (stalls >= MAX_STALLS) throw e;
+    }
+  }
+}
+
+/** Bytes the running job with this key has moved. */
+export const movedBy = (key: string) => useJobs.getState().jobs.find((j) => j.key === key && j.status === "running")?.transfer?.bytes ?? 0;
 
 /** "Uploading a.txt", "Downloading b.iso". Pure. */
 export function transferTitle(t: Pick<Transfer, "kind" | "name">): string {
@@ -52,15 +79,15 @@ const drop = (id: string) => useTransfers.setState((s) => ({ items: s.items.filt
 const size = (n: number) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
 async function run(t: Transfer) {
-  patch(t.id, { status: "running", error: undefined });
+  patch(t.id, { status: "running", error: undefined, lost: false });
+  const key = `transfer:${t.id}`;
   const done = (n: number) => `${t.kind === "upload" ? "Uploaded" : "Downloaded"} ${t.name} (${size(n)})`;
   try {
     await runJob(
       (p) =>
-        t.kind === "upload" ? api.upload(t.sid, t.local, t.remote, p)
-        : t.kind === "folder" ? api.downloadFolder(t.sid, t.remote, t.local, p)
-        : api.download(t.sid, t.remote, t.local, p),
-      { key: `transfer:${t.id}`, title: transferTitle(t), sid: t.sid, quietHere: false, done },
+        t.kind === "folder" ? api.downloadFolder(t.sid, t.remote, t.local, p)
+        : keepGoing(() => (t.kind === "upload" ? api.upload(t.sid, t.local, t.remote, p) : api.download(t.sid, t.remote, t.local, p)), () => movedBy(key)),
+      { key, title: transferTitle(t), sid: t.sid, quietHere: false, done },
     );
     drop(t.id);
     t.onDone?.();
@@ -68,7 +95,7 @@ async function run(t: Transfer) {
     const err = asApiError(e);
     // A transfer the user stopped isn't kept; a failed one can be tried again.
     if (err.kind === "Cancelled") drop(t.id);
-    else patch(t.id, { status: "failed", error: err.message });
+    else patch(t.id, { status: "failed", error: err.message, lost: err.kind === "NotConnected" });
     t.onDone?.();
   }
   pump();
@@ -90,9 +117,16 @@ export function enqueue(t: Omit<Transfer, "id" | "status" | "error">): string {
   return id;
 }
 
+// A server is back: the transfers that lost it go on where they stopped.
+whenReconnected(() => {
+  for (const t of useTransfers.getState().items) if (t.lost && t.status === "failed" && currentSession(t.sid) !== t.sid) retryTransfer(t.id);
+});
+
 /** Try a failed transfer again. */
 export function retryTransfer(id: string) {
-  patch(id, { status: "waiting", error: undefined });
+  const t = useTransfers.getState().items.find((x) => x.id === id);
+  if (!t) return;
+  patch(id, { sid: currentSession(t.sid), status: "waiting", error: undefined, lost: false });
   pump();
 }
 

@@ -9,7 +9,9 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal } from "@xterm/xterm";
 import { AppWindow, Columns2, History, CornerDownLeft, Layers, Maximize2, Minimize2, Plus, Radio, Rows2, ShieldAlert, Sparkles, Square, SquareTerminal, User, Video, X } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, asApiError, TmuxSession } from "../lib/api";
+import { confirm } from "../components/ui";
+import { runJob } from "../lib/jobs";
+import { api, asApiError, TmuxSession, TmuxWindow } from "../lib/api";
 import { relativeTime } from "../lib/format";
 import { RecentRecordings } from "../components/RecentRecordings";
 import { useRemote } from "../lib/remote";
@@ -77,7 +79,9 @@ export function TerminalView({ s }: { s: SessionState }) {
   const full = useTermFull((x) => x.on);
   const setFull = useTermFull((x) => x.set);
   const limit = useRemote(() => api.terminalLimit(sid), [sid]).data ?? DEFAULT_TERMINALS;
-  const atLimit = s.terminals.length >= limit;
+  // Mosh terminals run beside the connection, so they take none of its places.
+  const taken = s.terminals.filter((t) => t.launch?.kind !== "mosh").length;
+  const atLimit = taken >= limit;
   const fullTitle = fullHint(limit);
   if (s.terminals.length === 0) {
     return (
@@ -96,7 +100,7 @@ export function TerminalView({ s }: { s: SessionState }) {
               <button className="btn primary" onClick={() => openTerminal(sid, null)}><Plus size={14} /> New terminal</button>
             )}
           </div>
-          <div style={{ display: "flex", justifyContent: "center", marginTop: 10 }}><TmuxMenu s={s} label /></div>
+          <div style={{ display: "flex", justifyContent: "center", marginTop: 10 }}><TmuxMenu s={s} label free={limit} /></div>
           {canRoot && <p className="faint" style={{ marginTop: 12, fontSize: 12 }}>This server's settings allow sudo, so terminals can open as root. Change the default in Settings.</p>}
           <RecentRecordings server={s.info.label} />
         </div>
@@ -113,7 +117,7 @@ export function TerminalView({ s }: { s: SessionState }) {
               {asRoot ? <User size={14} /> : <ShieldAlert size={14} />}
             </button>
           )}
-          <TmuxMenu s={s} disabled={atLimit} hint={fullTitle} />
+          <TmuxMenu s={s} free={limit - taken} full={fullTitle} />
         </span>
         <div className="term-tab-list" role="tablist" data-tauri-drag-region>
         {s.terminals.map((t) => (
@@ -301,12 +305,23 @@ export function useDockDrag(
   return { drag, over, ghostRef, startDrag, justDragged: () => dragged.current, resizeFrom };
 }
 
+/** Installs Mosh from the server's own packages, as "+" → Mosh does. */
+async function installMosh(sid: string) {
+  const name = useStore.getState().sessions[sid]?.profile.name;
+  if (!name || !(await confirm({ title: `Install Mosh on ${name}?`, body: "From the server's own package repositories. Mosh also needs UDP ports 60000 to 61000 open in the server's firewall and in your provider's.", confirmLabel: "Install" }))) return;
+  try {
+    await runJob((p) => api.installSoftware(sid, "mosh", false, p), { key: `install:${sid}:mosh`, title: "Installing Mosh", sid, done: () => `Mosh is installed on ${name}` });
+    void useStore.getState().detectTools(sid);
+  } catch { /* The job reports the error. */ }
+}
+
 /**
  * tmux: sessions on the server (to reattach after a disconnect, or from
  * another computer) and a new named one. A tmux session keeps running when
  * Orbital disconnects.
  */
-function TmuxMenu({ s, label, disabled, hint }: { s: SessionState; label?: boolean; disabled?: boolean; hint?: string }) {
+function TmuxMenu({ s, label, free, full }: { s: SessionState; label?: boolean; free: number; full?: string }) {
+  const toast = useStore((x) => x.toast);
   const openTerminal = useStore((x) => x.openTerminal);
   const asRoot = useSettings((x) => x.terminalAsRoot) && s.info.elevation;
   const [open, setOpen] = useState(false);
@@ -324,33 +339,65 @@ function TmuxMenu({ s, label, disabled, hint }: { s: SessionState; label?: boole
     return () => document.removeEventListener("mousedown", away);
   }, [open]);
   const valid = /^[A-Za-z0-9_.][A-Za-z0-9_.-]{0,39}$/.test(name);
+  const direct = s.info.via.length === 0;
   const go = (session: string) => {
     openTerminal(s.info.id, null, asRoot, { kind: "tmux", session });
     setOpen(false);
     setName("");
   };
+  // Each window in a tab of its own; one that already has a tab isn't opened twice.
+  const shown = new Set(s.terminals.flatMap((t) => (t.launch?.kind === "tmux" && t.launch.window !== undefined && t.root === asRoot ? [t.launch.window] : [])));
+  const goWindows = (session: string, windows: TmuxWindow[]) => {
+    const fresh = windows.filter((w) => !shown.has(w.id));
+    const now = fresh.slice(0, free);
+    now.forEach((w, i) => openTerminal(s.info.id, null, asRoot, { kind: "tmux", session, window: w.id, name: w.name }, undefined, i > 0));
+    const known = !fresh.length && s.terminals.find((t) => t.launch?.kind === "tmux" && t.launch.window === windows[0]?.id);
+    if (known) useStore.getState().patch(s.info.id, { activeTerminal: known.key, termLayout: null });
+    if (now.length < fresh.length) toast({ kind: "info", title: `${now.length} of ${fresh.length} windows opened`, body: "This server's MaxSessions setting leaves no room for more terminals." });
+    setOpen(false);
+  };
+  const addWindow = async (session: string) => {
+    try {
+      goWindows(session, [await api.tmuxNewWindow(s.info.id, session, asRoot)]);
+    } catch (e) {
+      setErr(asApiError(e).message);
+    }
+  };
   return (
     <div className="tmux-menu" ref={box}>
-      <button className={label ? "btn" : "icon-btn"} aria-label="tmux sessions" title={disabled ? hint : "tmux: sessions that keep running when you disconnect"} disabled={disabled} onClick={() => setOpen(!open)}>
-        <Layers size={14} />{label && " tmux sessions"}
+      <button className={label ? "btn" : "icon-btn"} aria-label="tmux and Mosh" title="tmux and Mosh: terminals that keep running" onClick={() => setOpen(!open)}>
+        <Layers size={14} />{label && " tmux and Mosh"}
       </button>
       {open && (
-        <div className="tmux-pop" role="dialog" aria-label="tmux sessions">
+        <div className="tmux-pop" role="dialog" aria-label="tmux and Mosh">
           <b>tmux sessions{asRoot ? " (root)" : ""}</b>
           <p className="faint">Keep running when Orbital disconnects; open one again to pick up where you left off.</p>
           {err && <div className="alert">{err}</div>}
+          {free <= 0 && <div className="alert">{full}</div>}
           {!list && !err && <div className="faint">Looking…</div>}
           {list?.length === 0 && <div className="faint">None running on this server.</div>}
           {list?.map((t) => (
-            <button key={t.name} className="tmux-row" onClick={() => go(t.name)}>
+            <div key={t.name} className="tmux-item">
+            <button className="tmux-row" disabled={free <= 0} onClick={() => go(t.name)}>
               <span className="mono">{t.name}</span>
               <span className="faint">{t.windows} {t.windows === 1 ? "window" : "windows"}{t.created ? ` · ${relativeTime(t.created)}` : ""}{t.attached ? " · open elsewhere" : ""}</span>
             </button>
+            <div className="tmux-windows">
+              {t.open.map((w) => (
+                <button key={w.id} className={`chip ${shown.has(w.id) ? "on" : ""}`} title={shown.has(w.id) ? "Show its tab" : "Open this window in its own tab"} onClick={() => goWindows(t.name, [w])}><span className="faint">{w.index}</span> <span data-no-i18n>{w.name}</span></button>
+              ))}
+              <button className="chip" title="New window in this session" aria-label="New window in this session" onClick={() => void addWindow(t.name)}><Plus size={11} /></button>
+              {t.open.length > 1 && <button className="btn ghost" onClick={() => goWindows(t.name, t.open)}>Open all as tabs</button>}
+            </div>
+            </div>
           ))}
           <form className="tmux-new" onSubmit={(e) => { e.preventDefault(); if (valid) go(name); }}>
             <input className="input mono" placeholder="new session name" value={name} onChange={(e) => setName(e.target.value)} />
-            <button className="btn primary" disabled={!valid}>Open</button>
+            <button className="btn primary" disabled={!valid || free <= 0}>Open</button>
           </form>
+          <b className="tmux-mosh">Mosh</b>
+          <p className="faint">{direct ? "A terminal that goes on when your network drops or changes, or the computer sleeps. Closing its tab ends it." : "Not possible here: Mosh needs a direct way to the server, and this connection goes through a jump host."}</p>
+          <button className="btn" disabled={!direct} onClick={() => { openTerminal(s.info.id, null, false, { kind: "mosh" }); setOpen(false); }}><Plus size={14} /> New Mosh terminal</button>
         </div>
       )}
     </div>
@@ -456,6 +503,9 @@ export const TerminalPane = memo(function TerminalPane({ sid, tab, visible, labe
   commandsOpen.current = !!commands;
   /** Starts a shell in this terminal: the first one, or another after a reconnect or `exit`. */
   const openShell = useRef<(again: boolean) => void>(() => {});
+  const mosh = tab.launch?.kind === "mosh";
+  /** Mosh: the server hasn't been heard for a while. */
+  const [quiet, setQuiet] = useState(false);
   /** The shell ended by itself (`exit`), not with the connection: Enter starts another. */
   const ended = useRef(false);
   const broadcasting = useBroadcast((b) => b.on && b.targets.includes(paneId));
@@ -733,6 +783,8 @@ export const TerminalPane = memo(function TerminalPane({ sid, tab, visible, labe
             if (!ahead.waiting) clearTimeout(stale);
             return;
           }
+          if (m.type === "quiet") return setQuiet(m.on);
+          setQuiet(false);
           tidRef.current = undefined;
           mine.stop();
           setRecording(false);
@@ -762,7 +814,9 @@ export const TerminalPane = memo(function TerminalPane({ sid, tab, visible, labe
           ended.current = true;
           term.write(`\x1b[31m${tr("Couldn't open a shell")}: ${asApiError(e).message}\x1b[0m\r\n`);
           note(tr("press Enter for a new shell"));
-          if (!again) toast({ kind: "error", title: "Terminal failed", body: asApiError(e).message });
+          const why = asApiError(e).message;
+          const install = mosh && why.includes("isn't installed");
+          if (!again || install) toast({ kind: "error", title: "Terminal failed", body: why, ...(install ? { action: { label: "Install Mosh", run: () => void installMosh(sidRef.current) } } : {}) });
         });
       void historyFor(on, tab.root).then((h) => {
         if (h.length) history.current = h;
@@ -867,7 +921,8 @@ export const TerminalPane = memo(function TerminalPane({ sid, tab, visible, labe
   useEffect(() => {
     if (sidRef.current === sid) return;
     sidRef.current = sid;
-    if (!ended.current) openShell.current(true);
+    // A Mosh terminal that is running goes on; it never used the lost connection.
+    if (!ended.current && !(mosh && tidRef.current)) openShell.current(true);
   }, [sid]);
 
   const shownOnce = useRef(false);
@@ -904,7 +959,8 @@ export const TerminalPane = memo(function TerminalPane({ sid, tab, visible, labe
           {broadcasting && <span className="term-broadcast-tag"><Radio size={11} /> typing also goes to {others} other terminal{others === 1 ? "" : "s"}</span>}
         </div>
       )}
-      {lost && <div className="term-lost" role="status">Connection lost. What's on screen stays, and a new shell opens here after reconnecting.</div>}
+      {mosh ? (lost || quiet) && <div className="term-lost" role="status">{quiet ? "No answer from the server for a moment. What you type is sent as soon as it's back." : "The SSH connection is lost, but this Mosh terminal goes on by itself."}</div>
+        : lost && <div className="term-lost" role="status">Connection lost. What's on screen stays, and a new shell opens here after reconnecting.</div>}
       <button
         className="term-rec term-cmds"
         aria-label="Commands that ran here"

@@ -50,7 +50,7 @@ export function useSidebarFold(hidden: boolean) {
     const right = app.getBoundingClientRect().right - parseFloat(getComputedStyle(app).paddingRight);
     const plan = foldPlan(fromLeft, main.getBoundingClientRect().left, side.getBoundingClientRect().left, right);
     const style = getComputedStyle(document.documentElement);
-    const timing = { duration: parseFloat(style.getPropertyValue("--dur-slow")) || 300, easing: style.getPropertyValue("--ease-out").trim() || "ease-out" };
+    const timing = { duration: parseFloat(style.getPropertyValue("--dur-slow")) || 250, easing: style.getPropertyValue("--ease-out").trim() || "ease-out" };
     if (plan.holdWidth !== null) main.style.width = `${plan.holdWidth}px`;
     side.style.width = `${plan.sideWidth}px`;
     const moves = [main.animate(plan.main, timing), side.animate(plan.side, timing)];

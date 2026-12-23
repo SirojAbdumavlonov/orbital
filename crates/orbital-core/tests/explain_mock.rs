@@ -196,3 +196,44 @@ async fn the_key_never_follows_a_redirect() {
     assert!(elsewhere.lock().unwrap().is_empty(), "nothing reached the other address");
     assert!(e.ai_settings().unwrap().is_none(), "a key that couldn't be checked isn't saved");
 }
+
+/// A model on this computer: no key, no key's gate, and Ollama's own API with room for the logs.
+#[tokio::test]
+async fn a_local_model_answers_without_a_key() {
+    const MODELS: &str = r#"{"object":"list","data":[{"id":"nomic-embed-text:latest","created":3},{"id":"qwen3:8b","created":2},{"id":"llama3.2:3b","created":1}]}"#;
+    for ollama in [true, false] {
+        let (base, seen) = serve(move |req| match req.split(' ').nth(1).unwrap_or_default() {
+            "/v1/models" => ok(MODELS),
+            "/api/version" if ollama => ok(r#"{"version":"0.12.0"}"#),
+            "/api/chat" => {
+                ok(r#"{"model":"qwen3:8b","message":{"role":"assistant","content":"The port is taken."},"done_reason":"stop","done":true}"#)
+            }
+            "/v1/chat/completions" => {
+                ok(r#"{"model":"qwen3:8b","choices":[{"message":{"content":"The port is taken."},"finish_reason":"stop"}]}"#)
+            }
+            _ => ("404 Not Found".into(), "{}".into()),
+        })
+        .await;
+        let e = engine("http://127.0.0.1:1");
+        e.save_ai_key(Provider::Openai, OPENAI_KEY, None).await.unwrap_err();
+        assert_eq!(e.local_ai_models(&base).await.unwrap().len(), 2, "embedding models can't answer");
+        assert!(e.save_local_ai(&base, Some("nope")).await.is_err());
+        assert!(e.ai_settings().unwrap().is_none());
+        let s = e.save_local_ai(&format!("{base}/v1"), None).await.unwrap();
+        assert_eq!((s.model.as_str(), s.address.as_deref()), ("qwen3:8b", Some(base.as_str())));
+        assert_eq!(e.ai_settings().unwrap().unwrap(), s);
+        assert_eq!(e.set_ai_model("llama3.2:3b").unwrap().address, s.address);
+        let a = e.explain("nginx: bind() failed, password=hunter2").await.unwrap();
+        assert_eq!(a.answer, "The port is taken.");
+        let sent = seen.lock().unwrap().last().unwrap().clone();
+        assert!(sent.contains("llama3.2:3b") && !sent.contains("hunter2"));
+        assert!(!sent.to_lowercase().contains("authorization:"));
+        assert_eq!(sent.starts_with("POST /api/chat"), ollama);
+        assert_eq!(sent.contains("num_ctx"), ollama);
+        e.remove_ai_key().unwrap();
+        assert!(e.ai_settings().unwrap().is_none());
+    }
+    let e = engine("http://127.0.0.1:1");
+    let err = e.save_local_ai("127.0.0.1:1", None).await.unwrap_err().to_string();
+    assert!(err.contains("nothing answers at http://127.0.0.1:1"), "{err}");
+}

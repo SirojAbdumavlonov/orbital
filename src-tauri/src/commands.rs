@@ -977,6 +977,42 @@ pub async fn fail2ban_protect(
 }
 
 #[tauri::command]
+pub async fn firewalld_status(engine: Eng<'_>, session_id: String) -> R<orbital_core::firewalld::FirewalldStatus> {
+    engine.firewalld_status(&session_id).await
+}
+
+#[tauri::command]
+pub async fn firewalld_add(
+    engine: Eng<'_>,
+    session_id: String,
+    rule: orbital_core::firewalld::FirewalldRule,
+    force: bool,
+) -> R<orbital_core::firewalld::FirewalldStatus> {
+    engine.firewalld_add(&session_id, rule, force).await
+}
+
+#[tauri::command]
+pub async fn firewalld_remove(
+    engine: Eng<'_>,
+    session_id: String,
+    zone: String,
+    item: orbital_core::firewalld::Item,
+    force: bool,
+) -> R<orbital_core::firewalld::FirewalldStatus> {
+    engine.firewalld_remove(&session_id, &zone, item, force).await
+}
+
+#[tauri::command]
+pub async fn firewalld_set_enabled(
+    engine: Eng<'_>,
+    session_id: String,
+    enabled: bool,
+    force: bool,
+) -> R<orbital_core::firewalld::FirewalldStatus> {
+    engine.firewalld_set_enabled(&session_id, enabled, force).await
+}
+
+#[tauri::command]
 pub async fn blocked_addresses(engine: Eng<'_>, session_id: String) -> R<orbital_core::firewall::BlockList> {
     engine.blocked_addresses(&session_id).await
 }
@@ -1004,6 +1040,19 @@ pub async fn certbot_status(engine: Eng<'_>, session_id: String) -> R<CertbotSta
 #[tauri::command]
 pub async fn certbot_issue(engine: Eng<'_>, session_id: String, request: IssueRequest, progress: Channel<ProgressEvent>) -> R<ExecOutput> {
     progress::run_job(progress.id(), sink(progress), engine.certbot_issue(&session_id, request)).await
+}
+
+#[tauri::command]
+pub async fn certbot_issue_dns(
+    engine: Eng<'_>,
+    session_id: String,
+    request: orbital_core::certbot::DnsIssueRequest,
+    token: Option<String>,
+    progress: Channel<ProgressEvent>,
+) -> R<ExecOutput> {
+    let token = token.map(orbital_core::secrets::Secret::new);
+    let token = token.as_deref().map(String::as_str);
+    progress::run_job(progress.id(), sink(progress), engine.certbot_issue_dns(&session_id, request, token)).await
 }
 
 #[tauri::command]
@@ -1248,6 +1297,10 @@ pub enum TermMessage {
     Exit {
         code: Option<u32>,
     },
+    /// Mosh: the server hasn't been heard for a while, or is back.
+    Quiet {
+        on: bool,
+    },
 }
 
 #[tauri::command]
@@ -1269,6 +1322,7 @@ pub async fn open_terminal(
                 data: base64::engine::general_purpose::STANDARD.encode(d),
             },
             TermEvent::Exit(code) => TermMessage::Exit { code },
+            TermEvent::Quiet(on) => TermMessage::Quiet { on },
         };
         let _ = on_event.send(msg);
     };
@@ -1605,6 +1659,11 @@ pub fn local_ssh_keys(engine: Eng) -> Vec<LocalKey> {
 }
 
 #[tauri::command]
+pub async fn generate_security_key(engine: Eng<'_>, name: String, comment: String, pin: Option<String>, verify: bool) -> R<LocalKey> {
+    engine.generate_security_key(&name, &comment, pin.as_deref(), verify).await
+}
+
+#[tauri::command]
 pub fn generate_ssh_key(engine: Eng, name: String, comment: String, passphrase: Option<String>) -> R<LocalKey> {
     engine.generate_ssh_key(&name, &comment, passphrase.as_deref())
 }
@@ -1834,6 +1893,16 @@ pub async fn terminal_limit(engine: Eng<'_>, session_id: String) -> R<usize> {
 #[tauri::command]
 pub async fn tmux_sessions(engine: Eng<'_>, session_id: String, root: bool) -> R<Vec<orbital_core::terminal::TmuxSession>> {
     engine.tmux_sessions(&session_id, root).await
+}
+
+#[tauri::command]
+pub async fn adopt_terminals(engine: Eng<'_>, old: String, new: String) -> R<Vec<String>> {
+    engine.adopt_terminals(&old, &new).await
+}
+
+#[tauri::command]
+pub async fn tmux_new_window(engine: Eng<'_>, session_id: String, session: String, root: bool) -> R<orbital_core::terminal::TmuxWindow> {
+    engine.tmux_new_window(&session_id, &session, root).await
 }
 
 #[tauri::command]
@@ -2543,6 +2612,16 @@ pub async fn save_ai_key(
     model: Option<String>,
 ) -> R<orbital_core::explain::AiSettings> {
     engine.save_ai_key(provider, &key, model.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn local_ai_models(engine: Eng<'_>, address: String) -> R<Vec<orbital_core::agent::AiModel>> {
+    engine.local_ai_models(&address).await
+}
+
+#[tauri::command]
+pub async fn save_local_ai(engine: Eng<'_>, address: String, model: Option<String>) -> R<orbital_core::explain::AiSettings> {
+    engine.save_local_ai(&address, model.as_deref()).await
 }
 
 #[tauri::command]

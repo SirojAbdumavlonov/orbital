@@ -1,4 +1,5 @@
-import type { AuthorizedKeys, AutoUpdates, SshdReport, SshProtection, UfwStatus, UpdatesReport, UsersReport, WatchStatus } from "./api";
+import type { AuthorizedKeys, AutoUpdates, SshdReport, SshProtection, UpdatesReport, UsersReport, WatchStatus } from "./api";
+import type { FirewallState } from "./firewall";
 
 // The "Set up server" checklist: what a new server still needs, worked out from
 // what the other tabs already read. Pure; tested.
@@ -14,8 +15,7 @@ export interface SetupFacts {
   updates: UpdatesReport | null | undefined;
   users: UsersReport | null | undefined;
   keys: AuthorizedKeys | null | undefined;
-  ufwInstalled: boolean;
-  ufw: UfwStatus | null | undefined;
+  firewall: FirewallState | "absent" | null | undefined;
   fail2banInstalled: boolean;
   protection: SshProtection | null | undefined;
   sshd: SshdReport | null | undefined;
@@ -49,9 +49,10 @@ export function setupSteps(f: SetupFacts): Step[] {
       if (keySignIn) return ["done", "Orbital signs in with a key"];
       return ["todo", f.keys!.keys.some((k) => k.onThisComputer) ? "A key from this computer is allowed; use it to sign in" : "Orbital signs in with a password"];
     }),
-    step("firewall", "Turn on the firewall", "Only the ports you open can be reached from outside.", f.ufwInstalled ? f.ufw : 0, () => {
-      if (!f.ufwInstalled) return ["todo", "ufw isn't installed"];
-      return f.ufw!.active ? ["done", `On, ${plural(f.ufw!.rules.length, "rule")}`] : ["todo", "Installed but off"];
+    step("firewall", "Turn on the firewall", "Only the ports you open can be reached from outside.", f.firewall, () => {
+      const fw = f.firewall!;
+      if (fw === "absent") return ["todo", "No firewall is installed"];
+      return fw.active ? ["done", `On, ${plural(fw.rules, "rule")}`] : ["todo", "Installed but off"];
     }),
     step("fail2ban", "Ban password guessing", "Addresses that keep failing to sign in get blocked.", f.fail2banInstalled ? f.protection === null ? 0 : f.protection : 0, () => {
       if (!f.fail2banInstalled) return ["todo", "Fail2ban isn't installed"];

@@ -3,7 +3,7 @@ import { portsToAllow, SetupFacts, setupSteps } from "./serverSetup";
 
 const base: SetupFacts = {
   username: "root", authMethod: "password", updates: undefined, users: undefined, keys: undefined,
-  ufwInstalled: false, ufw: undefined, fail2banInstalled: false, protection: undefined, sshd: undefined, auto: undefined, watch: null,
+  firewall: "absent", fail2banInstalled: false, protection: undefined, sshd: undefined, auto: undefined, watch: null,
 };
 const state = (f: Partial<SetupFacts>) => Object.fromEntries(setupSteps({ ...base, ...f }).map((s) => [s.id, s.state]));
 

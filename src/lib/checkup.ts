@@ -1,4 +1,5 @@
-import type { CertbotStatus, Container, Metrics, SshdReport, SystemInfo, UfwStatus } from "./api";
+import type { CertbotStatus, Container, Metrics, SshdReport, SystemInfo } from "./api";
+import type { FirewallState } from "./firewall";
 import { bytes } from "./format";
 
 // Server checkup: what needs attention on a server, in plain words, each with
@@ -18,8 +19,8 @@ export interface CheckupInput {
   info: SystemInfo | null;
   metrics: Metrics | null;
   sshd: SshdReport | null;
-  /** null: couldn't read it; "absent": ufw isn't installed. */
-  ufw: UfwStatus | "absent" | null;
+  /** null: couldn't read it; "absent": none is installed. */
+  firewall: FirewallState | "absent" | null;
   /** null: couldn't read it or certbot isn't installed. */
   certs: CertbotStatus | null;
   /** Docker containers; null without Docker. */
@@ -80,9 +81,10 @@ export function checkup(x: CheckupInput): Finding[] {
   }
 
   // Firewall
-  if (x.ufw === "absent") add({ level: "warn", title: "No firewall found", detail: "ufw isn't installed, so every port a program opens is reachable from the internet (unless your provider filters it). Installing ufw: apt install ufw.", go: { label: "Open ports", tab: "tool:ports" } });
-  else if (x.ufw && !x.ufw.active) add({ level: "warn", title: "The firewall is off", detail: "ufw is installed but not on. Turn it on after allowing SSH; Orbital checks you won't lock yourself out.", go: { label: "Open Firewall", tab: "tool:ufw" } });
-  else if (x.ufw) add({ level: "ok", title: "Firewall is on", detail: `ufw with ${x.ufw.rules.length} ${x.ufw.rules.length === 1 ? "rule" : "rules"}, incoming ${x.ufw.defaultIncoming ?? "?"} by default.` });
+  const fw = x.firewall;
+  if (fw === "absent") add({ level: "warn", title: "No firewall found", detail: "No firewall is installed, so every port a program opens is reachable from the internet (unless your provider filters it). You can install one from the \"+\" menu.", go: { label: "Open ports", tab: "tool:ports" } });
+  else if (fw && !fw.active) add({ level: "warn", title: "The firewall is off", detail: `${fw.tool} is installed but not on. Turn it on after allowing SSH; Orbital checks you won't lock yourself out.`, go: { label: "Open Firewall", tab: `tool:${fw.tool}` } });
+  else if (fw) add({ level: "ok", title: "Firewall is on", detail: `${fw.tool} with ${fw.rules} ${fw.rules === 1 ? "rule" : "rules"}, incoming ${fw.incoming ?? "?"} by default.` });
 
   // SSH
   if (x.sshd?.readable) {

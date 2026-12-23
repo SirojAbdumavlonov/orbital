@@ -10,6 +10,7 @@ use crate::secrets::Unlock;
 
 const PROVIDER: &str = "ai.provider";
 const MODEL: &str = "ai.model";
+const ADDRESS: &str = "ai.address";
 
 impl Engine {
     /// Tests point these at a local stand-in.
@@ -42,16 +43,29 @@ impl Engine {
 
     /// What's set up; None without a key. Reads no key.
     pub fn ai_settings(&self) -> Result<Option<AiSettings>> {
+        let provider = self.db.get_setting(PROVIDER)?;
+        if provider.as_deref() == Some("local") {
+            let set = self.db.get_setting(ADDRESS)?.zip(self.db.get_setting(MODEL)?);
+            return Ok(set.map(|(address, model)| AiSettings {
+                provider: Provider::Local,
+                model,
+                address: Some(address),
+            }));
+        }
         if !self.secrets.exists(ex::KEY)? {
             return Ok(None);
         }
-        let provider = match self.db.get_setting(PROVIDER)?.as_deref() {
+        let provider = match provider.as_deref() {
             Some("claude") => Provider::Claude,
             Some("openai") => Provider::Openai,
             _ => return Ok(None),
         };
         let model = self.db.get_setting(MODEL)?.unwrap_or_else(|| ex::default_model(provider).into());
-        Ok(Some(AiSettings { provider, model }))
+        Ok(Some(AiSettings {
+            provider,
+            model,
+            address: None,
+        }))
     }
 
     /// The saved key, after asking the user when the gate is on.
@@ -74,6 +88,9 @@ impl Engine {
         let s = self
             .ai_settings()?
             .ok_or_else(|| Error::InvalidInput("add your AI key first".into()))?;
+        if let Some(a) = &s.address {
+            return ex::local_models(a).await;
+        }
         let (key, _unlock) = self.ai_key("list the AI models your key can use").await?;
         ex::models(&self.ai_bases(), s.provider, &key).await
     }
@@ -98,12 +115,50 @@ impl Engine {
             self.db.set_setting(PROVIDER, name)?;
             self.db.set_setting(MODEL, &model)?;
             self.secrets.set(ex::KEY, key)?;
-            Ok(AiSettings { provider, model })
+            Ok(AiSettings {
+                provider,
+                model,
+                address: None,
+            })
         }
         .await;
         self.record_ai(
             "ai.setup",
             name,
+            r.as_ref().map(|s: &AiSettings| serde_json::json!({ "model": s.model })),
+        );
+        r
+    }
+
+    /// The models at an address of the user's own. Nothing about a server is sent.
+    pub async fn local_ai_models(&self, address: &str) -> Result<Vec<AiModel>> {
+        ex::local_models(&ex::check_address(address)?).await
+    }
+
+    /// Use a model that runs at `address`; it replaces a saved key.
+    pub async fn save_local_ai(&self, address: &str, model: Option<&str>) -> Result<AiSettings> {
+        let r = async {
+            let address = ex::check_address(address)?;
+            let found = ex::local_models(&address).await?;
+            let model = match model.map(ex::check_model).transpose()? {
+                Some(m) if found.iter().any(|x| x.id == m) => m.to_string(),
+                Some(m) => return Err(Error::InvalidInput(format!("{address} has no model called {m}"))),
+                None => found[0].id.clone(),
+            };
+            self.secrets.delete(ex::KEY)?;
+            self.db.set_setting(ADDRESS, &address)?;
+            self.db.set_setting(MODEL, &model)?;
+            self.db.set_setting(PROVIDER, Provider::Local.id())?;
+            Ok(AiSettings {
+                provider: Provider::Local,
+                model,
+                address: Some(address),
+            })
+        }
+        .await;
+        self.record_ai(
+            "ai.setup",
+            Provider::Local.id(),
             r.as_ref().map(|s: &AiSettings| serde_json::json!({ "model": s.model })),
         );
         r
@@ -121,6 +176,7 @@ impl Engine {
 
     pub fn remove_ai_key(&self) -> Result<()> {
         self.secrets.delete(ex::KEY)?;
+        self.db.set_setting(PROVIDER, "")?;
         self.record_ai("ai.remove", "AI key", Ok(serde_json::json!({})));
         Ok(())
     }
@@ -138,7 +194,11 @@ impl Engine {
         let text = ex::outgoing(text)?;
         let chars = text.chars().count();
         let r = async {
-            let (key, _unlock) = self.ai_key("send this to your AI provider").await?;
+            // A model of the user's own has no key to unlock.
+            let (key, _unlock) = match s.provider {
+                Provider::Local => (String::new().into(), None),
+                _ => self.ai_key("send this to your AI provider").await?,
+            };
             let bases = self.ai_bases();
             tokio::select! {
                 r = ex::ask(&bases, &s, &key, &text) => r,

@@ -114,7 +114,7 @@ export function Prompts() {
 
   if (prompt.type === "code") {
     const send = () => {
-      if (secret.trim()) void connect(prompt.profileId, { ...prompt.opts, codes: { ...prompt.opts?.codes, [prompt.forProfileId]: secret.trim() } });
+      if (secret.trim()) void connect(prompt.profileId, { ...prompt.opts, codes: { ...prompt.opts?.codes, [prompt.securityKey ? `pin:${prompt.forProfileId}` : prompt.forProfileId]: secret.trim() } });
     };
     return (
       <Modal
@@ -130,9 +130,9 @@ export function Prompts() {
       >
         {prompt.error && <div className="alert">{prompt.error}</div>}
         <label className="field">
-          <span className="mono" data-no-i18n>{prompt.question}</span>
-          <input className="input mono" autoFocus autoComplete="one-time-code" spellCheck={false} value={secret} onChange={(e) => setSecret(e.target.value)} onKeyDown={(e) => e.key === "Enter" && send()} />
-          <span className="hint">Asked by the server. Usually the code from your authenticator app. Orbital doesn't save it.</span>
+          {prompt.securityKey ? <span>PIN of your security key</span> : <span className="mono" data-no-i18n>{prompt.question}</span>}
+          <input className="input mono" type={prompt.securityKey ? "password" : "text"} autoFocus autoComplete={prompt.securityKey ? "off" : "one-time-code"} spellCheck={false} value={secret} onChange={(e) => setSecret(e.target.value)} onKeyDown={(e) => e.key === "Enter" && send()} />
+          <span className="hint">{prompt.securityKey ? "Then touch the key when it blinks. Orbital doesn't save the PIN." : "Asked by the server. Usually the code from your authenticator app. Orbital doesn't save it."}</span>
         </label>
       </Modal>
     );

@@ -54,6 +54,8 @@ pub struct CertbotStatus {
     /// Another certbot holds the lock, so the list is unavailable for now.
     #[serde(default)]
     pub busy: bool,
+    /// DNS providers whose token is on the server already.
+    pub dns_tokens: Vec<DnsProvider>,
 }
 
 /// How certbot proves to Let's Encrypt that the domain points at this server.
@@ -105,6 +107,8 @@ echo @@certificates
 certbot certificates 2>&1
 echo @@plugins
 certbot plugins 2>/dev/null | sed -n 's/^\* //p'
+echo @@dns
+ls /etc/letsencrypt/orbital-dns 2>/dev/null
 echo @@renew
 for t in certbot.timer snap.certbot.renew.timer; do
   st=$(systemctl show -p LoadState -p ActiveState -p NextElapseUSecRealtime "$t" 2>/dev/null | tr '\n' '|')
@@ -139,6 +143,7 @@ pub fn parse_status(out: &str, now: DateTime<Utc>) -> Option<CertbotStatus> {
                 "certificates" => "certificates",
                 "plugins" => "plugins",
                 "renew" => "renew",
+                "dns" => "dns",
                 _ => "",
             };
             continue;
@@ -179,6 +184,9 @@ pub fn parse_status(out: &str, now: DateTime<Utc>) -> Option<CertbotStatus> {
                 }
             }
             "plugins" if !l.is_empty() => st.plugins.push(l.to_string()),
+            "dns" => st
+                .dns_tokens
+                .extend(DnsProvider::ALL.into_iter().filter(|p| l == format!("{}.ini", p.id()))),
             "renew" => {
                 if let Some(v) = l.strip_prefix("timer=") {
                     let mut parts = v.split('|');
@@ -229,7 +237,7 @@ pub fn validate_domain(d: &str) -> Result<String> {
     let d = d.trim().trim_end_matches('.').to_ascii_lowercase();
     if d.starts_with("*.") {
         return Err(Error::InvalidInput(format!(
-            "{d}: wildcard certificates need a DNS challenge, which isn't supported yet"
+            "{d}: a wildcard is proved through DNS; choose DNS as the way to prove the domain"
         )));
     }
     if d.len() > 253 || !DOMAIN_RE.is_match(&d) {
@@ -244,6 +252,160 @@ pub fn validate_cert_name(n: &str) -> Result<&str> {
     } else {
         Err(Error::InvalidInput(format!("invalid certificate name: {n:?}")))
     }
+}
+
+/// A DNS provider that certbot has a plugin for, in the distributions' own packages.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum DnsProvider {
+    Cloudflare,
+    Digitalocean,
+    Linode,
+}
+
+impl DnsProvider {
+    pub const ALL: [Self; 3] = [Self::Cloudflare, Self::Digitalocean, Self::Linode];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Cloudflare => "cloudflare",
+            Self::Digitalocean => "digitalocean",
+            Self::Linode => "linode",
+        }
+    }
+
+    /// Where its token is kept on the server: root only, as certbot reads it again at every renewal.
+    pub fn token_file(self) -> String {
+        format!("{DNS_DIR}/{}.ini", self.id())
+    }
+
+    fn ini(self, token: &str) -> String {
+        match self {
+            Self::Cloudflare => format!("dns_cloudflare_api_token = {token}\n"),
+            Self::Digitalocean => format!("dns_digitalocean_token = {token}\n"),
+            Self::Linode => format!("dns_linode_key = {token}\ndns_linode_version = 4\n"),
+        }
+    }
+}
+
+const DNS_DIR: &str = "/etc/letsencrypt/orbital-dns";
+static TOKEN_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^[A-Za-z0-9_.-]{20,300}$").unwrap());
+
+/// A certificate proved by a DNS record, which certbot adds and removes itself:
+/// the only way to a wildcard, and it works for names that don't point here.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DnsIssueRequest {
+    pub domains: Vec<String>,
+    pub email: Option<String>,
+    pub provider: DnsProvider,
+    pub staging: bool,
+    pub agree_tos: bool,
+}
+
+/// The provider's token as the plugin's file holds it. It goes to the server over stdin only.
+pub fn dns_token_file(p: DnsProvider, token: &str) -> Result<zeroize::Zeroizing<String>> {
+    let t = token.trim();
+    if !TOKEN_RE.is_match(t) {
+        return Err(Error::InvalidInput(
+            "that isn't an API token: it's one word of letters, digits, - and _".into(),
+        ));
+    }
+    Ok(zeroize::Zeroizing::new(p.ini(t)))
+}
+
+/// Installs the provider's certbot plugin when it's missing, the way certbot itself was installed.
+pub fn dns_plugin_script(p: DnsProvider) -> String {
+    let id = p.id();
+    format!(
+        "export LC_ALL=C DEBIAN_FRONTEND=noninteractive\n\
+         has() {{ certbot plugins 2>/dev/null | grep -q '^\\* dns-{id}$'; }}\n\
+         has && exit 0\n\
+         case \"$(readlink -f \"$(command -v certbot)\")\" in\n\
+         */snap*) snap set certbot trust-plugin-with-root=ok && snap install certbot-dns-{id} ;;\n\
+         *) if command -v apt-get >/dev/null 2>&1; then apt-get install -y -q python3-certbot-dns-{id} || {{ apt-get update -q && apt-get install -y -q python3-certbot-dns-{id}; }}\n\
+         elif command -v dnf >/dev/null 2>&1; then dnf install -y python3-certbot-dns-{id}\n\
+         else echo 'install the certbot-dns-{id} plugin with this server'\"'\"'s package manager' >&2; exit 2; fi ;;\n\
+         esac\n\
+         has || {{ echo 'certbot still has no dns-{id} plugin' >&2; exit 2; }}"
+    )
+}
+
+/// Keeps the token given on stdin; the one before it waits in `.old` until [`dns_token_done`].
+pub fn dns_token_save(p: DnsProvider) -> String {
+    let f = p.token_file();
+    format!(
+        "umask 077; rm -f {f}.old; mkdir -p {DNS_DIR} && chmod 700 {DNS_DIR} && : > {f}.new && chmod 600 {f}.new && cat > {f}.new && {{ [ ! -f {f} ] || mv -f {f} {f}.old; }} && mv -f {f}.new {f}"
+    )
+}
+
+/// After the request: the old token goes when the new one worked, and comes back when it didn't.
+pub fn dns_token_done(p: DnsProvider, worked: bool) -> String {
+    let f = p.token_file();
+    if worked {
+        format!("rm -f {f}.old")
+    } else {
+        format!("if [ -f {f}.old ]; then mv -f {f}.old {f}; else rm -f {f}; fi")
+    }
+}
+
+/// Removes the tokens that no certificate renews with any more.
+pub fn dns_tokens_tidy() -> String {
+    format!("for f in {DNS_DIR}/*.ini; do [ -f \"$f\" ] || continue; grep -qsF -- \"$f\" /etc/letsencrypt/renewal/*.conf || rm -f -- \"$f\"; done; rmdir {DNS_DIR} 2>/dev/null; true")
+}
+
+/// Web servers read a certificate when they start: certbot runs this after each renewal.
+const RELOAD_HOOK: &str = "for u in nginx apache2 httpd; do systemctl is-active -q $u && systemctl reload $u; done; true";
+
+pub fn dns_issue_command(r: &DnsIssueRequest) -> Result<String> {
+    let domains = names_of(&r.domains, r.agree_tos, |d| match d.trim().strip_prefix("*.") {
+        Some(rest) => Ok(format!("*.{}", validate_domain(rest)?)),
+        None => validate_domain(d),
+    })?;
+    let id = r.provider.id();
+    let mut cmd = format!(
+        "certbot certonly --dns-{id} --dns-{id}-credentials {} --dns-{id}-propagation-seconds {}",
+        r.provider.token_file(),
+        // Linode publishes its zones only every few minutes.
+        if r.provider == DnsProvider::Linode { 180 } else { 30 },
+    );
+    for d in &domains {
+        cmd.push_str(&format!(" -d {}", quote(d)));
+    }
+    cmd.push_str(&account_args(r.email.as_deref())?);
+    cmd.push_str(&format!(" --deploy-hook {}", quote(RELOAD_HOOK)));
+    if r.staging {
+        cmd.push_str(" --staging");
+    }
+    Ok(cmd)
+}
+
+/// The names to ask for, checked and without repeats.
+fn names_of(given: &[String], agree_tos: bool, check: impl Fn(&str) -> Result<String>) -> Result<Vec<String>> {
+    if !agree_tos {
+        return Err(Error::InvalidInput(
+            "accept the Let's Encrypt Subscriber Agreement to request a certificate".into(),
+        ));
+    }
+    if given.is_empty() || given.len() > 100 {
+        return Err(Error::InvalidInput("give between 1 and 100 domain names".into()));
+    }
+    let mut domains: Vec<String> = Vec::new();
+    for d in given {
+        let d = check(d)?;
+        if !domains.contains(&d) {
+            domains.push(d);
+        }
+    }
+    Ok(domains)
+}
+
+fn account_args(email: Option<&str>) -> Result<String> {
+    Ok(match email.map(str::trim).filter(|e| !e.is_empty()) {
+        Some(e) if EMAIL_RE.is_match(e) => format!(" --non-interactive --agree-tos -m {}", quote(e)),
+        Some(e) => return Err(Error::InvalidInput(format!("{e:?} is not an e-mail address"))),
+        None => " --non-interactive --agree-tos --register-unsafely-without-email".into(),
+    })
 }
 
 /// The certbot command for a new certificate.
@@ -295,21 +457,7 @@ pub fn nginx_install_targets(cfg: &crate::nginx::NginxConfig, domains: &[String]
 /// Apache answering Let's Encrypt's check through a temporary config, and
 /// changes no web-server file.
 pub fn issue_command_with(r: &IssueRequest, install: bool) -> Result<String> {
-    if !r.agree_tos {
-        return Err(Error::InvalidInput(
-            "accept the Let's Encrypt Subscriber Agreement to request a certificate".into(),
-        ));
-    }
-    if r.domains.is_empty() || r.domains.len() > 100 {
-        return Err(Error::InvalidInput("give between 1 and 100 domain names".into()));
-    }
-    let mut domains: Vec<String> = Vec::new();
-    for d in &r.domains {
-        let d = validate_domain(d)?;
-        if !domains.contains(&d) {
-            domains.push(d);
-        }
-    }
+    let domains = names_of(&r.domains, r.agree_tos, validate_domain)?;
     let mut cmd = String::from("certbot");
     match r.method {
         CertMethod::Nginx if !install => cmd.push_str(" certonly --nginx"),
@@ -331,12 +479,7 @@ pub fn issue_command_with(r: &IssueRequest, install: bool) -> Result<String> {
     for d in &domains {
         cmd.push_str(&format!(" -d {}", quote(d)));
     }
-    cmd.push_str(" --non-interactive --agree-tos");
-    match r.email.as_deref().map(str::trim).filter(|e| !e.is_empty()) {
-        Some(e) if EMAIL_RE.is_match(e) => cmd.push_str(&format!(" -m {}", quote(e))),
-        Some(e) => return Err(Error::InvalidInput(format!("{e:?} is not an e-mail address"))),
-        None => cmd.push_str(" --register-unsafely-without-email"),
-    }
+    cmd.push_str(&account_args(r.email.as_deref())?);
     if install && matches!(r.method, CertMethod::Nginx | CertMethod::Apache) {
         cmd.push_str(if r.redirect { " --redirect" } else { " --no-redirect" });
     }
@@ -446,6 +589,69 @@ timer=certbot.timer|ActiveState=active|LoadState=loaded|NextElapseUSecRealtime=S
 
     fn now() -> DateTime<Utc> {
         DateTime::parse_from_rfc3339("2026-11-15T12:00:00Z").unwrap().with_timezone(&Utc)
+    }
+
+    fn dns(domains: &[&str], provider: DnsProvider) -> DnsIssueRequest {
+        DnsIssueRequest {
+            domains: domains.iter().map(|d| d.to_string()).collect(),
+            email: None,
+            provider,
+            staging: false,
+            agree_tos: true,
+        }
+    }
+
+    #[test]
+    fn wildcards_are_asked_for_through_dns() {
+        let c = dns_issue_command(&dns(&["*.Example.com", "example.com", "example.com."], DnsProvider::Cloudflare)).unwrap();
+        assert!(
+            c.starts_with("certbot certonly --dns-cloudflare --dns-cloudflare-credentials /etc/letsencrypt/orbital-dns/cloudflare.ini --dns-cloudflare-propagation-seconds 30 -d '*.example.com' -d example.com --non-interactive --agree-tos --register-unsafely-without-email --deploy-hook 'for u in nginx"),
+            "{c}"
+        );
+        for bad in ["*.*.example.com", "a.*.example.com", "*", "*.com", "*example.com", "*.x.com; id"] {
+            assert!(dns_issue_command(&dns(&[bad], DnsProvider::Linode)).is_err(), "{bad}");
+        }
+        let mut r = dns(&["*.example.com"], DnsProvider::Digitalocean);
+        r.agree_tos = false;
+        assert!(dns_issue_command(&r).is_err());
+        let e = issue_command(&req(&["*.example.com"], CertMethod::Nginx)).unwrap_err().to_string();
+        assert!(e.contains("choose DNS"), "{e}");
+    }
+
+    #[test]
+    fn dns_tokens_are_one_word_and_never_in_a_command() {
+        let t = "abcdefghijklmnopqrstuvwx-0123_4";
+        assert_eq!(
+            *dns_token_file(DnsProvider::Cloudflare, &format!(" {t}\n")).unwrap(),
+            format!("dns_cloudflare_api_token = {t}\n")
+        );
+        assert!(dns_token_file(DnsProvider::Linode, t)
+            .unwrap()
+            .ends_with("dns_linode_version = 4\n"));
+        for bad in ["", "short", &format!("{t}\nx = y"), &format!("{t} x")] {
+            assert!(dns_token_file(DnsProvider::Cloudflare, bad).is_err(), "{bad:?}");
+        }
+        let st = parse_status(&OUT.replace("@@renew", "@@dns\ncloudflare.ini\nother.ini\n@@renew"), now()).unwrap();
+        assert_eq!(st.dns_tokens, [DnsProvider::Cloudflare]);
+        assert!(st.auto_renew.is_some() && st.plugins.len() == 3);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dns_scripts_are_valid_sh() {
+        for p in DnsProvider::ALL {
+            for s in [
+                dns_plugin_script(p),
+                dns_token_save(p),
+                dns_token_done(p, true),
+                dns_token_done(p, false),
+                dns_tokens_tidy(),
+                RELOAD_HOOK.into(),
+            ] {
+                let o = std::process::Command::new("sh").arg("-n").arg("-c").arg(&s).output().unwrap();
+                assert!(o.status.success(), "{s}\n{}", String::from_utf8_lossy(&o.stderr));
+            }
+        }
     }
 
     #[test]

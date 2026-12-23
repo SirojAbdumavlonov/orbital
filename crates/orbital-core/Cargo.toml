@@ -24,6 +24,10 @@ tracing = "0.1"
 keyring = { version = "3", features = ["apple-native", "windows-native", "linux-native"] }
 zeroize = "1"
 chacha20poly1305 = "0.10"
+aes = "0.9"
+ocb3 = "0.2"
+vt100 = "0.18"
+flate2 = "1"
 argon2 = "0.6"
 suppaftp = { version = "12", features = ["tokio", "tokio-rustls-ring"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
@@ -41,6 +45,9 @@ x509-parser = "0.17"
 base64 = "0.22"
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
 
+[target.'cfg(not(windows))'.dependencies]
+ctap-hid-fido2 = "3.6"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 block2 = "0.6"
@@ -48,4 +55,6 @@ objc2-foundation = { version = "0.3", features = ["NSError", "NSString"] }
 objc2-local-authentication = { version = "0.3", features = ["LAContext", "block2"] }
 
 [dev-dependencies]
+ring = "0.17"
+vt100 = "0.18"
 tempfile = "3"

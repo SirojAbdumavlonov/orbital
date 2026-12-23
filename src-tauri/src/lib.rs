@@ -319,6 +319,12 @@ pub fn run() {
             watch_mouse_buttons(app.handle().clone());
             #[cfg(target_os = "macos")]
             watch_swipes(app.handle().clone());
+            // "Touch your security key", shown by components/SecurityKeyTouch.tsx.
+            let handle = app.handle().clone();
+            orbital_core::securitykey::on_touch(move |what| {
+                use tauri::Emitter;
+                let _ = handle.emit("security-key", what);
+            });
             let dir = data_dir(app)?;
             orbital_core::recording::set_dir(dir.join("recordings"));
             tracing::info!("data folder: {}", dir.display());
@@ -397,6 +403,8 @@ pub fn run() {
             commands::ai_settings,
             commands::ai_models,
             commands::save_ai_key,
+            commands::local_ai_models,
+            commands::save_local_ai,
             commands::set_ai_model,
             commands::remove_ai_key,
             commands::explain_preview,
@@ -452,6 +460,7 @@ pub fn run() {
             commands::run_snippet,
             commands::local_ssh_keys,
             commands::generate_ssh_key,
+            commands::generate_security_key,
             commands::authorized_keys,
             commands::add_authorized_key,
             commands::remove_authorized_key,
@@ -485,6 +494,10 @@ pub fn run() {
             commands::ufw_update,
             commands::ufw_delete,
             commands::ufw_set_enabled,
+            commands::firewalld_status,
+            commands::firewalld_add,
+            commands::firewalld_remove,
+            commands::firewalld_set_enabled,
             commands::fail2ban_status,
             commands::fail2ban_unban,
             commands::fail2ban_ban,
@@ -497,6 +510,7 @@ pub fn run() {
             commands::fail2ban_protect,
             commands::certbot_status,
             commands::certbot_issue,
+            commands::certbot_issue_dns,
             commands::certbot_renew,
             commands::certbot_delete,
             commands::metrics,
@@ -663,6 +677,8 @@ pub fn run() {
             commands::cancel_job,
             commands::terminal_limit,
             commands::tmux_sessions,
+            commands::tmux_new_window,
+            commands::adopt_terminals,
             commands::cleanup_scan,
             commands::agent_status,
             commands::watch_status,
@@ -710,6 +726,11 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running Orbital")
         .run(|_app, _event| {
+            if let tauri::RunEvent::Exit = _event {
+                if let Some(engine) = _app.try_state::<Arc<Engine>>() {
+                    tauri::async_runtime::block_on(engine.end_independent_terminals());
+                }
+            }
             // A click on the Dock icon brings back a window that was closed to the menu bar.
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = _event {

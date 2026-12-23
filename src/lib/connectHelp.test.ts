@@ -40,7 +40,7 @@ describe("a refused sign-in", () => {
 
 describe("a server that can't be reached", () => {
   it("has a title, an explanation and something to try for every cause", () => {
-    const causes: ConnectCause[] = ["nameNotFound", "refused", "timedOut", "unreachable", "dropped", "silent", "notSsh", "noCommonAlgorithm", "jumpForbidden", "jumpCantReach", "keyMissing", "keyUnreadable", "keyIsPublic", "keyInvalid", "agentMissing", "agentEmpty"];
+    const causes: ConnectCause[] = ["nameNotFound", "refused", "timedOut", "unreachable", "dropped", "silent", "notSsh", "noCommonAlgorithm", "jumpForbidden", "jumpCantReach", "keyMissing", "keyUnreadable", "keyIsPublic", "keyInvalid", "agentMissing", "agentEmpty", "securityKeyMissing", "securityKeyOther", "securityKeyNotTouched", "securityKeyPinBlocked", "securityKeyUnsupported", "securityKeyFailed"];
     const titles = causes.map((c) => {
       const h = explainConnect(failed(c), server);
       expect(h.what.length, c).toBeGreaterThan(20);

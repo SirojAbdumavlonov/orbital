@@ -11,6 +11,12 @@ describe("reading a saved place back", () => {
     expect(p.files).toEqual(["/etc/hosts"]);
     expect(p.activeFile).toBe("/etc/hosts");
   });
+  it("reopens single tmux windows, and drops odd window numbers", () => {
+    const at = (launch: object) => cleanPlace({ ...base, terminals: [{ cwd: null, root: false, launch: { kind: "tmux", session: "work", ...launch } }] }).terminals?.[0].launch;
+    expect(at({ window: 3, name: "logs" })).toEqual({ kind: "tmux", session: "work", window: 3, name: "logs" });
+    expect(at({ window: "3; reboot", name: "logs" })).toEqual({ kind: "tmux", session: "work" });
+  });
+
   it("leaves out container shells and odd tmux names", () => {
     const p = cleanPlace({ ...base, terminals: [{ cwd: null, root: false, launch: { kind: "container", id: "web" } }, { cwd: null, root: false, launch: { kind: "tmux", session: "a b;rm" } }] });
     expect(p.terminals).toEqual([{ cwd: null, root: false, launch: undefined }]);

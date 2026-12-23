@@ -1,5 +1,6 @@
+import { lostSession } from "./api";
 import { describe, expect, it } from "vitest";
-import { startable, transferTitle } from "./transfers";
+import { keepGoing, startable, transferTitle } from "./transfers";
 
 describe("transfer queue", () => {
   it("starts waiting transfers oldest first, two at a time", () => {
@@ -17,5 +18,30 @@ describe("transfer queue", () => {
     expect(transferTitle({ kind: "upload", name: "a.txt" })).toBe("Uploading a.txt");
     expect(transferTitle({ kind: "download", name: "b.iso" })).toBe("Downloading b.iso");
     expect(transferTitle({ kind: "folder", name: "logs" })).toBe("Downloading logs");
+  });
+});
+
+describe("a transfer whose connection drops", () => {
+  const lost = { kind: "NotConnected", message: "lost" };
+  it("goes on while each try gets further, and gives up when none does", async () => {
+    let bytes = 0;
+    let tries = 0;
+    await expect(keepGoing(async () => { tries++; bytes += 10; if (tries < 6) throw lost; return "ok"; }, () => bytes)).resolves.toBe("ok");
+    tries = 0;
+    await expect(keepGoing(async () => { tries++; throw lost; }, () => 0)).rejects.toBe(lost);
+    expect(tries).toBe(2);
+  });
+  it("doesn't repeat other failures", async () => {
+    let tries = 0;
+    const no = { kind: "PermissionDenied", message: "no" };
+    await expect(keepGoing(async () => { tries++; throw no; }, () => tries)).rejects.toBe(no);
+    expect(tries).toBe(1);
+  });
+  it("reconnects the server the engine names, of the two in a copy", () => {
+    const args = { srcSessionId: "a", dstSessionId: "b" };
+    expect(lostSession({ kind: "NotConnected", data: { sessionId: "b" } }, args)).toBe("b");
+    expect(lostSession({ kind: "NotConnected", data: null }, args)).toBe("a");
+    expect(lostSession({}, { sessionId: "c" })).toBe("c");
+    expect(lostSession({}, {})).toBeNull();
   });
 });

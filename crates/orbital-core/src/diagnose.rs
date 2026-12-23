@@ -19,6 +19,10 @@ echo '@@ports'
 ss -tlnH 2>/dev/null | awk '{{p=$4; sub(/.*:/, "", p); print p}}'
 echo '@@ufw'
 command -v ufw >/dev/null 2>&1 && ufw status verbose 2>/dev/null
+if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
+  echo 'Status: active'
+  for p in $(firewall-cmd --list-ports; for x in $(firewall-cmd --list-services); do firewall-cmd --info-service="$x" | sed -n 's/^  ports: //p'; done); do echo "$(echo "$p" | tr - :) ALLOW IN Anywhere"; done
+fi
 echo '@@nginx'
 if command -v nginx >/dev/null 2>&1; then
   if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then systemctl is-active nginx 2>/dev/null
@@ -111,7 +115,7 @@ pub fn parse(out: &str) -> Facts {
             _ => {}
         }
     }
-    if ufw.contains("Status: inactive") {
+    if ufw.contains("Status: inactive") && !ufw.contains("Status: active") {
         f.firewall = Some(None);
     } else if ufw.contains("Status: active") {
         let allows = ufw

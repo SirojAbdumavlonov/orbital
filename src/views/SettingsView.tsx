@@ -170,7 +170,7 @@ export function SettingsView() {
     try { setAi(await api.setAiModel(model)); } catch (e) { aiFailed(e); }
   }
   async function removeAi() {
-    if (!(await confirm({ title: "Remove the AI key?", body: "It's deleted from this computer. The Explain buttons will ask you to set it up again. To stop the key working anywhere, delete it at the provider too.", confirmLabel: "Remove key", danger: true }))) return;
+    if (!(await confirm({ title: ai?.provider === "local" ? "Stop using your own model?" : "Remove the AI key?", body: ai?.provider === "local" ? "The Explain buttons will ask you to set it up again. The model itself stays on your computer." : "It's deleted from this computer. The Explain buttons will ask you to set it up again. To stop the key working anywhere, delete it at the provider too.", confirmLabel: ai?.provider === "local" ? "Stop using it" : "Remove key", danger: true }))) return;
     try {
       await api.removeAiKey();
       setAi(null);
@@ -446,11 +446,11 @@ export function SettingsView() {
           </Row>
 
           <h3 className="settings-title">AI explanations</h3>
-          <Row title="AI provider" hint={ai ? "The Explain buttons use your own API key. You see what will be sent each time, before anything is sent." : "Have Claude or ChatGPT explain failed services, crashed containers and log errors, with your own API key. You see what will be sent each time."}>
-            {ai ? <><span>{AI_NAMES[ai.provider]}</span><button className="btn" onClick={() => setAiSetup(true)}>Change key</button><button className="btn danger" onClick={() => void removeAi()}>Remove</button></> : <button className="btn" onClick={() => setAiSetup(true)}>Set up</button>}
+          <Row title="AI provider" hint={ai?.provider === "local" ? "The Explain buttons use a model of your own. You see what will be sent each time, before anything is sent." : ai ? "The Explain buttons use your own API key. You see what will be sent each time, before anything is sent." : "Have Claude, ChatGPT or a model on this computer explain failed services, crashed containers and log errors. You see what will be sent each time."}>
+            {ai ? <><span>{AI_NAMES[ai.provider]}</span>{ai.address && <span className="mono faint">{ai.address}</span>}<button className="btn" onClick={() => setAiSetup(true)}>Change</button><button className="btn danger" onClick={() => void removeAi()}>Remove</button></> : <button className="btn" onClick={() => setAiSetup(true)}>Set up</button>}
           </Row>
           {ai && (
-            <Row title="Model" hint="Smaller models cost less; larger ones are better at hard problems.">
+            <Row title="Model" hint={ai.provider === "local" ? "Smaller models answer faster; larger ones are better at hard problems." : "Smaller models cost less; larger ones are better at hard problems."}>
               {models ? (
                 <select className="input" aria-label="AI model" value={ai.model} onChange={(e) => void pickModel(e.target.value)}>
                   {!models.some((m) => m.id === ai.model) && <option value={ai.model}>{ai.model}</option>}

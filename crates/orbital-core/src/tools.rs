@@ -150,6 +150,15 @@ pub const CATALOG: &[ToolSpec] = &[
         paths: &["/etc/ufw", "/etc/default/ufw"],
     },
     ToolSpec {
+        id: "firewalld",
+        name: "firewalld",
+        category: "Access",
+        bins: &["firewall-cmd"],
+        units: &["firewalld.service"],
+        procs: &[],
+        paths: &["/etc/firewalld", "/etc/firewalld/firewalld.conf", "/etc/firewalld/zones"],
+    },
+    ToolSpec {
         id: "certbot",
         name: "HTTPS certificates",
         category: "Certificates",
@@ -257,6 +266,15 @@ pub const CATALOG: &[ToolSpec] = &[
         units: &[],
         procs: &[],
         paths: &["/etc/tmux.conf"],
+    },
+    ToolSpec {
+        id: "mosh",
+        name: "Mosh",
+        category: "System",
+        bins: &["mosh-server"],
+        units: &[],
+        procs: &[],
+        paths: &[],
     },
     ToolSpec {
         id: "htop",

@@ -3,7 +3,8 @@ import type { ApiError, AuthMethod, Protocol } from "./api";
 /** Why a connection failed (connecting.rs `ConnectCause`). */
 export type ConnectCause =
   | "nameNotFound" | "refused" | "timedOut" | "unreachable" | "dropped" | "silent" | "notSsh" | "noCommonAlgorithm"
-  | "jumpForbidden" | "jumpCantReach" | "keyMissing" | "keyUnreadable" | "keyIsPublic" | "keyInvalid" | "agentMissing" | "agentEmpty";
+  | "jumpForbidden" | "jumpCantReach" | "keyMissing" | "keyUnreadable" | "keyIsPublic" | "keyInvalid" | "agentMissing" | "agentEmpty"
+  | "securityKeyMissing" | "securityKeyOther" | "securityKeyNotTouched" | "securityKeyPinBlocked" | "securityKeyUnsupported" | "securityKeyFailed";
 
 /** What the server said when it refused a sign-in (connecting.rs `AuthDetail`). */
 export interface AuthDetail { accepts: string[]; partial: boolean; keysTried: number; cutOff: boolean; certificate?: CertProblem | null }
@@ -61,6 +62,11 @@ export function explainConnect(e: Pick<ApiError, "kind" | "message" | "data">, t
   const at = `${t.host}:${t.port}`;
   const help = (title: string, what: string, tries: string[], detail: string | null = null): ConnectHelp => ({ title, what, tries, detail });
 
+  if (e.kind === "CodeRequired" && e.data?.securityKey) {
+    return help("Your security key needs its PIN", `The key for ${t.host} asks for a PIN at every sign-in.`, [
+      "Save the server and connect: Orbital asks for the PIN then.",
+    ]);
+  }
   if (e.kind === "CodeRequired") {
     return help("The server asks for a one-time code", `${t.host} wants a second step to sign in. The address and the first step are fine.`, [
       "Save the server and connect: Orbital asks for the code then.",
@@ -214,6 +220,34 @@ export function explainConnect(e: Pick<ApiError, "kind" | "message" | "data">, t
           "Add a key: run ssh-add ~/.ssh/id_ed25519 in a terminal on this computer, or unlock your password manager.",
           "Or choose Private key under Sign in with and pick the key file.",
         ]);
+      case "securityKeyMissing":
+        return help("Plug in your security key", `${key} works only together with the security key it was made on, and none is plugged in.`, [
+          "Plug the key in, then try again.",
+          "If it is plugged in, take it out and put it back, without a hub between.",
+        ]);
+      case "securityKeyOther":
+        return help("That's a different security key", `${key} was made on another security key than the one plugged in.`, [
+          "Plug in the key you made it on, then try again.",
+          "If that key was reset, this file is useless now: make a new one, and add its public half to the server.",
+        ]);
+      case "securityKeyNotTouched":
+        return help("The security key wasn't touched", "The key blinks and waits about half a minute for a touch.", [
+          "Try again, and touch the key when it blinks.",
+        ]);
+      case "securityKeyPinBlocked":
+        return help("The security key is locked", "Too many wrong PINs were typed, so the key refuses to work for now.", [
+          "Take it out, put it back in and try again with the right PIN.",
+          "If it stays locked, only a reset in its maker's app helps, and a reset removes every key made on it.",
+        ]);
+      case "securityKeyUnsupported":
+        return help("Windows keeps security keys to itself", "On Windows only the system may talk to a security key, so Orbital can't use this file directly.", [
+          "Add the key to the Windows SSH agent (run ssh-add with the key file in a terminal), then choose SSH agent under Sign in with.",
+        ]);
+      case "securityKeyFailed":
+        return help("The security key reported a problem", "The key is there, but it couldn't sign.", [
+          "Take it out, put it back in and try again.",
+          "Close other programs that may be using it, such as its maker's app.",
+        ], detail);
     }
   }
 

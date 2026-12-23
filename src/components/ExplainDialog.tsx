@@ -64,6 +64,7 @@ export function ExplainDialog() {
     void navigator.clipboard?.writeText(t).then(() => toast({ kind: "success", title: `${what} copied` })).catch(() => {});
   };
   const who = ai ? AI_NAMES[ai.provider] : "";
+  const local = ai?.provider === "local";
 
   if (ai === null) {
     return (
@@ -92,7 +93,7 @@ export function ExplainDialog() {
           <button className="btn" onClick={close}>Cancel</button>
           {asking
             ? <button className="btn" onClick={stop}><Square size={12} /> Stop</button>
-            : <button className="btn primary" disabled={!ai || !prepared || !text.trim()} onClick={() => void ask()}><Send size={13} /> Send{who ? ` to ${who}` : ""}</button>}
+            : <button className="btn primary" disabled={!ai || !prepared || !text.trim()} onClick={() => void ask()}><Send size={13} /> Send{who && !local ? ` to ${who}` : ""}</button>}
         </>
       )}
     >
@@ -110,7 +111,7 @@ export function ExplainDialog() {
           {answer.cutShort && <p className="note">The answer stopped before it was finished. Send fewer lines for a shorter one.</p>}
           <p className="note">This is AI-generated and can be wrong. Orbital doesn't run anything in it: check each command before you run it yourself.</p>
           <details className="explain-sent">
-            <summary>What was sent to {who} ({answer.model})</summary>
+            <summary>{local ? "What your model got" : <>What was sent to {who}</>} ({answer.model})</summary>
             <pre className="output">{answer.sent}</pre>
           </details>
         </>
@@ -124,7 +125,7 @@ export function ExplainDialog() {
             </p>
           </div>
           <label className="field">
-            <span>This goes to {who}</span>
+            <span>{local ? <>This goes to your own model at {ai?.address}</> : <>This goes to {who}</>}</span>
             <textarea className="input mono explain-text" spellCheck={false} value={text} disabled={asking} onChange={(e) => setText(e.target.value)} />
             <span className="hint">
               {prepared.linesLeftOut > 0 && `${prepared.linesLeftOut.toLocaleString()} older ${prepared.linesLeftOut === 1 ? "line is" : "lines are"} left out. `}
@@ -135,7 +136,7 @@ export function ExplainDialog() {
             <summary>The instructions sent with it</summary>
             <pre className="output">{prepared.instructions}</pre>
           </details>
-          {asking && <div className="explain-asking" role="status"><Loader2 size={15} className="spin" /> {who} is looking at it. This can take up to a minute or so.</div>}
+          {asking && <div className="explain-asking" role="status"><Loader2 size={15} className="spin" /> {local ? "Your model is looking at it. The first answer takes longer, while the model loads." : <>{who} is looking at it. This can take up to a minute or so.</>}</div>}
         </>
       )}
     </Modal>

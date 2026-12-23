@@ -37,7 +37,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "1.5.1"
+VERSION = "1.5.2"
 
 # Tests point everything at a scratch folder; the installed service never sets this.
 _BASE = os.environ.get("ORBITAL_WATCH_DIR")
@@ -416,7 +416,7 @@ TOOL_UNITS = (
     "cron.service", "crond.service", "memcached.service", "supervisor.service", "supervisord.service",
     "chrony.service", "chronyd.service", "php-fpm.service", "php*-fpm.service", "rabbitmq-server.service", "mosquitto.service",
     "varnish.service", "squid.service", "netdata.service", "prometheus-node-exporter.service",
-    "node_exporter.service", "orbital-agent.service",
+    "node_exporter.service", "orbital-agent.service", "firewalld.service",
 )
 UNIT_MARK = "# Created by Orbital"  # units.rs MARK: services made in Orbital (New service)
 UNIT_DIR = (_BASE + "/systemd") if _BASE else "/etc/systemd/system"

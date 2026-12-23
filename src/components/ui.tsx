@@ -158,17 +158,20 @@ export function DrawerClose({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** --dur-slow and --ease-out; NumberFlow takes most of a second by itself. */
+const ROLL = { duration: 250, easing: "cubic-bezier(.23,1,.32,1)" };
+
 /** A live number that rolls to its new value (NumberFlow). Shows "—" while unknown. */
 export function LiveNumber({ value, decimals = 0, suffix }: { value: number | null | undefined; decimals?: number; suffix?: string }) {
   // Settings → Motion decides, not only the system's preference (NumberFlow's default).
   useSettings((x) => x.motion);
   if (value == null || !Number.isFinite(value)) return <>—</>;
-  return <NumberFlow value={value} format={{ minimumFractionDigits: decimals, maximumFractionDigits: decimals }} suffix={suffix} animated={!reducedMotion()} respectMotionPreference={false} willChange />;
+  return <NumberFlow value={value} format={{ minimumFractionDigits: decimals, maximumFractionDigits: decimals }} suffix={suffix} transformTiming={ROLL} spinTiming={ROLL} opacityTiming={ROLL} animated={!reducedMotion()} respectMotionPreference={false} willChange />;
 }
 
 /** auto-animate for one list, off when Settings or the system ask for less motion. */
 function useListMotion<T extends HTMLElement>() {
-  const [ref, enable] = useAutoAnimate<T>({ duration: 200, easing: "cubic-bezier(.23,1,.32,1)" /* --dur and --ease-out */ });
+  const [ref, enable] = useAutoAnimate<T>({ duration: 165 /* a new row takes half as long again: --dur-slow */, easing: "cubic-bezier(.23,1,.32,1)" });
   const motion = useSettings((x) => x.motion);
   useEffect(() => { enable(!reducedMotion()); }, [motion, enable]);
   return ref;

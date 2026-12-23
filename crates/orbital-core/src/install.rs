@@ -94,6 +94,16 @@ pub const INSTALLABLE: &[Installable] = &[
         web: false,
     },
     Installable {
+        id: "firewalld",
+        hint: "The firewall of RHEL, Rocky, Alma and Fedora; turn it on from its tab with a lock-out check",
+        apt: &["firewalld"],
+        dnf: &["firewalld"],
+        // Debian's package starts it at once, before anyone checked that SSH stays open.
+        after: "systemctl disable --now firewalld >/dev/null 2>&1 || true",
+        services: &[],
+        web: false,
+    },
+    Installable {
         id: "haproxy",
         hint: "Load balancer; backends, servers and their state",
         apt: &["haproxy"],
@@ -207,6 +217,15 @@ pub const INSTALLABLE: &[Installable] = &[
         hint: "Terminals that keep running when you disconnect (the tmux button in Terminal)",
         apt: &["tmux"],
         dnf: &["tmux"],
+        after: "",
+        services: &[],
+        web: false,
+    },
+    Installable {
+        id: "mosh",
+        hint: "Terminals that go on when your network drops or changes (needs UDP ports 60000 to 61000 open; on RHEL also the EPEL repository)",
+        apt: &["mosh"],
+        dnf: &["mosh"],
         after: "",
         services: &[],
         web: false,

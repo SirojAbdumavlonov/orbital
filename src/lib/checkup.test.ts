@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { CertbotStatus, Metrics, SshdReport, SystemInfo, UfwStatus } from "./api";
+import type { CertbotStatus, Metrics, SshdReport, SystemInfo } from "./api";
+import type { FirewallState } from "./firewall";
 import { checkup } from "./checkup";
 
 const GB = 1024 ** 3;
@@ -14,11 +15,11 @@ const metrics = (over: Partial<Metrics> = {}): Metrics =>
     ...over,
   }) as unknown as Metrics;
 const info = (over: Partial<SystemInfo> = {}): SystemInfo => ({ failedUnits: [], updates: 0, securityUpdates: 0, rebootRequired: false, ...over }) as unknown as SystemInfo;
-const ufw = (active: boolean): UfwStatus => ({ active, defaultIncoming: "deny", defaultOutgoing: "allow", logging: null, rules: [], added: [], apps: [] });
+const firewall = (active: boolean): FirewallState => ({ tool: "ufw", active, rules: 0, incoming: "deny" });
 
 describe("checkup", () => {
   it("a healthy server is all ok", () => {
-    const f = checkup({ info: info(), metrics: metrics(), sshd: null, ufw: ufw(true), certs: null });
+    const f = checkup({ info: info(), metrics: metrics(), sshd: null, firewall: firewall(true), certs: null });
     expect(f.every((x) => x.level === "ok")).toBe(true);
     expect(f.map((x) => x.title)).toContain("Up to date");
   });
@@ -28,7 +29,7 @@ describe("checkup", () => {
       info: info({ failedUnits: ["shop.service"], updates: 12, securityUpdates: 3, rebootRequired: true }),
       metrics: metrics({ memAvailable: 0.5 * GB, disks: [{ filesystem: "/dev/sda1", fsType: "ext4", mount: "/", totalBytes: 100 * GB, usedBytes: 93 * GB, availableBytes: 7 * GB, usedPercent: 93 }] } as Partial<Metrics>),
       sshd: { readable: true, checks: [{ id: "root", title: "Root can sign in with a password", level: "bad", setting: "PermitRootLogin", value: "yes", advice: "Set it to prohibit-password" }] } as unknown as SshdReport,
-      ufw: "absent",
+      firewall: "absent",
       certs: { certificates: [{ name: "shop.example.com", domains: [], expires: null, daysLeft: 3, valid: true, keyType: null, certificatePath: null, privateKeyPath: null, status: "" }], autoRenew: { via: "certbot.timer", active: false, nextRun: null }, error: null } as unknown as CertbotStatus,
     });
     const bad = f.filter((x) => x.level === "bad").map((x) => x.title);
@@ -41,7 +42,7 @@ describe("checkup", () => {
 
   it("flags containers that restart or crashed", () => {
     const c = (names: string, state: string, status: string) => ({ id: names, names, image: "x", state, status, ports: "", createdAt: "", composeProject: null });
-    const f = checkup({ info: null, metrics: null, sshd: null, ufw: null, certs: null, containers: [c("web", "running", "Up 2 days"), c("worker", "restarting", "Restarting (1) 5 seconds ago"), c("job", "exited", "Exited (137) 1 hour ago"), c("old", "exited", "Exited (0) 3 days ago")] });
+    const f = checkup({ info: null, metrics: null, sshd: null, firewall: null, certs: null, containers: [c("web", "running", "Up 2 days"), c("worker", "restarting", "Restarting (1) 5 seconds ago"), c("job", "exited", "Exited (137) 1 hour ago"), c("old", "exited", "Exited (0) 3 days ago")] });
     expect(f.map((x) => [x.level, x.title])).toEqual([
       ["bad", "Container worker keeps restarting"],
       ["warn", "Container job stopped with an error"],
@@ -50,6 +51,6 @@ describe("checkup", () => {
   });
 
   it("missing data is skipped, not reported as a problem", () => {
-    expect(checkup({ info: null, metrics: null, sshd: null, ufw: null, certs: null })).toEqual([]);
+    expect(checkup({ info: null, metrics: null, sshd: null, firewall: null, certs: null })).toEqual([]);
   });
 });

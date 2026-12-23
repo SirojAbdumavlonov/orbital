@@ -327,6 +327,11 @@ fn parsers_never_panic_on_odd_output() {
         ("tools::parse_detect", Box::new(|s| drop(tools::parse_detect(s)))),
         ("updates::parse", Box::new(|s| drop(updates::parse(s)))),
         ("terminal::parse_tmux_ls", Box::new(|s| drop(terminal::parse_tmux_ls(s)))),
+        ("mosh::parse_ticket", Box::new(|s| drop(orbital_core::mosh::parse_ticket(s)))),
+        (
+            "firewalld::parse_status",
+            Box::new(|s| drop(orbital_core::firewalld::parse_status(s, None, None))),
+        ),
         ("uptime::parse_host_port", Box::new(|s| drop(uptime::parse_host_port(s)))),
         ("watch::parse_status", Box::new(|s| drop(watch::parse_status(s)))),
         ("usage::parse_processes", Box::new(|s| drop(usage::parse_processes(s)))),

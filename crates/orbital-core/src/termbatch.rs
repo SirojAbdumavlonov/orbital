@@ -60,7 +60,7 @@ mod tests {
         let sink = batched(move |ev| {
             g.lock().unwrap().push(match ev {
                 TermEvent::Data(d) => Some(d),
-                TermEvent::Exit(_) => None,
+                TermEvent::Exit(_) | TermEvent::Quiet(_) => None,
             })
         });
         let mut sent = Vec::new();

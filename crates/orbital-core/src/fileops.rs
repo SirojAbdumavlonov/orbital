@@ -157,7 +157,8 @@ pub fn extract_script(archive: &str, dest: &str) -> Result<String> {
 
 /// Pack `names` (entries of `dir`) into `archive`, a new .tar.gz or .zip. It
 /// appears under its own name only when complete, readable by its owner only:
-/// it may hold files others can't read.
+/// it may hold files others can't read. chmod before anything is written, because a folder's
+/// default ACL overrides umask.
 pub fn compress_script(dir: &str, names: &[String], archive: &str) -> Result<String> {
     validate_path(dir)?;
     validate_path(archive)?;
@@ -183,6 +184,7 @@ pub fn compress_script(dir: &str, names: &[String], archive: &str) -> Result<Str
          if [ -e \"$o\" ] || [ -L \"$o\" ]; then echo \"$o already exists\" >&2; exit 1; fi\n\
          umask 077\n\
          trap 'rm -f -- \"$t\"; exit 1' HUP INT TERM\n\
+         : > \"$t\" && chmod 600 \"$t\" || {{ rm -f -- \"$t\"; exit 1; }}\n\
          if ( {run} ); then :; else rm -f -- \"$t\"; exit 1; fi\n\
          [ -z \"${{SUDO_USER:-}}\" ] || chown -- \"$SUDO_USER\" \"$t\"\n\
          mv -- \"$t\" \"$o\" || {{ rm -f -- \"$t\"; exit 1; }}",

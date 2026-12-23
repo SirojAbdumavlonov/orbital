@@ -3,6 +3,7 @@ import { useState } from "react";
 import { LocalKeyPicker } from "../components/LocalKeyPicker";
 import { confirm, Modal, Skeleton } from "../components/ui";
 import { api, asApiError, LocalKey, SshProtection } from "../lib/api";
+import { readFirewall } from "../lib/firewall";
 import { runJob } from "../lib/jobs";
 import { useRemote, withSafetyOverride } from "../lib/remote";
 import { portsToAllow, SetupFacts, setupSteps, Step, StepId } from "../lib/serverSetup";
@@ -21,27 +22,27 @@ export function SetupView({ s }: { s: SessionState }) {
   const sid = s.info.id;
   const { toast, openTool, detectTools } = useStoreKeys("toast", "openTool", "detectTools");
   const has = (id: string) => !!s.tools?.some((t) => t.id === id && t.onHost !== false);
-  const ufwInstalled = has("ufw");
+  const firewallTools = has("ufw") || has("firewalld");
   const fail2banInstalled = has("fail2ban");
   const [busy, setBusy] = useState<StepId | null>(null);
   const [form, setForm] = useState<"user" | "key" | null>(null);
   const { data, loading, reload } = useRemote(async () => {
-    const [updates, users, keys, ufw, protection, sshd, auto, watch] = await Promise.all([
+    const [updates, users, keys, firewall, protection, sshd, auto, watch] = await Promise.all([
       or(api.updates(sid)),
       or(api.listUsers(sid)),
       or(api.authorizedKeys(sid)),
-      ufwInstalled ? or(api.ufwStatus(sid)) : Promise.resolve(null),
+      or(readFirewall(sid, has)),
       // No saved protection is an answer (null), a failed read is not.
       fail2banInstalled ? api.fail2banProtection(sid).catch(() => undefined) : Promise.resolve(null),
       or(api.sshdReport(sid)),
       or(api.autoUpdates(sid)),
       or(api.watchStatus(sid)),
     ]);
-    return { updates, users, keys, ufw, protection, sshd, auto, watch };
-  }, [sid, ufwInstalled, fail2banInstalled]);
+    return { updates, users, keys, firewall, protection, sshd, auto, watch };
+  }, [sid, firewallTools, fail2banInstalled]);
 
   if (!data || !s.tools) return <Skeleton />;
-  const facts: SetupFacts = { username: s.profile.username, authMethod: s.profile.authMethod, ufwInstalled, fail2banInstalled, ...data };
+  const facts: SetupFacts = { username: s.profile.username, authMethod: s.profile.authMethod, fail2banInstalled, ...data };
   const steps = setupSteps(facts);
   const done = steps.filter((x) => x.state === "done").length;
   const next = steps.find((x) => x.state === "todo")?.id;
@@ -58,7 +59,7 @@ export function SetupView({ s }: { s: SessionState }) {
     }
   }
 
-  const install = async (tool: "ufw" | "fail2ban", name: string) => {
+  const install = async (tool: "ufw" | "firewalld" | "fail2ban", name: string) => {
     await runJob((p) => api.installSoftware(sid, tool, false, p), { key: `install:${sid}:${tool}`, title: `Installing ${name}`, sid, done: () => `${name} is installed` });
     await detectTools(sid);
   };
@@ -70,11 +71,20 @@ export function SetupView({ s }: { s: SessionState }) {
   }
 
   async function firewall() {
-    if (!ufwInstalled) return act("firewall", () => install("ufw", "ufw"));
+    const fw = data!.firewall;
+    // Red Hat's family has firewalld in its own repositories, not ufw.
+    const own = data!.updates?.manager === "dnf" || data!.updates?.manager === "yum" ? "firewalld" : "ufw";
+    if (!fw || fw === "absent") return act("firewall", () => install(own, own));
     const ports = portsToAllow(s.profile.port, (s.tools ?? []).map((t) => t.id));
     const list = ports.map((p) => `${p.port} (${p.comment})`).join(", ");
     if (!(await confirm({ title: "Turn on the firewall?", body: `Allowed from outside: ${list}. Every other port will be closed to the outside; check Open ports if this server offers something else.`, confirmLabel: "Turn on" }))) return;
     await act("firewall", async () => {
+      if (fw.tool === "firewalld") {
+        const zone = (await api.firewalldStatus(sid)).outsideZone;
+        for (const p of ports) await api.firewalldAdd(sid, { zone, action: "allow", service: null, port: p.port, protocol: "tcp", address: null });
+        await withSafetyOverride((force) => api.firewalldSetEnabled(sid, true, force), "turning the firewall on");
+        return;
+      }
       for (const p of ports) await api.ufwAdd(sid, { action: "allow", direction: "in", port: p.port, protocol: "tcp", address: null, app: null, comment: p.comment });
       await withSafetyOverride((force) => api.ufwSetEnabled(sid, true, force), "turning the firewall on");
     });
@@ -94,7 +104,7 @@ export function SetupView({ s }: { s: SessionState }) {
       case "updates": return { label: "Install", run: () => void installUpdates() };
       case "user": return { label: "Create a user", run: () => setForm("user") };
       case "key": return { label: "Set up a key", run: () => setForm("key") };
-      case "firewall": return { label: ufwInstalled ? "Turn on" : "Install", run: () => void firewall() };
+      case "firewall": return { label: data.firewall && data.firewall !== "absent" ? "Turn on" : "Install", run: () => void firewall() };
       case "fail2ban": return { label: fail2banInstalled ? "Protect SSH" : "Install and protect", run: () => void protect() };
       case "harden": return { label: "Review", run: () => openTool(sid, "sshd") };
       case "auto": return { label: "Turn on", run: () => void automatic() };

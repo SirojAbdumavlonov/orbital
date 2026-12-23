@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { tmuxWindow } from "./restore";
 import type { TermLaunch } from "./api";
 import { dock, keysOf, prune, type Layout } from "./termLayout";
 
@@ -83,8 +84,8 @@ function okLayout(l: unknown, keys: Set<string>, depth = 0): l is Layout {
 function okLaunch(l: unknown): TermLaunch | undefined {
   if (!l || typeof l !== "object") return undefined;
   const x = l as Record<string, unknown>;
-  if (x.kind === "shell") return { kind: "shell" };
-  if (x.kind === "tmux" && typeof x.session === "string" && /^[\w.-]{1,60}$/.test(x.session)) return { kind: "tmux", session: x.session };
+  if (x.kind === "shell" || x.kind === "mosh") return { kind: x.kind };
+  if (x.kind === "tmux" && typeof x.session === "string" && /^[\w.-]{1,60}$/.test(x.session)) return { kind: "tmux", session: x.session, ...tmuxWindow(x) };
   if (x.kind === "container" && typeof x.id === "string" && /^[\w.-]{1,128}$/.test(x.id)) return { kind: "container", id: x.id };
   return undefined;
 }

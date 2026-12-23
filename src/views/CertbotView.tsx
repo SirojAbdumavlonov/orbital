@@ -3,7 +3,7 @@ import { PaneClose } from "../components/PaneClose";
 import { CheckCircle2, CircleDashed, FlaskConical, Globe, Lock, Plus, RefreshCw, RotateCw, Trash2, XCircle } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { confirm, Modal } from "../components/ui";
-import { api, asApiError, Certificate, CertbotStatus, CertMethod, DnsCheck, ExecOutput, IssueRequest } from "../lib/api";
+import { api, asApiError, Certificate, CertbotStatus, CertMethod, DnsCheck, DnsProvider, ExecOutput, IssueRequest } from "../lib/api";
 import { runJob, useRunningJob } from "../lib/jobs";
 import { JobProgress } from "../components/JobProgress";
 import { useRemote, withSafetyOverride } from "../lib/remote";
@@ -18,11 +18,18 @@ function DaysLeft({ c }: { c: Certificate }) {
   return <span className={`badge ${cls}`}>{c.daysLeft} days left</span>;
 }
 
-const METHODS: { id: CertMethod; label: string; hint: string }[] = [
+const METHODS: { id: CertMethod | "dns"; label: string; hint: string }[] = [
   { id: "nginx", label: "nginx", hint: "certbot uses the running nginx to prove the domain, then adds the certificate to the matching server blocks." },
   { id: "apache", label: "Apache", hint: "The same, for Apache." },
   { id: "webroot", label: "Folder", hint: "Places a check file in the folder your site already serves. Your web server config isn't touched; point it at the certificate yourself." },
   { id: "standalone", label: "Standalone", hint: "certbot starts its own web server on port 80, so nothing else may be using port 80 while it runs." },
+  { id: "dns", label: "DNS", hint: "certbot adds a record at your DNS provider and removes it again. The only way to get a wildcard, and it works for names that don't point at this server. Your web server config isn't touched; point it at the certificate yourself." },
+];
+
+const DNS_PROVIDERS: { id: DnsProvider; name: string; how: string }[] = [
+  { id: "cloudflare", name: "Cloudflare", how: "In Cloudflare: My Profile → API Tokens → Create Token → Edit zone DNS, for this domain only." },
+  { id: "digitalocean", name: "DigitalOcean", how: "In DigitalOcean: API → Tokens → Generate New Token, with access to domains only." },
+  { id: "linode", name: "Linode", how: "In Linode: your profile → API Tokens → Create, with Read/Write for Domains only." },
 ];
 
 /**
@@ -86,7 +93,7 @@ function IssueDialog({ s, status, initialDomains, onClose, onDone }: { s: Sessio
   const sid = s.info.id;
   const has = (p: string) => status.plugins.includes(p);
   const [domains, setDomains] = useState(initialDomains.join(" "));
-  const [method, setMethod] = useState<CertMethod>(has("nginx") ? "nginx" : has("apache") ? "apache" : "webroot");
+  const [chosen, setMethod] = useState<CertMethod | "dns">(has("nginx") ? "nginx" : has("apache") ? "apache" : "webroot");
   const [webroot, setWebroot] = useState("/var/www/html");
   const [email, setEmail] = useState("");
   const [redirect, setRedirect] = useState(true);
@@ -106,13 +113,23 @@ function IssueDialog({ s, status, initialDomains, onClose, onDone }: { s: Sessio
   }, [sid]);
 
   const list = domains.split(/[\s,]+/).map((d) => d.trim()).filter(Boolean);
+  // A wildcard leaves only one way.
+  const wildcard = list.some((d) => d.startsWith("*"));
+  const method = wildcard ? "dns" : chosen;
+  const [provider, setProvider] = useState<DnsProvider>(status.dnsTokens[0] ?? "cloudflare");
+  const [token, setToken] = useState("");
+  const savedToken = status.dnsTokens.includes(provider);
   const add = (d: string) => !list.includes(d) && setDomains([...list, d].join(" "));
   const job = useRunningJob(`certbot:${sid}`);
   async function issue() {
     setBusy(true);
-    const req: IssueRequest = { domains: list, email: email.trim() || null, method, webroot: method === "webroot" ? webroot : null, redirect, staging, agreeTos: agree };
+    const common = { domains: list, email: email.trim() || null, staging, agreeTos: agree };
     try {
-      const out = await runJob((p) => api.certbotIssue(sid, req, p), {
+      const out = await runJob((p) => {
+        if (method === "dns") return api.certbotIssueDns(sid, { ...common, provider }, token.trim() || null, p);
+        const req: IssueRequest = { ...common, method, webroot: method === "webroot" ? webroot : null, redirect };
+        return api.certbotIssue(sid, req, p);
+      }, {
         key: `certbot:${sid}`,
         title: `Certificate for ${list[0]}`,
         sid,
@@ -129,15 +146,15 @@ function IssueDialog({ s, status, initialDomains, onClose, onDone }: { s: Sessio
   const m = METHODS.find((x) => x.id === method)!;
   return (
     <Modal title="New HTTPS certificate" wide subtitle="Free certificates from Let's Encrypt, valid for 90 days and renewed automatically." onClose={onClose}
-      footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy || !agree || list.length === 0} onClick={issue}>{busy ? "Requesting…" : "Request certificate"}</button></>}>
+      footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy || !agree || list.length === 0 || (method === "dns" && !savedToken && !token.trim())} onClick={issue}>{busy ? "Requesting…" : "Request certificate"}</button></>}>
       <div className="form">
         {job && <JobProgress job={job} />}
-        <div className="notice" style={{ margin: 0 }}>
+        {method !== "dns" && <div className="notice" style={{ margin: 0 }}>
           Before you start: each domain's DNS record (A or AAAA) must already point at this server, and port 80 must be reachable from the internet. Let's Encrypt connects to the domain to check it.
-        </div>
+        </div>}
         <label className="field"><span>Domain names</span>
           <input className="input mono" autoFocus placeholder="example.com www.example.com" value={domains} onChange={(e) => setDomains(e.target.value)} />
-          <small className="hint">One certificate can cover several names, separated by spaces. Wildcards (*.example.com) need a DNS challenge and aren't supported yet.</small>
+          <small className="hint">One certificate can cover several names, separated by spaces. *.example.com covers every name one level below example.com, but not example.com itself: add both.</small>
         </label>
         {suggest.length > 0 && (
           <div className="chips">
@@ -145,15 +162,29 @@ function IssueDialog({ s, status, initialDomains, onClose, onDone }: { s: Sessio
             {suggest.map((d) => <button key={d} className={`chip ${list.includes(d) ? "on" : ""}`} onClick={() => add(d)}>{d}</button>)}
           </div>
         )}
-        <DnsReadiness sid={sid} names={list} />
+        {method !== "dns" && <DnsReadiness sid={sid} names={list} />}
         <div className="field"><span>How to prove you own the domain</span>
           <div className="segmented">
             {METHODS.map((x) => (
-              <button key={x.id} className={method === x.id ? "on" : ""} disabled={x.id !== "webroot" && !has(x.id)} title={x.id !== "webroot" && !has(x.id) ? `The certbot ${x.id} plugin isn't installed` : ""} onClick={() => setMethod(x.id)}>{x.label}</button>
+              <button key={x.id} className={method === x.id ? "on" : ""} disabled={x.id !== "dns" && (wildcard || (x.id !== "webroot" && !has(x.id)))} title={x.id === "dns" ? "" : wildcard ? "A wildcard can only be proved through DNS" : x.id !== "webroot" && !has(x.id) ? `The certbot ${x.id} plugin isn't installed` : ""} onClick={() => setMethod(x.id)}>{x.label}</button>
             ))}
           </div>
           <small className="hint">{m.hint}</small>
         </div>
+        {method === "dns" && (
+          <>
+            <div className="field"><span>Where the domain's DNS is</span>
+              <div className="segmented">
+                {DNS_PROVIDERS.map((p) => <button key={p.id} className={provider === p.id ? "on" : ""} onClick={() => setProvider(p.id)}>{p.name}</button>)}
+              </div>
+            </div>
+            <label className="field"><span>API token</span>
+              <input className="input mono" type="password" autoComplete="off" placeholder={savedToken ? "Leave empty to use the one on this server" : ""} value={token} onChange={(e) => setToken(e.target.value)} />
+              <small className="hint">{DNS_PROVIDERS.find((p) => p.id === provider)!.how}</small>
+              <small className="hint">It is kept on this server in a file only root can read, because certbot needs it for every renewal. Orbital doesn't save it. The certbot plugin is installed if it's missing.</small>
+            </label>
+          </>
+        )}
         {method === "webroot" && (
           <label className="field"><span>Folder the site serves</span><input className="input mono" value={webroot} onChange={(e) => setWebroot(e.target.value)} /></label>
         )}

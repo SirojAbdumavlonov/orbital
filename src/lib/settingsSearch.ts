@@ -83,7 +83,7 @@ export const SETTINGS: SettingEntry[] = [
   { section: "Monitoring", title: "Health alerts", words: "notification notify" },
   { section: "Monitoring", title: "Also send alerts to", words: "telegram email smtp notification channel server alerts closed offline" },
   { section: "Monitoring", title: "Refresh every", words: "interval seconds metrics" },
-  { section: "AI explanations", title: "AI provider", words: "claude openai chatgpt api key explain model" },
+  { section: "AI explanations", title: "AI provider", words: "claude openai chatgpt api key explain model local ollama lm studio offline" },
   { section: "AI explanations", title: "Model", words: "claude gpt opus haiku" },
   { section: "AI agents", title: "Let AI agents use my servers", words: "mcp claude code codex cursor agent assistant approve permission" },
   { section: "AI agents", title: "Connect an agent", words: "mcp token command claude code codex cursor" },

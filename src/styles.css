@@ -362,7 +362,7 @@ textarea.input { height: auto; padding: 8px 10px; resize: vertical; }
 .tab-close:hover { background: var(--slate-4); color: var(--ink); }
 .tab-add { padding-left: 8px; padding-right: 8px; }
 .menu-anchor { position: relative; display: flex; }
-.menu { position: absolute; top: calc(100% + 4px); left: 0; z-index: 30; width: 280px; padding: 4px; background: var(--slate-3); border: 1px solid var(--slate-4); border-radius: var(--radius-m); box-shadow: 0 14px 36px var(--shadow); animation: rise var(--dur-fast) ease-out; }
+.menu { position: absolute; top: calc(100% + 4px); left: 0; z-index: 30; width: 280px; padding: 4px; background: var(--slate-3); border: 1px solid var(--slate-4); border-radius: var(--radius-m); box-shadow: 0 14px 36px var(--shadow); animation: rise var(--dur-fast) var(--ease-out); }
 .menu.flip { left: auto; right: 0; }
 .menu-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 4px 4px 8px; color: var(--ink-3); font-size: 12px; }
 .menu-empty { padding: 8px 8px 10px; color: var(--ink-3); }
@@ -543,7 +543,7 @@ textarea.input { height: auto; padding: 8px 10px; resize: vertical; }
 .term-pane { position: absolute; inset: 0; padding: 8px 4px 4px 10px; }
 
 /* ---------- modal ---------- */
-.scrim { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 50; animation: fade var(--dur-fast) ease-out; }
+.scrim { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 50; animation: fade var(--dur-fast) var(--ease-out); }
 .modal { width: min(560px, calc(100vw - 48px)); max-height: calc(100vh - 80px); display: flex; flex-direction: column; background: var(--slate-2); border: 1px solid var(--slate-4); border-radius: var(--radius-l); box-shadow: 0 24px 60px var(--shadow); }
 .modal.wide { width: min(1000px, calc(100vw - 48px)); }
 .modal-head { padding: 16px 18px 0; }
@@ -636,8 +636,8 @@ textarea.input { height: auto; padding: 8px 10px; resize: vertical; }
 .note-item::before { content: "\2022"; position: absolute; left: 3px; color: var(--ink-3); }
 .stepper { display: flex; align-items: center; gap: 8px; }
 .stepper .btn { width: 28px; padding: 0; justify-content: center; }
-.switch { appearance: none; width: 34px; height: 20px; border-radius: 10px; background: var(--slate-4); position: relative; cursor: pointer; transition: background var(--dur-fast); }
-.switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px #0004; transition: transform var(--dur-fast); }
+.switch { appearance: none; width: 34px; height: 20px; border-radius: 10px; background: var(--slate-4); position: relative; cursor: pointer; transition: background var(--dur-fast) var(--ease-out); }
+.switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px #0004; transition: transform var(--dur-fast) var(--ease-out); }
 .switch:checked { background: var(--amber); }
 .switch:checked::after { transform: translateX(14px); }
 
@@ -999,8 +999,12 @@ div.folder-row { cursor: pointer; }
 .tmux-pop { position: absolute; top: calc(100% + 6px); left: 0; z-index: 50; width: 300px; padding: 12px; display: flex; flex-direction: column; gap: 6px; background: var(--slate-1); border: 1px solid var(--slate-4); border-radius: var(--radius-m); box-shadow: 0 12px 32px rgba(0, 0, 0, .28); text-align: left; }
 .tmux-pop p { margin: 0 0 4px; font-size: 12px; }
 .tmux-row { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 6px 8px; border: 0; background: none; border-radius: var(--radius-s); color: var(--ink); cursor: pointer; font: inherit; }
+.tmux-windows { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 0 8px 6px; }
+.tmux-item .tmux-row { width: 100%; }
 .tmux-row:hover { background: var(--slate-3); }
 .tmux-row .faint { font-size: 11.5px; }
+.tmux-mosh { margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--line-soft); }
+.tmux-row:disabled { opacity: .5; cursor: default; }
 .tmux-new { display: flex; gap: 6px; margin-top: 4px; }
 .tmux-new .input { flex: 1; height: 28px; }
 .port-forward { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 16px 10px; font-size: 12px; }
@@ -1222,7 +1226,7 @@ body.resizing-v { cursor: row-resize; user-select: none; }
 .help-q:last-of-type { border-bottom: 1px solid var(--row-line); }
 .help-q summary { cursor: pointer; padding: 9px 2px; font-size: 13px; color: var(--ink); list-style: none; display: flex; gap: 8px; align-items: baseline; }
 .help-q summary::-webkit-details-marker { display: none; }
-.help-q summary::before { content: "›"; color: var(--ink-3); transition: transform var(--dur-fast); display: inline-block; width: 8px; }
+.help-q summary::before { content: "›"; color: var(--ink-3); transition: transform var(--dur-fast) var(--ease-out); display: inline-block; width: 8px; }
 .help-q[open] summary::before { transform: rotate(90deg); }
 .help-q > div { padding: 0 2px 12px 18px; color: var(--ink-2); font-size: 13px; line-height: 1.55; }
 .help-more { margin: 12px 0 0; font-size: 12.5px; }
@@ -1256,7 +1260,7 @@ kbd { font-family: var(--mono); font-size: 11.5px; padding: 1px 6px; border: 1px
 .progress-ring { flex: none; }
 .progress-ring circle { fill: none; stroke-width: 2.5; }
 .progress-ring-track { stroke: var(--slate-4); }
-.progress-ring-fill { stroke: var(--amber); stroke-linecap: round; transition: stroke-dashoffset var(--dur-slow) ease; }
+.progress-ring-fill { stroke: var(--amber); stroke-linecap: round; transition: stroke-dashoffset var(--dur-slow) var(--ease-out); }
 .picker-card.try .badge { font-variant-numeric: tabular-nums; }
 .default-off { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--danger-line); display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .default-off p { margin: 0; }
@@ -1657,9 +1661,9 @@ path.hist-area { stroke: none; }
    ================================================================ */
 :root {
   --ease-out: cubic-bezier(.23, 1, .32, 1);
-  --dur-fast: 120ms;
+  --dur-fast: 150ms;
   --dur: 200ms;
-  --dur-slow: 300ms;
+  --dur-slow: 250ms;
 }
 
 /* ---- press and hover feedback ---- */
@@ -1707,7 +1711,7 @@ path.hist-area { stroke: none; }
 .modal { animation: dialog-in var(--dur) var(--ease-out); }
 /* Menus grow out of the button that opened them. */
 @keyframes menu-in { from { opacity: 0; transform: translateY(-4px) scale(.97); } }
-.menu, .jobs-pop { animation: menu-in var(--dur-fast) var(--ease-out); transform-origin: top left; }
+.menu, .jobs-pop, .tmux-pop { animation: menu-in var(--dur-fast) var(--ease-out); transform-origin: top left; }
 .menu.flip { transform-origin: top right; }
 
 /* ---- tooltips (components/Tooltips.tsx) ---- */
@@ -1758,7 +1762,7 @@ button.group-name { display: flex; align-items: center; gap: 5px; width: 100%; b
 button.group-name:hover { color: var(--ink-2); }
 .group-chevron { transition: transform var(--dur) var(--ease-out); flex: none; }
 .group-name.folded .group-chevron { transform: rotate(-90deg); }
-.group-count { margin-left: auto; font-size: 11px; color: var(--ink-3); font-variant-numeric: tabular-nums; opacity: 0; transition: opacity var(--dur-fast); }
+.group-count { margin-left: auto; font-size: 11px; color: var(--ink-3); font-variant-numeric: tabular-nums; opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
 button.group-name:hover .group-count, .group-name.folded .group-count { opacity: 1; }
 
 /* ---- section heads with actions ---- */
@@ -1921,6 +1925,12 @@ button.group-name:hover .group-count, .group-name.folded .group-count { opacity:
 .scrim[data-exit] { animation: fade-out var(--dur-fast) var(--ease-out) forwards; }
 .scrim[data-exit] .modal, .modal[data-exit] { animation: dialog-out var(--dur-fast) var(--ease-out) forwards; }
 .cmdk[data-exit] { animation: fade-out var(--dur-fast) var(--ease-out) forwards; }
+@keyframes menu-out { to { opacity: 0; transform: translateY(-4px) scale(.98); } }
+:is(.menu, .context-menu, .jobs-pop, .tmux-pop, .find-bar)[data-exit] { animation: menu-out var(--dur-fast) var(--ease-out) forwards; }
+
+/* ---- what arrives inside a page: results, messages, opened sections (makeRoom.ts moves what is below) ---- */
+.table, .panel-table, .empty, .alert, .notice, .tool-hintbar, .stale-bar, .term-lost, .job-bar, .setup-bar, .term-tab, details[open] > :not(summary) { animation: fade var(--dur) var(--ease-out); }
+
 
 /* Settings → Appearance → fonts: the system's own instead of the built-in ones. */
 :root[data-ui-font="system"] { --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
@@ -1959,11 +1969,11 @@ button.group-name:hover .group-count, .group-name.folded .group-count { opacity:
 :root[data-nav="back"] :is(.main > .view, .main > .scroll, .main > .split, .main > .with-dock, .main > .welcome, .main > .tool-tab, .main > .ai-agent, .main > .monitor, .main > .files, .main > .settings, .main > .settings-page, .domains-main) { animation: page-from-left var(--dur) var(--ease-out); }
 :root[data-nav="forward"] :is(.main > .view, .main > .scroll, .main > .split, .main > .with-dock, .main > .welcome, .main > .tool-tab, .main > .ai-agent, .main > .monitor, .main > .files, .main > .settings, .main > .settings-page, .domains-main) { animation: page-from-right var(--dur) var(--ease-out); }
 :root[data-nav="instant"] :is(.main > *, .domains-main) { animation: none; }
-.home-summary > *, .overview-grid > * { animation: page-in var(--dur-slow) var(--ease-out) backwards; }
-.home-summary > :nth-child(2), .overview-grid > :nth-child(2) { animation-delay: 35ms; }
-.home-summary > :nth-child(3), .overview-grid > :nth-child(3) { animation-delay: 65ms; }
-.home-summary > :nth-child(4), .overview-grid > :nth-child(4) { animation-delay: 90ms; }
-.home-summary > :nth-child(n+5), .overview-grid > :nth-child(n+5) { animation-delay: 110ms; }
+.home-summary > *, .overview-grid > * { animation: page-in var(--dur) var(--ease-out) backwards; }
+.home-summary > :nth-child(2), .overview-grid > :nth-child(2) { animation-delay: 15ms; }
+.home-summary > :nth-child(3), .overview-grid > :nth-child(3) { animation-delay: 30ms; }
+.home-summary > :nth-child(4), .overview-grid > :nth-child(4) { animation-delay: 40ms; }
+.home-summary > :nth-child(n+5), .overview-grid > :nth-child(n+5) { animation-delay: 50ms; }
 /* One height while searching, so the window does not jump; auto-animate moves the items. */
 .picker { height: min(62vh, 560px); }
 .stats-details { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
@@ -1980,12 +1990,17 @@ button.group-name:hover .group-count, .group-name.folded .group-count { opacity:
    or one notification reads through another. */
 [data-sonner-toast][data-expanded="false"][data-front="false"] { overflow: hidden; }
 [data-sonner-toast][data-expanded="false"][data-front="false"] > * { opacity: 0; }
-[data-sonner-toast] > * { transition: opacity var(--dur-slow); }
+[data-sonner-toast] > * { transition: opacity var(--dur-slow) var(--ease-out); }
+[data-sonner-toast]:not([data-swiping="true"]) { transition-duration: var(--dur-slow); transition-timing-function: var(--ease-out); }
+/* Sonner drops a closed one after 200 ms. */
+[data-sonner-toast][data-removed="true"]:not([data-swiping="true"]) { transition-duration: var(--dur); }
 .toast .toast-action { flex: 0 1 auto; min-width: 0; height: auto; white-space: normal; text-align: center; line-height: 1.25; padding-top: 4px; padding-bottom: 4px; }
 .auto-updates { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; padding: 10px 16px; border-bottom: 1px solid var(--slate-4); font-size: 12.5px; }
 .network-tool { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 /* Closing a page or tab cross-fades (lib/closing.ts). */
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: var(--dur); }
+/* Clicks go to the page, not to the pictures being faded. */
+::view-transition { pointer-events: none; }
 
 /* ---- lift on hover: things that open something ---- */
 .server-card, .home-tile, .picker-card {
@@ -2331,7 +2346,7 @@ body.file-dragging { user-select: none; cursor: grabbing; }
 .term-divider.row { width: 9px; margin-left: -4.5px; cursor: col-resize; }
 .term-divider.column { height: 9px; margin-top: -4.5px; cursor: row-resize; }
 .term-divider:hover, .term-divider:active { background: var(--amber-soft); }
-.term-drop { position: absolute; z-index: 4; pointer-events: none; background: var(--amber-soft); border: 2px solid var(--amber); border-radius: 6px; transition: all 80ms var(--ease-out); }
+.term-drop { position: absolute; z-index: 4; pointer-events: none; background: var(--amber-soft); border: 2px solid var(--amber); border-radius: 6px; transition: left var(--dur-fast) var(--ease-out), top var(--dur-fast) var(--ease-out), width var(--dur-fast) var(--ease-out), height var(--dur-fast) var(--ease-out); }
 .term-ghost { position: fixed; left: 0; top: 0; z-index: 60; pointer-events: none; padding: 3px 10px; border-radius: var(--radius-s); background: var(--slate-3); border: 1px solid var(--amber); color: var(--ink); font-size: 12px; box-shadow: 0 6px 20px var(--shadow); }
 .app.term-full { grid-template-columns: minmax(0, 1fr); padding: 0; gap: 0; }
 .app.term-full > .sidebar, .app.term-full > .float-nav { display: none; }
@@ -2454,3 +2469,8 @@ body.file-dragging { user-select: none; cursor: grabbing; }
 .prune-row small { color: var(--ink-3); font-size: 12px; overflow-wrap: anywhere; }
 .prune-age { display: flex; align-items: center; gap: 10px; font-size: 13px; }
 .prune p { margin: 0; font-size: 12px; }
+
+/* "Touch your security key": above dialogs, and never in the way of a click. */
+.key-touch-place { position: fixed; left: 50%; top: 56px; z-index: 9500; transform: translateX(-50%); pointer-events: none; }
+.key-touch { display: flex; align-items: center; gap: 12px; padding: 12px 18px 12px 14px; background: var(--slate-3); border: 1px solid var(--amber); border-radius: var(--radius-m); box-shadow: 0 10px 30px var(--shadow); font-size: 13px; line-height: 1.45; }
+.key-touch > svg { flex: none; color: var(--accent-text); }

@@ -294,10 +294,8 @@ fn set_mode(_: &Path, _: u32) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Make a new ed25519 key pair `dir/name` and `dir/name.pub`. Never overwrites.
-pub fn generate(dir: &Path, name: &str, comment: &str, passphrase: Option<&str>) -> Result<LocalKey> {
-    use chacha20poly1305::aead::rand_core::RngCore;
-    use chacha20poly1305::aead::OsRng;
+/// Both halves of a new key are free to be written: `(private, public)` paths.
+fn new_paths(dir: &Path, name: &str, comment: &str) -> Result<(PathBuf, PathBuf)> {
     if !valid_file_name(name) {
         return Err(Error::InvalidInput(
             "use a file name of letters, digits, '-', '_' or '.', like id_ed25519_work".into(),
@@ -314,9 +312,23 @@ pub fn generate(dir: &Path, name: &str, comment: &str, passphrase: Option<&str>)
             display_path(&private)
         )));
     }
-    std::fs::create_dir_all(dir)?;
-    set_mode(dir, 0o700).ok();
+    Ok((private, public))
+}
 
+/// Make a key pair in a security key; the files go to `dir/name` and `dir/name.pub`.
+/// The private file is only a handle: it signs nothing without the device.
+pub async fn generate_security_key(dir: &Path, name: &str, comment: &str, pin: Option<&str>, verify: bool) -> Result<LocalKey> {
+    new_paths(dir, name, comment)?;
+    let mut key = crate::securitykey::make(pin, verify).await?;
+    key.set_comment(comment);
+    write_pair(dir, name, comment, &key)
+}
+
+/// Make a new ed25519 key pair `dir/name` and `dir/name.pub`. Never overwrites.
+pub fn generate(dir: &Path, name: &str, comment: &str, passphrase: Option<&str>) -> Result<LocalKey> {
+    use chacha20poly1305::aead::rand_core::RngCore;
+    use chacha20poly1305::aead::OsRng;
+    new_paths(dir, name, comment)?;
     let mut seed = zeroize::Zeroizing::new([0u8; 32]);
     OsRng.fill_bytes(&mut seed[..]);
     let mut key = PrivateKey::from(Ed25519Keypair::from_seed(&seed));
@@ -331,6 +343,13 @@ pub fn generate(dir: &Path, name: &str, comment: &str, passphrase: Option<&str>)
         }
         None => key,
     };
+    write_pair(dir, name, comment, &key)
+}
+
+fn write_pair(dir: &Path, name: &str, comment: &str, key: &PrivateKey) -> Result<LocalKey> {
+    let (private, public) = new_paths(dir, name, comment)?;
+    std::fs::create_dir_all(dir)?;
+    set_mode(dir, 0o700).ok();
     let pem = key
         .to_openssh(LineEnding::LF)
         .map_err(|e| Error::Other(format!("couldn't write the key: {e}")))?;
