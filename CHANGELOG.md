@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 3.13.0 (2026-12-23)
+
 - **Terminals survive a reconnect**: when the connection drops, what a terminal shows stays on screen, and a new shell opens in the same place once the server is back. One in tmux picks its session up again. Splits, tabs and workspaces stay as they were.
 - **Your edits survive it too**: Reconnect now keeps open files with unsaved changes, the folder, the tab and the graphs. Servers lost while the network was away reconnect by themselves when it returns.
 - **Docker prune**: one Prune… button in Docker removes stopped containers, unused images, networks and build cache together. It shows what would go and how much space it frees first, and can be limited to things older than a day, a week or a month. Volumes are never touched.
