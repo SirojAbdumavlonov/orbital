@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 3.14.0 (2026-12-23)
+
 - **Mosh terminals**: a terminal that goes on when your network drops or changes, or the computer sleeps. Open one from the layers button above a terminal; Orbital can install Mosh on the server. It needs UDP ports 60000 to 61000 open and a direct way to the server, not a jump host.
 - **tmux windows as tabs**: the same menu lists the windows of each tmux session. Open one, or all of them, in their own Orbital tabs, and add new windows.
 - **Interrupted transfers go on**: an upload or a file download cut off by a lost connection continues where it stopped, instead of starting again. A folder download starts again.
