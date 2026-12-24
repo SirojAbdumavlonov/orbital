@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 3.15.0 (2026-12-24)
+
 - **Reconnects by itself**: when the connection to a server is lost, Orbital keeps trying until it answers, for example after a restart. It does this only for the server you have open in the selected window. Others wait until you go back to them, and a server that needs a password or a code from you waits for Reconnect.
 - **Add names to a certificate**: ask for example.com and www.example.com when you already have one for example.com, and the new name is added to it. Before, certbot stopped with "Missing command line flag". Add or remove names changes any certificate's names.
 - **Connect a certificate to its site**: Orbital shows when nginx serves a name without HTTPS although a certificate for it is on the server, and turns HTTPS on with one click.
