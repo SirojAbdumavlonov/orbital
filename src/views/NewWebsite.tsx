@@ -1,14 +1,16 @@
 import { Check, CheckCircle2, Copy, FileText, Globe, Lock, Server } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Modal } from "../components/ui";
-import { api, asApiError, CertbotStatus, ExecOutput, SiteKind, WebsiteInput, WebsitePlan, WebsiteReport } from "../lib/api";
+import { api, asApiError, CertbotStatus, Certificate, ExecOutput, SiteKind, WebsiteInput, WebsitePlan, WebsiteReport } from "../lib/api";
 import { runJob, useRunningJob } from "../lib/jobs";
 import { BrokenSitesFix } from "../components/BrokenSites";
 import { JobProgress } from "../components/JobProgress";
 import { useStore, useStoreKeys } from "../store";
 import { DnsReadiness } from "./CertbotView";
 import { CheckPanel } from "./DomainsView";
+import { LiveCheck } from "../components/LiveCheck";
 import { SiteTestPanel } from "../components/SiteTest";
+import { issuedFor } from "../lib/certs";
 
 const STEPS = ["Domain", "DNS", "Site", "HTTPS"] as const;
 type Step = 0 | 1 | 2 | 3;
@@ -127,6 +129,8 @@ export function NewWebsiteDialog({ sid }: { sid: string }) {
   const [agree, setAgree] = useState(false);
   const [issuing, setIssuing] = useState(false);
   const [certOut, setCertOut] = useState<ExecOutput | null>(null);
+  // What was issued, to compare with what visitors get.
+  const [issued, setIssued] = useState<Certificate | null>(null);
   const hasCertbot = !!s?.tools?.some((t) => t.id === "certbot");
   useEffect(() => {
     if (step !== 3 || certbot || !hasCertbot) return;
@@ -143,6 +147,7 @@ export function NewWebsiteDialog({ sid }: { sid: string }) {
       setCertOut(out);
       if (out.exitCode === 0) {
         finish(3);
+        api.certbotStatus(sid).then((st) => setIssued(issuedFor(st.certificates, names)), () => {});
         useStore.setState((x) => ({ websiteRev: x.websiteRev + 1 }));
         toast({ kind: "success", title: `https://${domain} is live`, body: staging ? "Test certificate from the staging servers; browsers won't trust it." : undefined });
       }
@@ -333,6 +338,7 @@ export function NewWebsiteDialog({ sid }: { sid: string }) {
             </div>
           )}
           {done.has(3) && <SiteTestPanel sid={sid} domain={domain} https />}
+          {done.has(3) && issued && <LiveCheck c={issued} only={names} auto />}
           {certOut && <pre className={`output ${certOut.exitCode === 0 ? "" : "bad-text"}`}>{(certOut.stdout + certOut.stderr).trim()}</pre>}
         </div>
       )}

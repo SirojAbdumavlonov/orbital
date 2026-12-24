@@ -10,11 +10,15 @@ import { lastFolder, startFolder } from "./lib/startFolder";
 import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { api, asApiError, ApiError, ConnectOpts, DetectedTool, Profile, SessionInfo, Validator , noteReplaced, setNotConnectedHandler, setReconnector } from "./lib/api";
+import { nextTry, onScreen, onWindowSelected, windowSelected } from "./lib/onScreen";
 import { usePanes } from "./lib/panes";
 import { movePage } from "./lib/pageMotion";
 import { forgetKept, restoreKept, takeKept } from "./lib/kept";
 import { forgetMetrics, moveMetrics } from "./lib/liveMetrics";
 import { sameMachine } from "./lib/sameMachine";
+import { profilesOf, useWorkspaces } from "./lib/workspaces";
+import { useNotices } from "./lib/notices";
+import { orderTabs, useTabOrder } from "./lib/tabStrip";
 import { forgetVisits, noteVisit, tabAfterClose, visitsOf } from "./lib/tabHistory";
 
 /** Built-in tabs, plus one `tool:<id>` tab per piece of detected software the user opened. */
@@ -63,6 +67,8 @@ export interface SessionState {
   /** Which terminals are on screen together and where (dragged into place); null shows only the active one. */
   termLayout?: Layout | null;
   lost: boolean;
+  /** Lost, and connecting again needs an answer (a password, a new host key): Orbital waits for Reconnect. */
+  needsUser?: boolean;
   /** Software found on the server; null until the first detection finishes. */
   tools: DetectedTool[] | null;
   /** Ids of the tool tabs that are open, in order. Remembered per server. */
@@ -150,8 +156,8 @@ interface State {
   reconnect(sessionId: string): Promise<string | null>;
   /** On launch: reopen the servers you had open, where you were; returns the names that couldn't be reopened. */
   restoreSessions(places: SavedPlace[], activeProfileId: string | null): Promise<string[]>;
-  /** After a dropped connection: reconnect in the background (a few tries) without moving the user; the new id, or null. */
-  quietReconnect(sessionId: string): Promise<string | null>;
+  /** After a dropped connection: reconnect without a question and without moving the user (a few tries, or after these waits in ms); the new id, or null. Only for a server on screen in the selected window. */
+  quietReconnect(sessionId: string, waits?: number[]): Promise<string | null>;
   /** After a profile was saved: mark its sessions for reconnect if connection settings changed. */
   profileSaved(before: Profile | null, after: Profile, secretsChanged: boolean): "reconnect" | "none";
   setReconnectAsk(sessionId: string | null): void;
@@ -301,11 +307,11 @@ export const useStore = create<State>((set, get) => ({
     return skipped;
   },
 
-  quietReconnect(sessionId) {
-    // One at a time per server: a failed call and the network coming back may both ask.
+  quietReconnect(sessionId, waits = QUIET_RETRY_MS) {
+    // One at a time per server: a failed call and `watchLost` may both ask.
     let job = quiet.get(sessionId);
     if (!job) {
-      job = reconnectQuietly(sessionId).finally(() => quiet.delete(sessionId));
+      job = reconnectQuietly(sessionId, waits).finally(() => quiet.delete(sessionId));
       quiet.set(sessionId, job);
     }
     return job;
@@ -376,6 +382,8 @@ export const useStore = create<State>((set, get) => ({
       get().loadProfiles();
       if (info.protocol === "sftp") get().detectTools(info.id);
     } catch (e) {
+      const dead = Object.values(get().sessions).find((x) => x.profile.id === profileId && x.lost);
+      if (dead) get().patch(dead.info.id, { needsUser: NEEDS_USER.includes(asApiError(e).kind) });
       handleConnectError(profileId, asApiError(e), opts);
     } finally {
       set((s) => ({ connecting: { ...s.connecting, [profileId]: false } }));
@@ -495,7 +503,7 @@ export const useStore = create<State>((set, get) => ({
       if (s.tab !== closed) return { toolTabs };
       // Back to the tab you were on before, else the one to the left (not always Files).
       const fixed: Tab[] = !isSsh(s) ? ["files", "activity"] : ["files", "monitor", "terminal", ...(s.info.hasSystemd ? (["services"] as Tab[]) : []), "activity"];
-      const open = [...fixed, ...s.toolTabs.map((t) => `tool:${t}`)];
+      const open = orderTabs([...fixed, ...s.toolTabs.map((t) => `tool:${t}`)], useTabOrder.getState().order);
       return { toolTabs, tab: tabAfterClose(open, visitsOf(sessionId), closed) as Tab };
     });
   },
@@ -535,10 +543,15 @@ export const useStore = create<State>((set, get) => ({
 
   toast(t) {
     // Notifications are drawn by Sonner (components/Toasts.tsx); errors stay longer.
+    // The bell in the sidebar keeps them; one you close or act on isn't "missed".
+    const { add, seen, left } = useNotices.getState();
+    const kept = add(t);
     const opts = {
       description: t.body && tr(t.body),
       duration: t.action ? 12000 : t.kind === "error" ? 9000 : 4500,
-      action: t.action ? { label: tr(t.action.label), onClick: t.action.run } : undefined,
+      action: t.action ? { label: tr(t.action.label), onClick: () => { seen(kept); t.action!.run(); } } : undefined,
+      onDismiss: () => seen(kept),
+      onAutoClose: () => left(kept),
     };
     const title = tr(t.title);
     if (t.kind === "success") sonner.success(title, opts);
@@ -571,9 +584,23 @@ export const useStore = create<State>((set, get) => ({
   },
 }));
 
-// A call that found its connection gone marks the server as disconnected, so its header offers Reconnect.
+/** May this lost server be connected again without asking? Only the one the user is looking at. */
+function mayReconnect(sessionId: string): boolean {
+  const st = useStore.getState();
+  const s = st.sessions[sessionId];
+  if (!s || s.needsUser || !windowSelected()) return false;
+  const ws = st.wsShown ? useWorkspaces.getState().list.find((w) => w.id === st.wsShown) : null;
+  return onScreen(st, s, ws ? profilesOf(ws) : []);
+}
+
 // A call that finds its connection gone reconnects quietly and is made again (lib/api.ts).
-setReconnector((sid) => useStore.getState().quietReconnect(sid));
+// A copy between two servers counts for both: the user started it from the one on screen.
+// Once a server is marked as lost, only `watchLost` tries, however often its page asks.
+setReconnector(async (sid, involved) => {
+  const st = useStore.getState();
+  if (st.sessions[sid]?.lost) return quiet.get(sid) ?? null;
+  return involved.some(mayReconnect) && !st.sessions[sid]?.needsUser ? st.quietReconnect(sid) : null;
+});
 
 setNotConnectedHandler((sid) => {
   const s = useStore.getState().sessions[sid];
@@ -583,11 +610,15 @@ setNotConnectedHandler((sid) => {
 /** Quiet reconnects under way, by the session they replace. */
 const quiet = new Map<string, Promise<string | null>>();
 
-async function reconnectQuietly(sessionId: string): Promise<string | null> {
+async function reconnectQuietly(sessionId: string, waits: number[]): Promise<string | null> {
   const profileId = useStore.getState().sessions[sessionId]?.profile.id;
   if (!profileId) return null;
-  for (const wait of QUIET_RETRY_MS) {
-    if (wait) await new Promise((r) => setTimeout(r, wait));
+  for (const wait of waits) {
+    if (wait) {
+      await new Promise((r) => setTimeout(r, wait));
+      // The user went elsewhere: `watchLost` goes on when they are back.
+      if (!windowSelected()) return null;
+    }
     if (!useStore.getState().sessions[sessionId]) return null; // closed or replaced meanwhile
     try {
       const info = await api.connect(profileId);
@@ -599,9 +630,13 @@ async function reconnectQuietly(sessionId: string): Promise<string | null> {
       return info.id;
     } catch (e) {
       // Something only the user can answer (a changed host key, a password): stop, and let the prompt ask.
-      if (NEEDS_USER.includes(asApiError(e).kind)) return null;
+      if (NEEDS_USER.includes(asApiError(e).kind)) {
+        if (useStore.getState().sessions[sessionId]) useStore.getState().patch(sessionId, { needsUser: true });
+        return null;
+      }
     }
   }
+  failedAt.set(sessionId, Date.now());
   return null;
 }
 
@@ -632,6 +667,7 @@ function takeOver(oldId: string, info: SessionInfo) {
       info,
       profile: st.profiles.find((p) => p.id === cur.profile.id) ?? cur.profile,
       lost: false,
+      needsUser: false,
       stale: false,
       // This window made the new connection, even if another one had made the old.
       attached: false,
@@ -652,11 +688,50 @@ function takeOver(oldId: string, info: SessionInfo) {
 
 const movedLoc = (l: Loc, from: string, to: string): Loc => (l && "sid" in l && l.sid === from ? { ...l, sid: to } : l);
 
-// The network is back (or the computer woke up): servers that were lost meanwhile reconnect by themselves.
+/** When the last quiet tries for a session ran out. */
+const failedAt = new Map<string, number>();
+/** Lost servers on screen, by session: their next try, and how many failed. */
+const waiting = new Map<string, { failed: number; timer: ReturnType<typeof setTimeout> }>();
+
+/**
+ * A lost server on screen is tried again until it answers, more and more rarely. One in the
+ * background isn't: it is tried at once when the user comes back to it.
+ */
+function watchLost() {
+  const st = useStore.getState();
+  const wanted = Object.values(st.sessions).filter((s) => s.lost && !st.prompt && !st.connecting[s.profile.id] && mayReconnect(s.info.id)).map((s) => s.info.id);
+  for (const [sid, w] of waiting) if (!wanted.includes(sid)) {
+    clearTimeout(w.timer);
+    waiting.delete(sid);
+  }
+  for (const sid of wanted) if (!waiting.has(sid)) {
+    // The quick tries have only just failed: no point in another one right now.
+    const again = Date.now() - (failedAt.get(sid) ?? 0) < 1000;
+    failedAt.delete(sid);
+    waiting.set(sid, { failed: again ? 1 : 0, timer: setTimeout(() => void tryLost(sid), again ? nextTry(1) * 1000 : 0) });
+  }
+}
+
+async function tryLost(sid: string) {
+  if (await useStore.getState().quietReconnect(sid, [0])) return;
+  const w = waiting.get(sid);
+  if (!w) return;
+  w.failed++;
+  clearTimeout(w.timer);
+  w.timer = setTimeout(() => void tryLost(sid), nextTry(w.failed) * 1000);
+}
+
 if (typeof window !== "undefined") {
+  useStore.subscribe((st, prev) => {
+    if (st.sessions !== prev.sessions || st.active !== prev.active || st.globalView !== prev.globalView || st.wsShown !== prev.wsShown || st.prompt !== prev.prompt || st.connecting !== prev.connecting) watchLost();
+  });
+  onWindowSelected(watchLost);
+  // The network is back: don't wait for the next try.
   window.addEventListener("online", () => {
-    const st = useStore.getState();
-    for (const s of Object.values(st.sessions)) if (s.lost && !st.connecting[s.profile.id]) void st.quietReconnect(s.info.id);
+    for (const w of waiting.values()) clearTimeout(w.timer);
+    waiting.clear();
+    failedAt.clear();
+    watchLost();
   });
 }
 

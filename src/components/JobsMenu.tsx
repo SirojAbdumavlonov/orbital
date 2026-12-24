@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { useSidebarPop } from "../lib/sidebarPop";
 import { Animated } from "./ui";
 import { CheckCircle2, CircleSlash, Clock, ListChecks, Loader2, RotateCcw, Square, X, XCircle } from "lucide-react";
 import { stopJob, useJobs } from "../lib/jobs";
@@ -15,9 +16,7 @@ import { elapsed } from "./JobProgress";
 export function JobsMenu() {
   const jobs = useJobs((s) => s.jobs);
   const clear = useJobs((s) => s.clearFinished);
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  const pop = useRef<HTMLDivElement>(null);
+  const { open, setOpen, box, pop, at } = useSidebarPop();
   const queue = useTransfers((s) => s.items);
   const waiting = queue.filter((t) => t.status === "waiting");
   const running = jobs.filter((j) => j.status === "running").length + waiting.length;
@@ -26,24 +25,10 @@ export function JobsMenu() {
   useEffect(() => {
     if (!open) return;
     const t = setInterval(() => tick((n) => n + 1), 1000);
-    const away = (e: MouseEvent) => ![box.current, pop.current].some((el) => el?.contains(e.target as Node)) && setOpen(false);
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    document.addEventListener("mousedown", away);
-    document.addEventListener("keydown", esc);
-    return () => {
-      clearInterval(t);
-      document.removeEventListener("mousedown", away);
-      document.removeEventListener("keydown", esc);
-    };
+    return () => clearInterval(t);
   }, [open]);
 
   if (jobs.length === 0 && waiting.length === 0) return null;
-  // The list sits beside the sidebar, which clips whatever leaves it, so it is drawn on <body>.
-  const at = () => {
-    const button = box.current?.getBoundingClientRect();
-    const side = box.current?.closest(".sidebar")?.getBoundingClientRect();
-    return button && side ? { left: side.right + 8, bottom: window.innerHeight - button.bottom } : undefined;
-  };
   return (
     <div className="jobs-menu" ref={box}>
       <button className={`nav-item ${open ? "on" : ""}`} onClick={() => setOpen(!open)} aria-expanded={open}>

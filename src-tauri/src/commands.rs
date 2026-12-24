@@ -761,6 +761,11 @@ pub async fn cron_change(engine: Eng<'_>, session_id: String, user: String, chan
 }
 
 #[tauri::command]
+pub async fn cron_record_failures(engine: Eng<'_>, session_id: String) -> R<CronReport> {
+    engine.cron_record_failures(&session_id).await
+}
+
+#[tauri::command]
 pub async fn cron_run(engine: Eng<'_>, session_id: String, user: String, command: String) -> R<ExecOutput> {
     engine.cron_run(&session_id, &user, &command).await
 }
@@ -1069,6 +1074,22 @@ pub async fn certbot_renew(
         engine.certbot_renew(&session_id, name.as_deref(), mode),
     )
     .await
+}
+
+#[tauri::command]
+pub async fn certbot_install(
+    engine: Eng<'_>,
+    session_id: String,
+    name: String,
+    redirect: bool,
+    progress: Channel<ProgressEvent>,
+) -> R<ExecOutput> {
+    progress::run_job(progress.id(), sink(progress), engine.certbot_install(&session_id, &name, redirect)).await
+}
+
+#[tauri::command]
+pub async fn certbot_fix_renewal(engine: Eng<'_>, session_id: String) -> R<ExecOutput> {
+    engine.certbot_fix_renewal(&session_id).await
 }
 
 #[tauri::command]

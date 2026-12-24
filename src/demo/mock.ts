@@ -493,13 +493,16 @@ const demoFirewalld = {
     { name: "public", target: "default", interfaces: ["eth0"], sources: [], services: ["ssh", "http", "https"], ports: ["8080/tcp"], richRules: ['rule family="ipv4" source address="10.0.0.0/8" port port="5432" protocol="tcp" accept'] },
   ] as any[],
 };
+let demoRenewalFixed = false;
+const demoIssued: any[] = [];
 const certs = () => ({
   version: "2.9.0", plugins: ["nginx", "standalone", "webroot"], error: null,
   dnsTokens: demoDnsTokens,
   autoRenew: { via: "certbot.timer", active: true, nextRun: "Sun 2026-11-15 22:41:00 UTC" },
   certificates: [
-    { name: "shop.example.com", domains: ["shop.example.com", "www.shop.example.com"], expires: days(56), daysLeft: 56, valid: true, keyType: "ECDSA", certificatePath: "/etc/letsencrypt/live/shop.example.com/fullchain.pem", privateKeyPath: "/etc/letsencrypt/live/shop.example.com/privkey.pem", status: "VALID: 56 days" },
-    { name: "grafana.example.com", domains: ["grafana.example.com"], expires: days(12), daysLeft: 12, valid: true, keyType: "RSA", certificatePath: "/etc/letsencrypt/live/grafana.example.com/fullchain.pem", privateKeyPath: "/etc/letsencrypt/live/grafana.example.com/privkey.pem", status: "VALID: 12 days" },
+    { name: "shop.example.com", domains: ["shop.example.com", "www.shop.example.com"], expires: days(56), daysLeft: 56, valid: true, keyType: "ECDSA", certificatePath: "/etc/letsencrypt/live/shop.example.com/fullchain.pem", privateKeyPath: "/etc/letsencrypt/live/shop.example.com/privkey.pem", status: "VALID: 56 days", authenticator: "nginx", reloads: true },
+    { name: "grafana.example.com", domains: ["grafana.example.com"], expires: days(12), daysLeft: 12, valid: true, keyType: "RSA", certificatePath: "/etc/letsencrypt/live/grafana.example.com/fullchain.pem", privateKeyPath: "/etc/letsencrypt/live/grafana.example.com/privkey.pem", status: "VALID: 12 days", authenticator: "webroot", reloads: demoRenewalFixed },
+    ...demoIssued,
   ],
 });
 /** Play a job's progress (steps, output lines, transfers) on its channel, then return. */
@@ -508,7 +511,7 @@ const stopped = new Set<number>();
 const demoWatch: Record<string, any> = {};
 const nowS = () => Date.now() / 1000;
 const watchLine = (event: string, extra: any = {}, agoS = 0) => JSON.stringify({ time: new Date(Date.now() - agoS * 1000).toISOString().slice(0, 19), event, ...extra });
-const DEMO_WATCHER = "1.5.2";
+const DEMO_WATCHER = "1.6.0";
 /** An Activity line for the alert script's update after an Orbital update. */
 function demoAuditNote(profileId: string, note: string, outcome: string) {
   const p = profiles.find((x) => x.id === profileId);
@@ -536,7 +539,7 @@ function demoWatchState(sid: string) {
   }
   const w = demoWatch[sid];
   if (w.installed && w.active) w.lastRun = nowS() - 20;
-  return { ...w, latestVersion: DEMO_WATCHER, updateAvailable: w.installed && w.version !== DEMO_WATCHER, now: nowS() };
+  return { ...w, checks: w.checks && { cron: true, ...w.checks }, cronLog: cronFailures, latestVersion: DEMO_WATCHER, updateAvailable: w.installed && w.version !== DEMO_WATCHER, now: nowS() };
 }
 
 async function progress(ch: any, events: ([number, any] | [number, "step" | "line", string])[]) {
@@ -699,7 +702,8 @@ let cronJobs: any[] = [
   { source: "system", user: "root", file: "/etc/cron.d/certbot", line: 12, schedule: "0 */12 * * *", command: "test -x /usr/bin/certbot && perl -e 'sleep int(rand(43200))' && certbot -q renew", note: null, paused: false, description: "Every 12 hours, on the hour", nextRuns: [inMin(4 * 60)], lastRun: iso(new Date(Date.now() - 8 * 3600e3)).replace("+00:00", "+0000"), raw: "" },
   { source: "system", user: "root", file: "/etc/crontab", line: 17, schedule: "17 * * * *", command: "cd / && run-parts --report /etc/cron.hourly", note: null, paused: false, description: "Every hour at :17", nextRuns: [inMin(37)], lastRun: iso(new Date(Date.now() - 23 * 60e3)).replace("+00:00", "+0000"), raw: "" },
 ];
-const cron = () => ({ jobs: cronJobs, serverNow: iso(new Date()), timezone: "UTC", complete: true,
+let cronFailures = "off";
+const cron = () => ({ jobs: cronJobs.map((j) => ({ ...j, lastFailed: cronFailures === "on" && !j.paused && j.command.includes("backup.sh") ? "exit 3" : null })), failures: cronFailures, serverNow: iso(new Date()), timezone: "UTC", complete: true,
   periodic: [{ period: "daily", path: "/etc/cron.daily/apt-compat" }, { period: "daily", path: "/etc/cron.daily/logrotate" }, { period: "weekly", path: "/etc/cron.weekly/man-db" }],
   timers: [
     { unit: "certbot.timer", activates: "certbot.service", calendar: "*-*-* 00,12:00:00", next: "Mon 2026-11-16 00:00:00 UTC", last: "Sun 2026-11-15 12:00:04 UTC", description: "Run certbot twice daily" },
@@ -1000,6 +1004,9 @@ const demoTls = (host: string, port: number) => {
   const self = host.includes("staging") || host.includes("internal");
   const expiring = host.startsWith("grafana");
   const leaf = { subject: `CN=${host}`, commonName: host, issuer: self ? `CN=${host}` : "C=US, O=Let's Encrypt, CN=R11", names: self ? [host] : [host, `www.${host.replace(/^www\./, "")}`], notBefore: now - 80 * 86400, notAfter: now + (expiring ? 9 : self ? 300 : 61) * 86400, daysLeft: expiring ? 9 : self ? 300 : 61, serial: "04:3a:9f:12:c8:77:1e:5b:0d:aa:91:3c:6f:02:8e:b4", key: self ? "RSA 2048" : "ECDSA P-256", selfSigned: self };
+  // A name with a certificate on the demo server answers with it, the grafana one with the one before its renewal.
+  const own = certs().certificates.find((c) => c.domains.includes(host));
+  if (own && !expiring) Object.assign(leaf, { names: own.domains, daysLeft: own.daysLeft, notAfter: Math.floor(Date.parse(own.expires as string) / 1000) });
   const chain = self ? [leaf] : [leaf, { subject: "C=US, O=Let's Encrypt, CN=R11", commonName: "R11", issuer: "C=US, O=Internet Security Research Group, CN=ISRG Root X1", names: [], notBefore: now - 300 * 86400, notAfter: now + 700 * 86400, daysLeft: 700, serial: "8a:7d:3e:13:d6:2f:30:ef:23:86:bd:29:07:6b:34:f8", key: "RSA 2048", selfSigned: false }];
   return { host, port, address: "203.0.113.10", trusted: !self, problem: self ? "the server uses a certificate authority's own certificate (typical of a self-signed certificate)" : null, protocol: "TLS 1.3", cipher: "TLS13_AES_256_GCM_SHA384", chain };
 };
@@ -1659,6 +1666,7 @@ export function install() {
         else cronJobs = cronJobs.map((j) => j.raw !== c.raw ? j : c.type === "pause" ? { ...j, paused: true, nextRuns: [], raw: `#orbital-paused# ${j.raw}` } : c.type === "resume" ? { ...j, paused: false, nextRuns: [inMin(30)], raw: j.raw.replace("#orbital-paused# ", "") } : { ...j, schedule: c.schedule, command: c.command, note: c.note, description: describe(c.schedule), raw: `${c.schedule} ${c.command}` });
         return cron();
       }
+      case "cron_record_failures": await new Promise((r) => setTimeout(r, 700)); cronFailures = "on"; return cron();
       case "cron_run": return new Promise((r) => setTimeout(() => r({ stdout: args.command.includes("backup") ? "Dumping shop… done (1.8 GB → 305 MB)\nUploading to s3://backups/shop/2026-11-15.dump… done\n" : "OK\n", stderr: "", exitCode: 0, durationMs: 1800 }), 900));
       case "disk_usage": {
         const e = (disk[args.path] ?? [["data", 0.4 * GB, true], ["cache", 0.1 * GB, true]]).map(([name, bytes, isDir]) => ({ name, bytes, isDir, path: `${args.path === "/" ? "" : args.path}/${name}` }));
@@ -2078,6 +2086,10 @@ export function install() {
           [2200, "line", "Cleaning up challenges"],
           [700, "line", "Successfully received certificate."],
         ]);
+        if (!args.request.certName && !certs().certificates.some((c) => c.domains.includes(args.request.domains[0]))) {
+          const name = args.request.domains[0], dir = `/etc/letsencrypt/live/${name}`;
+          demoIssued.push({ name, domains: args.request.domains, expires: days(90), daysLeft: 90, valid: true, keyType: "ECDSA", certificatePath: `${dir}/fullchain.pem`, privateKeyPath: `${dir}/privkey.pem`, status: "VALID: 89 days", authenticator: args.request.method, reloads: true });
+        }
         addHttps(args.request.domains); return certbotOut(`Requesting a certificate for ${args.request.domains.join(" and ")}\n\nSuccessfully received certificate.\nCertificate is saved at: /etc/letsencrypt/live/${args.request.domains[0]}/fullchain.pem\nSuccessfully deployed certificate for ${args.request.domains[0]} to ${nginxConfig.sites.find((x) => x.serverNames.includes(args.request.domains[0]))?.file ?? "/etc/nginx/sites-enabled/blog"}`);
       case "certbot_renew":
         await progress(args.progress, [
@@ -2091,6 +2103,12 @@ export function install() {
           [1800, "line", "Cleaning up challenges"],
         ]);
         return certbotOut(args.mode === "dryRun" ? "Processing /etc/letsencrypt/renewal/shop.example.com.conf\nSimulating renewal of an existing certificate for shop.example.com\n\nCongratulations, all simulated renewals succeeded" : `Renewing an existing certificate for ${args.name}`);
+      case "certbot_fix_renewal": demoRenewalFixed = true; return certbotOut("");
+      case "certbot_install": {
+        await progress(args.progress, [[0, "step", "Checking which nginx sites this certificate is for …"], [900, "step", "HTTPS goes into /etc/nginx/sites-enabled/shop …"], [900, "line", "Deploying certificate"]]);
+        nginxConfig.sites.find((x) => x.ssl && x.serverNames.includes(args.name))?.serverNames.push(`www.${args.name}`);
+        return certbotOut(`Successfully deployed certificate for www.${args.name} to /etc/nginx/sites-enabled/shop`);
+      }
       case "certbot_delete":
         if (!args.force) throw { kind: "PreflightFailed", message: "Pre-flight check failed", data: { check: "web server config", output: `These files still use this certificate, so the web server would fail to start without it:\n/etc/nginx/sites-enabled/${args.name.split(".")[0]}` } };
         return certbotOut(`Deleted all files relating to certificate ${args.name}.`);
@@ -2152,7 +2170,7 @@ export function install() {
         const c = containers.find((x) => x.id === args.id);
         const labels = c?.composeProject ? { "com.docker.compose.project": c.composeProject, "com.docker.compose.service": c.names.replace(`${c.composeProject}-`, "").replace(/-\d+$/, ""), "com.docker.compose.project.config_files": `/srv/${c.composeProject}/docker-compose.yml`, "com.docker.compose.project.working_dir": `/srv/${c.composeProject}` } : {};
         if (c?.state === "restarting") return { Id: args.id, RestartCount: 14, HostConfig: { RestartPolicy: { Name: "always" }, Memory: 0 }, Config: { Image: c.image, Env: ["TZ=Asia/Tashkent"], Labels: labels }, State: { Status: "restarting", Restarting: true, ExitCode: 1, OOMKilled: false, Error: "", FinishedAt: new Date(Date.now() - 12_000).toISOString() } };
-        return { Id: args.id, Config: { Image: c?.image ?? "nginx:1.27-alpine", Env: ["TZ=Asia/Tashkent"], Labels: labels }, State: { Status: "running", Health: { Status: "healthy" } } };
+        return { Id: args.id, Config: { Image: c?.image ?? "nginx:1.27-alpine", Env: ["TZ=Asia/Tashkent"], Labels: labels }, State: { Status: "running", Running: true, Health: { Status: "healthy" } }, NetworkSettings: { Ports: { "3000/tcp": [{ HostIp: "0.0.0.0", HostPort: "8081" }] } } };
       }
       case "compose_action":
         if (args.action === "up") for (const c of containers as any[]) if (c.composeProject === args.target.project && c.names.includes(`-${args.target.service ?? ""}`)) c.updated = true;

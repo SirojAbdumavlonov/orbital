@@ -112,14 +112,14 @@ export function NginxView({ s }: { s: SessionState }) {
         <div className="split">
           <div className="scroll">
             <table className="table">
-              <thead><tr><th>Domain names</th><th>Listens on</th><th>Serves</th><th>Defined in</th></tr></thead>
+              <thead><tr><th>Domain names</th><th>Listens on</th><th className="wide-only">Serves</th><th className="widest-only">Defined in</th></tr></thead>
               <tbody>
                 {sites.map((x) => (
                   <tr key={siteKey(x)} className={`click ${sel === siteKey(x) ? "sel" : ""}`} onClick={() => setSel(siteKey(x))} onDoubleClick={() => openFile(sid, x.file)}>
-                    <td className={x.serverNames.length ? "mono" : "faint"}><div className="cell-clip" style={{ maxWidth: 230 }}>{siteName(x)}</div></td>
+                    <td className={`fills ${x.serverNames.length ? "mono" : "faint"}`}><div className="cell-clip" style={{ maxWidth: 230 }}>{siteName(x)}</div></td>
                     <td className="mono muted nowrap">{x.ssl && <Lock size={11} style={{ marginRight: 5, verticalAlign: -1 }} aria-label="HTTPS" />}{x.listens.map((l) => l.split(" ")[0]).join(", ") || "80"}</td>
-                    <td className="muted"><div className="cell-clip" style={{ maxWidth: 210 }} title={serves(x)}>{serves(x)}</div></td>
-                    <td className="mono faint"><div className="cell-clip" style={{ maxWidth: 170 }} title={`${x.file}:${x.line}`}>{x.file.replace(/^\/etc\/nginx\//, "")}</div></td>
+                    <td className="muted wide-only"><div className="cell-clip" style={{ maxWidth: 210 }} title={serves(x)}>{serves(x)}</div></td>
+                    <td className="mono faint widest-only"><div className="cell-clip" style={{ maxWidth: 170 }} title={`${x.file}:${x.line}`}>{x.file.replace(/^\/etc\/nginx\//, "")}</div></td>
                   </tr>
                 ))}
               </tbody>
@@ -131,8 +131,8 @@ export function NginxView({ s }: { s: SessionState }) {
                 {cfg.files.map((f) => (
                   <tr key={f.path} className="click" onClick={() => openFile(sid, f.path)} title="Open in the editor">
                     <td style={{ width: 24 }}><FileText size={14} className="faint" /></td>
-                    <td className="mono">{f.path}</td>
-                    <td className="num faint">{f.lines} lines</td>
+                    <td className="mono fills">{f.path}</td>
+                    <td className="num faint nowrap">{f.lines} lines</td>
                   </tr>
                 ))}
               </tbody>

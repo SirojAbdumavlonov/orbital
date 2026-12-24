@@ -1,3 +1,4 @@
+import { restartContainer } from "../lib/containerRestart";
 import { DockerPrune } from "../components/DockerPrune";
 import { Why } from "../components/Why";
 import { DockerSecurity } from "./DockerSecurity";
@@ -288,7 +289,8 @@ function ContainersView({ s, modeSwitch }: { s: SessionState; modeSwitch: ReactN
     }
     setBusy(true);
     try {
-      await runJob((p) => api.containerAction(sid, cur.id, action, p), {
+      if (action === "restart") await restartContainer(sid, cur.id, cur.names, `container:${sid}`);
+      else await runJob((p) => api.containerAction(sid, cur.id, action, p), {
         key: `container:${sid}`,
         title: `${cur.names}: ${action === "forceRemove" ? "remove" : action}`,
         sid,
@@ -332,7 +334,7 @@ function ContainersView({ s, modeSwitch }: { s: SessionState; modeSwitch: ReactN
       <div className="split">
         <div className="scroll">
           <table className="table">
-            <thead><tr><th>Container</th><th>State</th><th>Image</th><th className="num">CPU</th><th className="num">Memory</th><th>Ports</th></tr></thead>
+            <thead><tr><th>Container</th><th>State</th><th className="widest-only">Image</th><th className="num wide-only">CPU</th><th className="num wide-only">Memory</th><th className="widest-only">Ports</th></tr></thead>
             {groups.map(([proj, cs]) => (
               <tbody key={proj || "_"}>
                 {proj && <tr><td colSpan={6} className="faint" style={{ paddingTop: 14, fontSize: 12, fontWeight: 500 }}>Compose project {proj}</td></tr>}
@@ -340,12 +342,12 @@ function ContainersView({ s, modeSwitch }: { s: SessionState; modeSwitch: ReactN
                   const st = statOf(c);
                   return (
                     <tr key={c.id} className={`click ${sel === c.id ? "sel" : ""}`} onClick={() => setSel(c.id)}>
-                      <td className="mono nowrap">{c.names}{isOutdated(updateOf(c, updates)) && <span className="badge amber" title="The registry has a newer image for this tag" style={{ marginLeft: 8 }}><CircleArrowUp size={11} /> Update</span>}</td>
+                      <td className="mono nowrap fills">{c.names}{isOutdated(updateOf(c, updates)) && <span className="badge amber" title="The registry has a newer image for this tag" style={{ marginLeft: 8 }}><CircleArrowUp size={11} /> Update</span>}</td>
                       <td className="nowrap"><StateDot state={c.state} label={c.status} nonzero={c.state === "exited" && !c.status.includes("(0)")} /></td>
-                      <td className="muted mono" style={{ maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.image}</td>
-                      <td className="num">{st?.cpuPercent ?? "—"}</td>
-                      <td className="num">{st ? st.memUsage.split(" / ")[0] : "—"}</td>
-                      <td className="faint mono" style={{ fontSize: 11.5, maxWidth: 200, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.ports || "—"}</td>
+                      <td className="muted mono widest-only" style={{ maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.image}</td>
+                      <td className="num wide-only">{st?.cpuPercent ?? "—"}</td>
+                      <td className="num wide-only">{st ? st.memUsage.split(" / ")[0] : "—"}</td>
+                      <td className="faint mono widest-only" style={{ fontSize: 11.5, maxWidth: 200, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.ports || "—"}</td>
                     </tr>
                   );
                 })}

@@ -203,8 +203,8 @@ export function Skeleton({ rows = 5, className = "" }: { rows?: number; classNam
 }
 
 /** A plain block whose children animate in, out and when they move (auto-animate). */
-export function Animated({ children, className, as = "div" }: { children: ReactNode; className?: string; as?: "div" | "ul" }) {
+export function Animated({ children, className, as = "div", ...data }: { children: ReactNode; className?: string; as?: "div" | "ul"; [data: `data-${string}`]: string | number }) {
   const ref = useListMotion<HTMLElement>();
   const Tag = as as "div";
-  return <Tag ref={ref as React.Ref<HTMLDivElement>} className={className}>{children}</Tag>;
+  return <Tag ref={ref as React.Ref<HTMLDivElement>} className={className} {...data}>{children}</Tag>;
 }

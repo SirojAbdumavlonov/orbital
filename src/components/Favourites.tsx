@@ -1,3 +1,4 @@
+import { restartContainer } from "../lib/containerRestart";
 import { Boxes, FileText, Folder, Play, RotateCcw, RefreshCw, Star, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, asApiError, Snippet } from "../lib/api";
@@ -35,9 +36,7 @@ function FavButton({ s, f }: { s: SessionState; f: Favourite }) {
     setBusy(true);
     try {
       if (f.kind === "container") {
-        await runJob((p) => api.containerAction(sid, f.target, "restart", p), {
-          key: `fav:${sid}:${f.id}`, title: f.label, sid, done: () => `${f.label}: done`,
-        });
+        await restartContainer(sid, f.target, f.target, `fav:${sid}:${f.id}`);
       } else if (f.kind === "restart" || f.kind === "reload") {
         await runJob((p) => api.serviceAction(sid, f.target, f.kind as "restart" | "reload", p), {
           key: `fav:${sid}:${f.id}`, title: f.label, sid, done: () => `${f.label}: done`,

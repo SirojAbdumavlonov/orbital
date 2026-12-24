@@ -119,13 +119,13 @@ export function ProcessesView({ s }: { s: SessionState }) {
       <div className={`split ${cur ? "" : "no-drawer"}`}>
         <div className="scroll">
           <table className="table procs-table">
-            <thead><tr><th className="num">PID</th><th>Process</th><th>User</th><th className="num">CPU</th><th className="num">Memory</th><th className="num">Running</th></tr></thead>
+            <thead><tr><th className="num wide-only">PID</th><th>Process</th><th className="wide-only">User</th><th className="num">CPU</th><th className="num">Memory</th><th className="num wide-only">Running</th></tr></thead>
             <tbody>
               {list && rows.length === 0 && <tr><td colSpan={6} className="faint">{q.trim() ? `No process matches "${q.trim()}".` : "No processes to show."}</td></tr>}
               {rows.map(({ p, depth, kids }) => (
                 <tr key={p.pid} className={`click ${sel === p.pid ? "sel" : ""} ${p.state.startsWith("Z") ? "faint" : ""}`} onClick={() => setSel(p.pid)}>
-                  <td className="num mono faint">{p.pid}</td>
-                  <td>
+                  <td className="num mono faint wide-only">{p.pid}</td>
+                  <td className="proc-cell">
                     <div className="proc-name" style={{ paddingLeft: depth * 16 }}>
                       {tree && !q.trim() && (kids ? <button className="icon-btn proc-fold" aria-label={closed.has(p.pid) ? "Expand" : "Collapse"} onClick={(e) => { e.stopPropagation(); setClosed((c) => { const n = new Set(c); if (n.has(p.pid)) n.delete(p.pid); else n.add(p.pid); return n; }); }}>{closed.has(p.pid) ? <ChevronRight size={12} /> : <ChevronDown size={12} />}</button> : <span className="proc-fold" />)}
                       <b>{p.name}</b><span className="mono faint proc-args" title={p.args}>{p.args.startsWith("[") ? "" : p.args}</span>
@@ -133,10 +133,10 @@ export function ProcessesView({ s }: { s: SessionState }) {
                       {p.state.startsWith("T") && <span className="badge warn">paused</span>}
                     </div>
                   </td>
-                  <td className="muted nowrap">{p.user}</td>
+                  <td className="muted nowrap wide-only">{p.user}</td>
                   <td className={`num ${p.cpu >= 50 ? "bad-text" : ""}`}>{p.cpu.toFixed(1)}%</td>
                   <td className="num">{bytes(p.rssBytes)}</td>
-                  <td className="num faint nowrap">{ago(p.elapsedSecs)}</td>
+                  <td className="num faint nowrap wide-only">{ago(p.elapsedSecs)}</td>
                 </tr>
               ))}
             </tbody>

@@ -1,3 +1,4 @@
+import { useWindowSelected } from "../lib/onScreen";
 import { pushMetrics, useLastMetrics, useMetricsOf } from "../lib/liveMetrics";
 import { closing } from "../lib/closing";
 import { okToCloseTab } from "../lib/closeGuard";
@@ -8,8 +9,8 @@ import { useFailed, useSessionHealth } from "../lib/health";
 import { rebootNow } from "../lib/reboot";
 import { ServerAvatar } from "./ServerAvatar";
 import { metricsDelay } from "../lib/polling";
-import { Activity, Boxes, Cable, Clock, Cpu, Database, FolderTree, Gauge, Globe, ListChecks, LockKeyhole, Network, PanelRightClose, PanelRightOpen, Plus, Power, RefreshCw, ShieldCheck, SquareTerminal, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Activity, Boxes, Cable, ChevronDown, ChevronLeft, ChevronRight, Clock, Cpu, Database, FolderTree, Gauge, Globe, ListChecks, LockKeyhole, Network, PanelRightClose, PanelRightOpen, Plus, Power, RefreshCw, ShieldCheck, SquareTerminal, Undo2, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, asApiError, DetectedTool, InstallOption } from "../lib/api";
 import { runJob, useRunningJob } from "../lib/jobs";
 import { withSafetyOverride } from "../lib/remote";
@@ -20,7 +21,8 @@ import { FavouriteAdd, FavouriteBar } from "./Favourites";
 import { KEYS } from "../lib/platform";
 import { openServerWindow } from "../lib/windows";
 import { Point, useTearOff } from "../lib/tearOff";
-import { openContextMenu, TearGhost } from "./ContextMenu";
+import { openContextMenu, openMenuFrom, TearGhost, useMenuOpen } from "./ContextMenu";
+import { orderTabs, tabsOver, useTabOrder } from "../lib/tabStrip";
 import { ALWAYS_TOOLS, DEDICATED_TOOLS, isSsh, SessionState, Tab, useStore, useStoreKeys } from "../store";
 import { PROTOCOL_NAMES } from "./ProfileDialog";
 import { Animated, confirm, LiveNumber, Modal, Sparkline, StateDot } from "./ui";
@@ -257,7 +259,6 @@ function AddToolMenu({ s }: { s: SessionState }) {
 /** Polls metrics for every open session (faster for the one in view). */
 export function useMetricsPoller(s: SessionState, visible: boolean) {
   const patch = useStore((x) => x.patch);
-  const toast = useStore((x) => x.toast);
   const ssh = isSsh(s);
   useEffect(() => {
     // File-storage connections have no server to measure.
@@ -270,8 +271,8 @@ export function useMetricsPoller(s: SessionState, visible: boolean) {
       } catch (e) {
         const err = asApiError(e);
         if (err.kind === "NotConnected") {
+          // The header says so, and it reconnects while you look at it (store.ts, `watchLost`).
           patch(s.info.id, { lost: true });
-          toast({ kind: "error", title: `Connection to ${s.profile.name} was lost` });
           return;
         }
       }
@@ -325,11 +326,53 @@ function LiveLoad({ sid }: { sid: string }) {
   );
 }
 
+/** What the "more" button takes from the row (`.tab-more` and its gap). */
+const MORE_WIDTH = 52;
+
+/** The tabs that don't fit in the row now, measured: by the width of the window, the language and what else is in the row. */
+function useTabsOver(strip: React.RefObject<HTMLDivElement | null>, tabs: string[], selected: string): string[] {
+  const [over, setOver] = useState<string[]>([]);
+  const key = tabs.join(" ");
+  useLayoutEffect(() => {
+    const el = strip.current;
+    const row = el?.parentElement;
+    if (!el || !row) return;
+    const measure = () => {
+      const buttons = [...el.querySelectorAll<HTMLElement>(":scope > .tab")];
+      // Not on screen (another server is), so there is nothing to measure.
+      if (!row.clientWidth) return;
+      const css = getComputedStyle(row);
+      const own = getComputedStyle(el);
+      const beside = [...row.children].filter((c) => c !== el && !c.classList.contains("tab-more")) as HTMLElement[];
+      const gap = parseFloat(css.columnGap) || 0;
+      const room = row.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight)
+        - beside.reduce((n, c) => n + c.offsetWidth + gap, 0)
+        - (el.offsetWidth - el.clientWidth) - parseFloat(own.paddingLeft) - parseFloat(own.paddingRight);
+      const at = tabsOver(buttons.map((b) => b.offsetWidth), Math.floor(room), MORE_WIDTH, parseFloat(own.columnGap) || 0, tabs.indexOf(selected));
+      setOver((was) => (was.length === at.length && at.every((i, n) => tabs[i] === was[n]) ? was : at.map((i) => tabs[i])));
+    };
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(row);
+    [...el.children, ...row.children].forEach((c) => c !== el && watch.observe(c));
+    return () => watch.disconnect();
+  }, [key, selected]);
+  // Tabs closed since the last measure aren't waiting anywhere.
+  return over.filter((t) => tabs.includes(t) && t !== selected);
+}
+
 export function ServerHeader({ s, hasPane }: { s: SessionState; hasPane?: boolean }) {
   const { setTab, order, sessions, active, setActive, disconnect, closeTool, reconnect } = useStoreKeys("setTab", "order", "sessions", "active", "setActive", "disconnect", "closeTool", "reconnect");
+  const selected = useWindowSelected();
   const strip = useRef<HTMLDivElement>(null);
-  // Keep the selected tab visible when the strip scrolls.
-  useEffect(() => { strip.current?.querySelector(".tab.on")?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [s.tab, s.toolTabs.length]);
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const moreOpen = useMenuOpen(moreRef);
+  const tabOrder = useTabOrder((x) => x.order);
+  const tabs = orderTabs([
+    ...TABS.map((t) => t.id).filter((id) => (!isSsh(s) ? id === "files" || id === "activity" : id !== "services" || s.info.hasSystemd)),
+    ...s.toolTabs.map((id) => `tool:${id}`),
+  ], tabOrder);
+  const over = useTabsOver(strip, tabs, s.tab);
 
   // A tab opens in its own window (same connection) when dragged away from the
   // row, like a browser tab, or from its right-click menu. A torn-off tool tab
@@ -341,16 +384,24 @@ export function ServerHeader({ s, hasPane }: { s: SessionState; hasPane?: boolea
       .then(() => { if (move && tab.startsWith("tool:")) closeTool(sid, tab.slice(5)); })
       .catch((e) => useStore.getState().toast({ kind: "error", title: "Couldn't open a window", body: asApiError(e).message }));
   };
-  const tabTear = useTearOff(".tabs", (tab, at) => inWindow(s.info.id, tab, at, true));
+  // Dropped on another tab, it moves there.
+  const tabTear = useTearOff(".tabs", (tab, at) => inWindow(s.info.id, tab, at, true), "y", (tab, to, after) => useTabOrder.getState().move(tabs, tab, to, after));
   const chipTear = useTearOff(".session-strip", (sid, at) => inWindow(sid, sessions[sid]?.tab ?? "files", at));
   const tabMenu = (e: React.MouseEvent, tab: string, toolId?: string) => openContextMenu(e, [
     { label: "Open in new window", icon: AppWindow, run: () => inWindow(s.info.id, tab) },
+    ...(tabs[0] !== tab ? [{ label: "Move left", icon: ChevronLeft, run: () => useTabOrder.getState().move(tabs, tab, tabs[tabs.indexOf(tab) - 1], false) }] : []),
+    ...(tabs[tabs.length - 1] !== tab ? [{ label: "Move right", icon: ChevronRight, run: () => useTabOrder.getState().move(tabs, tab, tabs[tabs.indexOf(tab) + 1], true) }] : []),
+    ...(tabOrder.length ? [{ label: "Usual order of tabs", icon: Undo2, run: () => useTabOrder.getState().reset() }] : []),
     ...(toolId ? [{ label: "Close tab", icon: CloseIcon, run: () => void okToCloseTab("tool", tabLabel(`tool:${toolId}`)).then((ok) => ok && closing(() => closeTool(s.info.id, toolId))) }] : []),
   ]);
   const tabLabel = (tab: string) => {
     if (!tab.startsWith("tool:")) return TABS.find((t) => t.id === tab)?.label ?? tab;
     const id = tab.slice(5);
     return tabName(id, s.tools?.find((t) => t.id === id));
+  };
+  const tabIcon = (tab: string) => {
+    const id = tab.slice(5);
+    return TABS.find((t) => t.id === tab)?.icon ?? BUILTIN[id]?.icon ?? toolIcon(s.tools?.find((t) => t.id === id));
   };
 
   return (
@@ -389,7 +440,9 @@ export function ServerHeader({ s, hasPane }: { s: SessionState; hasPane?: boolea
         </div>
         {s.lost ? (
           <div className="signal">
-            <span className="badge bad">Disconnected</span>
+            {selected && !s.needsUser
+              ? <span className="badge warn" role="status">Reconnecting…</span>
+              : <span className="badge bad">Disconnected</span>}
             <button className="btn primary" onClick={() => void reconnect(s.info.id)}>Reconnect</button>
           </div>
         ) : !isSsh(s) ? (
@@ -416,31 +469,34 @@ export function ServerHeader({ s, hasPane }: { s: SessionState; hasPane?: boolea
       <FavouriteBar s={s} />
       <nav className="tabs" role="tablist">
         <div className="tab-scroll" ref={strip}>
-        {TABS.filter((t) => (!isSsh(s) ? t.id === "files" || t.id === "activity" : t.id === "services" ? s.info.hasSystemd : true)).map((t) => (
-          <button key={t.id} role="tab" aria-selected={s.tab === t.id} className={`tab ${s.tab === t.id ? "on" : ""} ${tabTear.ghost?.id === t.id ? "dragging" : ""}`} onClick={() => setTab(s.info.id, t.id)}
-            data-tear-id={t.id} {...tabTear.handlers} onContextMenu={(e) => tabMenu(e, t.id)}>
-            <t.icon size={15} />
-            {t.label}
-            {t.id === "terminal" && s.terminals.length > 0 && <span className="count">{s.terminals.length}</span>}
-            {t.id === "files" && s.files.some((f) => f.content !== f.original) && <span className="count">●</span>}
-          </button>
-        ))}
-        {s.toolTabs.map((id) => {
-          const tool = s.tools?.find((t) => t.id === id);
-          const Icon = BUILTIN[id]?.icon ?? toolIcon(tool);
-          const tab = `tool:${id}` as Tab;
+        {tabs.map((tab) => {
+          const id = tab.startsWith("tool:") ? tab.slice(5) : null;
+          const Icon = tabIcon(tab);
+          const drop = tabTear.ghost?.over?.id === tab ? (tabTear.ghost.over.after ? "drop-after" : "drop-before") : "";
           return (
-            <button key={id} role="tab" aria-selected={s.tab === tab} className={`tab ${s.tab === tab ? "on" : ""} ${tabTear.ghost?.id === tab ? "dragging" : ""}`} onClick={() => setTab(s.info.id, tab)}
-              data-tear-id={tab} {...tabTear.handlers} onContextMenu={(e) => tabMenu(e, tab, id)}>
+            <button key={tab} role="tab" aria-selected={s.tab === tab} aria-hidden={over.includes(tab) || undefined}
+              className={`tab ${s.tab === tab ? "on" : ""} ${over.includes(tab) ? "over" : ""} ${tabTear.ghost?.id === tab ? "dragging" : ""} ${drop}`}
+              onClick={() => setTab(s.info.id, tab as Tab)}
+              data-tear-id={tab} data-order-group="tabs" data-order-dir="x" {...tabTear.handlers} onContextMenu={(e) => tabMenu(e, tab, id ?? undefined)}>
               <Icon size={15} />
-              {tabName(id, tool)}
-              <span className="tab-close" role="button" aria-label={`Close ${tabName(id, tool)} tab`} title="Close tab" onClick={(e) => { e.stopPropagation(); void okToCloseTab("tool", tabName(id, tool)).then((ok) => ok && closing(() => closeTool(s.info.id, id))); }}>
-                <X size={11} />
-              </span>
+              {tabLabel(tab)}
+              {tab === "terminal" && s.terminals.length > 0 && <span className="count">{s.terminals.length}</span>}
+              {tab === "files" && s.files.some((f) => f.content !== f.original) && <span className="count">●</span>}
+              {id && (
+                <span className="tab-close" role="button" aria-label={`Close ${tabLabel(tab)} tab`} title="Close tab" onClick={(e) => { e.stopPropagation(); void okToCloseTab("tool", tabLabel(tab)).then((ok) => ok && closing(() => closeTool(s.info.id, id))); }}>
+                  <X size={11} />
+                </span>
+              )}
             </button>
           );
         })}
         </div>
+        {over.length > 0 && (
+          <button ref={moreRef} className="tab-more" title="Tabs that don't fit in the row" aria-label={`${over.length} more tabs`} aria-haspopup="menu" aria-expanded={moreOpen}
+            onClick={(e) => openMenuFrom(e.currentTarget, over.map((tab) => ({ label: tabLabel(tab), icon: tabIcon(tab), run: () => setTab(s.info.id, tab as Tab) })))}>
+            {over.length}<ChevronDown size={13} />
+          </button>
+        )}
         {isSsh(s) && <AddToolMenu s={s} />}
         <span className="tabs-end">
           <FavouriteAdd s={s} />

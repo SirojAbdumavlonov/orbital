@@ -13,7 +13,7 @@ export type FinderKey =
 const visible = (e: Element | null | undefined): Element | null => (e instanceof HTMLElement && e.offsetParent !== null ? e : null);
 const first = (sel: string) => visible([...document.querySelectorAll(sel)].find((e) => visible(e)));
 const byText = (sel: string, re: RegExp) => visible([...document.querySelectorAll(sel)].find((e) => visible(e) && re.test(e.textContent ?? "")));
-const tab = (re: RegExp) => byText("[role=tab]", re);
+const tab = (re: RegExp) => byText("[role=tab]:not(.over)", re);
 
 export const FINDERS: Record<FinderKey, () => Element | null> = {
   addServer: () => first('button[aria-label="Add server"]'),
@@ -36,7 +36,7 @@ export const FINDERS: Record<FinderKey, () => Element | null> = {
   dialogSearch: () => first("[role=dialog] input"),
   filesList: () => first(".files .list, .files [role=listbox]"),
   editor: () => first(".files > .editor, .drawer"),
-  help: () => byText(".sidebar .nav-item", /Handbook|Help/),
+  help: () => first('.sidebar [data-nav="more"]'),
   page: () => first(".main .scroll, .main .view"),
 };
 

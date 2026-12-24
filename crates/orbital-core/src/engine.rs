@@ -147,6 +147,26 @@ pub enum DeployEvent {
     Done { ok: bool, record: DeployRecord },
 }
 
+/// Says which certificate already here a request changes. certbot keeps an untrusted test
+/// certificate, or one made by hand that can't renew, when the same names are asked for
+/// again: the returned flag replaces it.
+async fn existing_certificate(s: &SshSession, cert_name: Option<&str>, domains: &[String], staging: bool) -> &'static str {
+    let Ok(st) = s.certbot_status().await else { return "" };
+    let Some(c) = certbot::existing(&st.certificates, cert_name, domains) else {
+        return "";
+    };
+    progress::step(format!(
+        "Changing the certificate {}, which covers {} now …",
+        c.name,
+        c.domains.join(", ")
+    ));
+    if (c.is_test() && !staging) || c.authenticator.as_deref() == Some("manual") {
+        " --force-renewal"
+    } else {
+        ""
+    }
+}
+
 /// How a failed connection is recorded.
 fn connect_outcome(e: &Error) -> (Category, Outcome) {
     match e {
@@ -2312,13 +2332,14 @@ impl Engine {
                 Err(why) => not_installed = Some(why),
             }
         }
-        let cmd = certbot::issue_command_with(&req, not_installed.is_none()).map_err(|e| self.refused(&s, ACTION, &target, e))?;
+        let mut cmd = certbot::issue_command_with(&req, not_installed.is_none()).map_err(|e| self.refused(&s, ACTION, &target, e))?;
+        cmd.push_str(existing_certificate(&s, req.cert_name.as_deref(), &req.domains, req.staging).await);
         progress::step(format!("Asking Let's Encrypt for a certificate for {target} …"));
         let mut out = self.security_exec(&s, ACTION, &target, &cmd).await?;
         if let (Some(why), true) = (not_installed, out.ok()) {
             out.stdout.push_str(&format!(
-                "\nOrbital got the certificate only and changed no nginx file: {why}. It's in /etc/letsencrypt/live/{}/; use Get certificate again once the site exists to turn HTTPS on.\n",
-                req.domains.first().map(|d| d.trim().to_ascii_lowercase()).unwrap_or_default()
+                "\nOrbital got the certificate only and changed no nginx file: {why}. It's in /etc/letsencrypt/live/{}/; once the site exists, choose Connect to nginx in the certificates tab to turn HTTPS on.\n",
+                req.cert_name.clone().or_else(|| req.domains.first().map(|d| d.trim().to_ascii_lowercase())).unwrap_or_default()
             ));
         }
         Ok(out)
@@ -2331,7 +2352,8 @@ impl Engine {
         let s = self.session(sid).await?;
         const ACTION: &str = "certificate.issue";
         let target = req.domains.join(", ");
-        let cmd = certbot::dns_issue_command(&req).map_err(|e| self.refused(&s, ACTION, &target, e))?;
+        let mut cmd = certbot::dns_issue_command(&req).map_err(|e| self.refused(&s, ACTION, &target, e))?;
+        cmd.push_str(existing_certificate(&s, req.cert_name.as_deref(), &req.domains, req.staging).await);
         let ini = token
             .map(|t| certbot::dns_token_file(req.provider, t))
             .transpose()
@@ -2386,6 +2408,49 @@ impl Engine {
             format!("Renewing {target} with Let's Encrypt …")
         });
         self.security_exec(&s, action, target, &cmd).await
+    }
+
+    /// Turn HTTPS on in nginx with a certificate that is on the server but that the sites it
+    /// covers don't use. Changes only those sites' own files; certbot tests nginx and puts
+    /// them back if it refuses them.
+    pub async fn certbot_install(&self, sid: &str, name: &str, redirect: bool) -> Result<ExecOutput> {
+        let s = self.session(sid).await?;
+        const ACTION: &str = "certificate.install";
+        certbot::validate_cert_name(name).map_err(|e| self.refused(&s, ACTION, name, e))?;
+        progress::step("Checking which nginx sites this certificate is for …");
+        let (status, cfg) = tokio::join!(s.certbot_status(), s.nginx_config());
+        let status = status?;
+        let cert = status.certificates.iter().find(|c| c.name == name).ok_or_else(|| {
+            self.refused(
+                &s,
+                ACTION,
+                name,
+                Error::NotFound(format!("there is no certificate {name} on this server")),
+            )
+        })?;
+        let (names, files) = certbot::waiting_for_https(&cfg?, &cert.domains);
+        if names.is_empty() {
+            let e = Error::InvalidInput(format!(
+                "no nginx site of its own serves {} without HTTPS, so there is nothing to connect",
+                cert.domains.join(" or ")
+            ));
+            return Err(self.refused(&s, ACTION, name, e));
+        }
+        let cmd = certbot::install_command(name, &names, redirect).map_err(|e| self.refused(&s, ACTION, name, e))?;
+        progress::step(format!("HTTPS goes into {} …", files.join(", ")));
+        self.security_exec(&s, ACTION, name, &cmd).await
+    }
+
+    /// Repair what would make a renewal fail quietly: nothing reloads the web server
+    /// afterwards, or certbot's timer is off.
+    pub async fn certbot_fix_renewal(&self, sid: &str) -> Result<ExecOutput> {
+        let s = self.session(sid).await?;
+        const ACTION: &str = "certificate.fix_renewal";
+        let st = s.certbot_status().await?;
+        let hook = st.certificates.iter().any(|c| !c.reloads);
+        let timer = st.auto_renew.as_ref().filter(|a| !a.active).map(|a| a.via.as_str());
+        let cmd = certbot::renewal_fix_script(hook, timer).map_err(|e| self.refused(&s, ACTION, "all certificates", e))?;
+        self.security_exec(&s, ACTION, "all certificates", &cmd).await
     }
 
     /// Delete a certificate. Refused while a web-server config still points at
@@ -2855,6 +2920,26 @@ impl Engine {
             }
         }
         s.cron_report().await
+    }
+
+    /// Ask the server's cron to log the jobs that fail, for the Cron tab and
+    /// server alerts. Running jobs carry on.
+    pub async fn cron_record_failures(&self, sid: &str) -> Result<CronReport> {
+        let s = self.session(sid).await?;
+        self.record_cron_failures(&s).await?;
+        s.cron_report().await
+    }
+
+    async fn record_cron_failures(&self, s: &SshSession) -> Result<()> {
+        let short = std::time::Duration::from_secs(60);
+        let o = self
+            .system_exec_quiet(s, "cron.record_failures", "/etc/default/cron", cron::RECORD_FAILURES, short)
+            .await?;
+        if o.exit_code == 3 {
+            return Err(Error::InvalidInput(o.stderr.trim().to_string()));
+        }
+        o.check()?;
+        Ok(())
     }
 
     /// Run a listed job's command now, as its user, and return what it printed.

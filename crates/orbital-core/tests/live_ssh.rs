@@ -922,6 +922,7 @@ async fn security_views_read_and_bad_input_is_refused() {
         redirect: false,
         staging: true,
         agree_tos: false,
+        cert_name: None,
     };
     assert!(matches!(engine.certbot_issue(&s.id, no_tos).await, Err(Error::InvalidInput(_))));
     assert!(matches!(
@@ -1485,6 +1486,126 @@ async fn cron_and_resource_usage_read() {
         "{:?}",
         procs.by_program
     );
+    engine.disconnect(&s.id).await.unwrap();
+}
+
+/// Cron is asked to record failed jobs, a job fails, the Cron tab and the
+/// watcher say so, a run that works clears it, and removing the alerts puts
+/// cron's options back. Waits for cron to start jobs, so it takes minutes.
+#[tokio::test]
+async fn failed_cron_jobs_are_noticed() {
+    use orbital_core::notify::{AlertKind, ChannelConfig, ChannelInput};
+    use orbital_core::watch as w;
+    let Some(e) = env() else { return };
+    if std::env::var("ORBITAL_IT_USERS").is_err() {
+        return;
+    }
+    let engine = engine();
+    engine.set_telegram_base("http://127.0.0.1:9");
+    let s = sudo_session(&engine, &e).await;
+    let root = |cmd: String| {
+        let (engine, sid) = (&engine, s.id.clone());
+        async move {
+            let o = engine.run_command(&sid, &cmd, true).await.unwrap();
+            assert_eq!(o.exit_code, 0, "{cmd}\n{}\n{}", o.stdout, o.stderr);
+            o.stdout
+        }
+    };
+    if engine.cron_report(&s.id).await.unwrap().failures == "none" {
+        eprintln!("skipped: this server's cron can't record failed jobs");
+        return;
+    }
+    let _ = root(w::REMOVE.to_string()).await;
+    let before = root("cat /etc/default/cron".into()).await;
+    let _ = root("rm -f /tmp/orbital-it-cron-ok".into()).await;
+    let _ = root(format!(
+        "printf '* * * * * {0} test -e /tmp/orbital-it-cron-ok || exit 3 # --token hunter2x\\n* * * * * root test -x /no/such && true\\n' > /etc/cron.d/orbital-it-fails",
+        e.user
+    ))
+    .await;
+
+    let ch = engine
+        .save_notify_channel(
+            None,
+            &ChannelInput {
+                name: "Phone".into(),
+                enabled: true,
+                events: vec![AlertKind::Health],
+                config: ChannelConfig::Telegram {
+                    chat_id: "100200300".into(),
+                    chat_name: "Alex".into(),
+                },
+                secret: "123456789:AAH-fakefakefakefakefakefakefakefake".into(),
+                quiet: None,
+            },
+        )
+        .unwrap();
+    let setup = w::WatchSetup {
+        interval: 15,
+        channel_id: ch.id.clone(),
+        checks: Default::default(),
+        thresholds: Default::default(),
+    };
+    // Setting up the alerts asks cron to record failures; asking again changes nothing.
+    let st = engine.watch_install(&s.id, &setup).await.unwrap().status;
+    assert_eq!(st.cron_log.as_deref(), Some("on"), "{st:?}");
+    assert_eq!(engine.cron_record_failures(&s.id).await.unwrap().failures, "on");
+    let conf = root("cat /etc/default/cron".into()).await;
+    assert_eq!(conf.matches("# Orbital: also log the jobs that failed").count(), 1, "{conf}");
+
+    let mut failed = None;
+    for _ in 0..16 {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let r = engine.cron_report(&s.id).await.unwrap();
+        failed = r
+            .jobs
+            .iter()
+            .find(|j| j.command.contains("orbital-it-cron-ok"))
+            .and_then(|j| j.last_failed.clone());
+        if failed.is_some() {
+            let guard = r.jobs.iter().find(|j| j.command.contains("/no/such")).unwrap();
+            assert!(guard.last_run.is_some() && guard.last_failed.is_none(), "{guard:?}");
+            break;
+        }
+    }
+    assert_eq!(failed.as_deref(), Some("exit 3"));
+    let _ = root("python3 /opt/orbital-watch/watch.py run".into()).await;
+    let st = engine.watch_status(&s.id).await.unwrap();
+    assert!(st.check_errors.is_empty(), "{:?}", st.check_errors);
+    let ours: Vec<_> = st.problems.iter().filter(|p| p.key.starts_with("cron:")).collect();
+    assert_eq!(ours.len(), 1, "only the real failure: {ours:?}");
+    assert!(
+        ours[0].alerted && ours[0].text.contains("exit 3") && !ours[0].text.contains("hunter2x"),
+        "{ours:?}"
+    );
+
+    // It works again: told as fixed after calm checks.
+    let _ = root("touch /tmp/orbital-it-cron-ok".into()).await;
+    let mut open = true;
+    for _ in 0..16 {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let _ = root("python3 /opt/orbital-watch/watch.py run".into()).await;
+        open = engine
+            .watch_status(&s.id)
+            .await
+            .unwrap()
+            .problems
+            .iter()
+            .any(|p| p.key.starts_with("cron:"));
+        if !open {
+            break;
+        }
+    }
+    assert!(!open, "a run that worked didn't clear it");
+
+    engine.watch_remove(&s.id).await.unwrap();
+    assert_eq!(
+        root("cat /etc/default/cron".into()).await,
+        before,
+        "cron's options are back as they were"
+    );
+    assert_eq!(engine.cron_report(&s.id).await.unwrap().failures, "off");
+    let _ = root("rm -f /etc/cron.d/orbital-it-fails /tmp/orbital-it-cron-ok".into()).await;
     engine.disconnect(&s.id).await.unwrap();
 }
 
@@ -5987,6 +6108,7 @@ async fn wildcard_certificate_token_stays_with_root_and_goes_on_failure() {
         provider: DnsProvider::Cloudflare,
         staging: true,
         agree_tos: true,
+        cert_name: None,
     };
     // New each run: sudo's log on the test server keeps the searches of earlier ones.
     let token = format!("orbital-it-token-{:020}", chrono::Utc::now().timestamp_micros());
@@ -6013,6 +6135,103 @@ async fn wildcard_certificate_token_stays_with_root_and_goes_on_failure() {
         "0"
     );
     root(format!("rm -rf {dir}")).await;
+}
+
+/// A certificate that is on the server but not in nginx is connected to its site, one more
+/// name is added to it, and a renewal that nginx wouldn't hear of is repaired. Certbot talks
+/// to a stand-in that answers only its first request, so nothing leaves the machine: how far
+/// it gets tells whether it understood what to do with the certificate that is there.
+#[tokio::test]
+async fn certificate_is_connected_extended_and_its_renewal_repaired() {
+    use orbital_core::certbot::{CertMethod, IssueRequest};
+    let Some(e) = env() else { return };
+    if std::env::var("ORBITAL_IT_NGINX").is_err() || std::env::var("ORBITAL_IT_NO_PASSWORD").is_ok() {
+        return;
+    }
+    let engine = engine();
+    let s = sudo_session(&engine, &e).await;
+    if engine.certbot_status(&s.id).await.is_err() {
+        eprintln!("skipped: no certbot");
+        return;
+    }
+    let root = |c: String| {
+        let (engine, id) = (&engine, s.id.clone());
+        async move {
+            let o = engine.run_command(&id, &c, true).await.unwrap();
+            assert!(o.ok(), "{o:?}");
+            o.stdout.trim().to_string()
+        }
+    };
+    let n = format!("orbital-cert-{}.test", std::process::id());
+    let le = "/etc/letsencrypt";
+    let hook = format!("{le}/renewal-hooks/deploy/orbital-reload-web-server");
+    let setup = include_str!("certbot_lab.sh").replace("@NAME@", &n);
+    root(setup).await;
+
+    let find = |st: orbital_core::certbot::CertbotStatus| st.certificates.into_iter().find(|c| c.name == n).unwrap();
+    let c = find(engine.certbot_status(&s.id).await.unwrap());
+    assert_eq!((c.authenticator.as_deref(), c.reloads), (Some("nginx"), false));
+
+    // Nothing reloads nginx after a renewal: repaired with a hook, and only once needed.
+    let o = engine.certbot_fix_renewal(&s.id).await.unwrap();
+    assert!(o.ok(), "{o:?}");
+    assert!(find(engine.certbot_status(&s.id).await.unwrap()).reloads);
+    assert_eq!(root(format!("sh {hook}; stat -c '%U %a' {hook}")).await, "root 755");
+
+    // Connected to the name's own file; the other name there isn't in the certificate.
+    let o = engine.certbot_install(&s.id, &n, true).await.unwrap();
+    assert!(o.ok(), "{o:?}");
+    let served = format!("echo | openssl s_client -connect 127.0.0.1:443 -servername {n} 2>/dev/null | openssl x509 -noout -subject");
+    assert!(root(served).await.ends_with(&n));
+    assert_eq!(
+        root("grep -c 'managed by Certbot' /etc/nginx/sites-available/default || true".into()).await,
+        "0"
+    );
+    assert!(
+        matches!(engine.certbot_install(&s.id, &n, true).await, Err(Error::InvalidInput(_))),
+        "nothing left to connect"
+    );
+    assert!(engine.certbot_install(&s.id, "no-such-certificate", true).await.is_err());
+
+    // One more name: without a terminal certbot used to stop with a question here.
+    let req = IssueRequest {
+        domains: vec![n.clone(), format!("www.{n}")],
+        email: None,
+        method: CertMethod::Nginx,
+        webroot: None,
+        redirect: true,
+        staging: false,
+        agree_tos: true,
+        cert_name: None,
+    };
+    for cert_name in [None, Some(n.clone())] {
+        let o = engine
+            .certbot_issue(&s.id, IssueRequest { cert_name, ..req.clone() })
+            .await
+            .unwrap();
+        let said = format!("{}{}", o.stdout, o.stderr);
+        assert!(!said.contains("Missing command line flag"), "{said}");
+        assert!(said.contains("Renewing an existing certificate for"), "{said}");
+    }
+
+    // Made by hand, it can't renew. certbot would keep it for the same names, so it's replaced.
+    root(format!(
+        "sed -i 's/^authenticator = .*/authenticator = manual/' {le}/renewal/{n}.conf"
+    ))
+    .await;
+    let same = IssueRequest {
+        domains: vec![n.clone()],
+        ..req.clone()
+    };
+    let o = engine.certbot_issue(&s.id, same).await.unwrap();
+    let said = format!("{}{}", o.stdout, o.stderr);
+    assert!(said.contains("Renewing an existing certificate for"), "{said}");
+
+    root(format!(
+        "kill $(cat /run/orbital-acme.pid); rm -f /run/orbital-acme.pid; mv -f {le}/cli.ini.orbital-it {le}/cli.ini 2>/dev/null || rm -f {le}/cli.ini; \
+         rm -rf {hook} /srv/orbital-acme {le}/accounts/127.0.0.1:14999 {le}/live/{n} {le}/archive/{n} {le}/renewal/{n}.conf /etc/nginx/sites-enabled/{n} /etc/nginx/sites-available/{n}; nginx -t -q && systemctl reload nginx"
+    ))
+    .await;
 }
 
 /// firewalld on a real Rocky Linux (scripts/it-docker.sh rocky). Opt in with

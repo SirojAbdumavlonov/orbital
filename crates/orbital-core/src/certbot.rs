@@ -29,6 +29,10 @@ pub struct Certificate {
     pub private_key_path: Option<String>,
     /// certbot's own verdict, e.g. `VALID: 56 days` or `INVALID: EXPIRED`.
     pub status: String,
+    /// How a renewal proves the names: `nginx`, `webroot`, `dns-cloudflare`, `manual`, …
+    pub authenticator: Option<String>,
+    /// Something reloads the web server after a renewal; without it the old certificate is served on.
+    pub reloads: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
@@ -87,6 +91,9 @@ pub struct IssueRequest {
     pub staging: bool,
     /// The user accepted the Let's Encrypt Subscriber Agreement.
     pub agree_tos: bool,
+    /// Change this certificate to exactly these names, instead of making or extending one.
+    #[serde(default)]
+    pub cert_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -109,6 +116,14 @@ echo @@plugins
 certbot plugins 2>/dev/null | sed -n 's/^\* //p'
 echo @@dns
 ls /etc/letsencrypt/orbital-dns 2>/dev/null
+echo @@conf
+for f in /etc/letsencrypt/renewal/*.conf; do
+  [ -f "$f" ] || continue
+  n=$(basename "$f" .conf)
+  sed -n "s/^authenticator *= *\([A-Za-z0-9_-]*\).*/$n authenticator \1/p; s/^installer *= *\([A-Za-z0-9_-]*\).*/$n installer \1/p; s/^\(renew_hook\|post_hook\) *= *..*/$n hook yes/p" "$f"
+done
+grep -qsE '^[[:space:]]*(deploy|renew|post)-hook' /etc/letsencrypt/cli.ini && echo "* hook yes"
+[ -n "$(find -L /etc/letsencrypt/renewal-hooks/deploy /etc/letsencrypt/renewal-hooks/post -type f -perm -u+x 2>/dev/null | head -1)" ] && echo "* hook yes"
 echo @@renew
 for t in certbot.timer snap.certbot.renew.timer; do
   st=$(systemctl show -p LoadState -p ActiveState -p NextElapseUSecRealtime "$t" 2>/dev/null | tr '\n' '|')
@@ -144,6 +159,7 @@ pub fn parse_status(out: &str, now: DateTime<Utc>) -> Option<CertbotStatus> {
                 "plugins" => "plugins",
                 "renew" => "renew",
                 "dns" => "dns",
+                "conf" => "conf",
                 _ => "",
             };
             continue;
@@ -187,6 +203,21 @@ pub fn parse_status(out: &str, now: DateTime<Utc>) -> Option<CertbotStatus> {
             "dns" => st
                 .dns_tokens
                 .extend(DnsProvider::ALL.into_iter().filter(|p| l == format!("{}.ini", p.id()))),
+            "conf" => {
+                let mut w = l.split_whitespace();
+                let (Some(name), Some(key), Some(value)) = (w.next(), w.next(), w.next()) else {
+                    continue;
+                };
+                let of = |c: &&mut Certificate| name == "*" || c.name == name;
+                for c in st.certificates.iter_mut().chain(cur.as_mut()).filter(of) {
+                    match key {
+                        "authenticator" => c.authenticator = Some(value.to_string()),
+                        "installer" => c.reloads |= value != "None",
+                        "hook" => c.reloads = true,
+                        _ => {}
+                    }
+                }
+            }
             "renew" => {
                 if let Some(v) = l.strip_prefix("timer=") {
                     let mut parts = v.split('|');
@@ -301,6 +332,8 @@ pub struct DnsIssueRequest {
     pub provider: DnsProvider,
     pub staging: bool,
     pub agree_tos: bool,
+    #[serde(default)]
+    pub cert_name: Option<String>,
 }
 
 /// The provider's token as the plugin's file holds it. It goes to the server over stdin only.
@@ -373,6 +406,7 @@ pub fn dns_issue_command(r: &DnsIssueRequest) -> Result<String> {
         cmd.push_str(&format!(" -d {}", quote(d)));
     }
     cmd.push_str(&account_args(r.email.as_deref())?);
+    cmd.push_str(&existing_args(r.cert_name.as_deref())?);
     cmd.push_str(&format!(" --deploy-hook {}", quote(RELOAD_HOOK)));
     if r.staging {
         cmd.push_str(" --staging");
@@ -398,6 +432,104 @@ fn names_of(given: &[String], agree_tos: bool, check: impl Fn(&str) -> Result<St
         }
     }
     Ok(domains)
+}
+
+/// What certbot does with a certificate that has some of these names already. Without a
+/// terminal it can't ask, and fails: names are added to it, or it is changed to them.
+fn existing_args(cert_name: Option<&str>) -> Result<String> {
+    Ok(match cert_name {
+        Some(n) => format!(" --cert-name {} --renew-with-new-domains", quote(validate_cert_name(n)?)),
+        None => " --expand".into(),
+    })
+}
+
+/// The certificate a request changes: the named one, the one with exactly these names, or
+/// the one whose names are all among them (as certbot itself chooses).
+pub fn existing<'a>(certs: &'a [Certificate], cert_name: Option<&str>, domains: &[String]) -> Option<&'a Certificate> {
+    if let Some(n) = cert_name {
+        return certs.iter().find(|c| c.name == n);
+    }
+    let asked: Vec<String> = domains
+        .iter()
+        .map(|d| d.trim().trim_end_matches('.').to_ascii_lowercase())
+        .collect();
+    let part = |c: &&Certificate| !c.domains.is_empty() && c.domains.iter().all(|d| asked.contains(d));
+    certs
+        .iter()
+        .filter(part)
+        .find(|c| asked.iter().all(|d| c.domains.contains(d)))
+        .or_else(|| certs.iter().filter(part).max_by_key(|c| c.domains.len()))
+}
+
+impl Certificate {
+    /// From Let's Encrypt's test servers: browsers don't trust it.
+    pub fn is_test(&self) -> bool {
+        self.status.contains("TEST_CERT")
+    }
+}
+
+/// Does a certificate for `pattern` (a name or `*.example.com`) cover `name`?
+fn covers(pattern: &str, name: &str) -> bool {
+    match pattern.strip_prefix("*.") {
+        Some(rest) => name.split_once('.').is_some_and(|(_, parent)| parent.eq_ignore_ascii_case(rest)),
+        None => pattern.eq_ignore_ascii_case(name),
+    }
+}
+
+/// Names this certificate covers that nginx serves without HTTPS, with the files that
+/// would get it. nginx's stock files are left out: certbot doesn't change those.
+pub fn waiting_for_https(cfg: &crate::nginx::NginxConfig, domains: &[String]) -> (Vec<String>, Vec<String>) {
+    let secure = |n: &str| {
+        cfg.sites
+            .iter()
+            .any(|x| x.ssl && x.server_names.iter().any(|m| m.eq_ignore_ascii_case(n)))
+    };
+    let (mut names, mut files) = (Vec::new(), Vec::new());
+    for site in cfg.sites.iter().filter(|x| !x.ssl && !is_nginx_default_file(&x.file)) {
+        for n in &site.server_names {
+            let n = n.to_ascii_lowercase();
+            if !DOMAIN_RE.is_match(&n) || secure(&n) || !domains.iter().any(|d| covers(d, &n)) {
+                continue;
+            }
+            if !names.contains(&n) {
+                names.push(n);
+            }
+            if !files.contains(&site.file) {
+                files.push(site.file.clone());
+            }
+        }
+    }
+    (names, files)
+}
+
+/// Turns HTTPS on in nginx with a certificate that is on the server already.
+pub fn install_command(name: &str, domains: &[String], redirect: bool) -> Result<String> {
+    let mut cmd = format!(
+        "certbot install --non-interactive --nginx --cert-name {}",
+        quote(validate_cert_name(name)?)
+    );
+    for d in domains {
+        cmd.push_str(&format!(" -d {}", quote(&validate_domain(d)?)));
+    }
+    cmd.push_str(if redirect { " --redirect" } else { " --no-redirect" });
+    Ok(cmd)
+}
+
+/// Makes renewals reach visitors: a hook that reloads the web server after each one
+/// (certbot runs what is in that folder for every certificate), and certbot's timer.
+pub fn renewal_fix_script(hook: bool, timer: Option<&str>) -> Result<String> {
+    let mut cmd = String::from("set -e\n");
+    if hook {
+        const FILE: &str = "/etc/letsencrypt/renewal-hooks/deploy/orbital-reload-web-server";
+        cmd.push_str(&format!(
+            "mkdir -p \"$(dirname {FILE})\"\nprintf '%s\\n' '#!/bin/sh' '# Added by Orbital: web servers read a certificate only when they load their config.' {} > {FILE}\nchmod 755 {FILE}\n",
+            quote(RELOAD_HOOK)
+        ));
+    }
+    if let Some(t) = timer {
+        cmd.push_str(&format!("systemctl enable --now {}\n", quote(crate::shell::validate_unit(t)?)));
+    }
+    Ok(cmd)
 }
 
 fn account_args(email: Option<&str>) -> Result<String> {
@@ -457,6 +589,7 @@ pub fn nginx_install_targets(cfg: &crate::nginx::NginxConfig, domains: &[String]
 /// Apache answering Let's Encrypt's check through a temporary config, and
 /// changes no web-server file.
 pub fn issue_command_with(r: &IssueRequest, install: bool) -> Result<String> {
+    let installs = install && matches!(r.method, CertMethod::Nginx | CertMethod::Apache);
     let domains = names_of(&r.domains, r.agree_tos, validate_domain)?;
     let mut cmd = String::from("certbot");
     match r.method {
@@ -480,8 +613,12 @@ pub fn issue_command_with(r: &IssueRequest, install: bool) -> Result<String> {
         cmd.push_str(&format!(" -d {}", quote(d)));
     }
     cmd.push_str(&account_args(r.email.as_deref())?);
-    if install && matches!(r.method, CertMethod::Nginx | CertMethod::Apache) {
+    cmd.push_str(&existing_args(r.cert_name.as_deref())?);
+    if installs {
         cmd.push_str(if r.redirect { " --redirect" } else { " --no-redirect" });
+    } else {
+        // certbot reloads the web server only for a certificate it installed itself.
+        cmd.push_str(&format!(" --deploy-hook {}", quote(RELOAD_HOOK)));
     }
     if r.staging {
         cmd.push_str(" --staging");
@@ -598,6 +735,7 @@ timer=certbot.timer|ActiveState=active|LoadState=loaded|NextElapseUSecRealtime=S
             provider,
             staging: false,
             agree_tos: true,
+            cert_name: None,
         }
     }
 
@@ -605,7 +743,7 @@ timer=certbot.timer|ActiveState=active|LoadState=loaded|NextElapseUSecRealtime=S
     fn wildcards_are_asked_for_through_dns() {
         let c = dns_issue_command(&dns(&["*.Example.com", "example.com", "example.com."], DnsProvider::Cloudflare)).unwrap();
         assert!(
-            c.starts_with("certbot certonly --dns-cloudflare --dns-cloudflare-credentials /etc/letsencrypt/orbital-dns/cloudflare.ini --dns-cloudflare-propagation-seconds 30 -d '*.example.com' -d example.com --non-interactive --agree-tos --register-unsafely-without-email --deploy-hook 'for u in nginx"),
+            c.starts_with("certbot certonly --dns-cloudflare --dns-cloudflare-credentials /etc/letsencrypt/orbital-dns/cloudflare.ini --dns-cloudflare-propagation-seconds 30 -d '*.example.com' -d example.com --non-interactive --agree-tos --register-unsafely-without-email --expand --deploy-hook 'for u in nginx"),
             "{c}"
         );
         for bad in ["*.*.example.com", "a.*.example.com", "*", "*.com", "*example.com", "*.x.com; id"] {
@@ -700,6 +838,7 @@ timer=certbot.timer|ActiveState=active|LoadState=loaded|NextElapseUSecRealtime=S
             redirect: true,
             staging: false,
             agree_tos: true,
+            cert_name: None,
         }
     }
 
@@ -711,7 +850,7 @@ timer=certbot.timer|ActiveState=active|LoadState=loaded|NextElapseUSecRealtime=S
                 CertMethod::Nginx
             ))
             .unwrap(),
-            "certbot --nginx -d shop.example.com -d www.shop.example.com --non-interactive --agree-tos -m ops@example.com --redirect"
+            "certbot --nginx -d shop.example.com -d www.shop.example.com --non-interactive --agree-tos -m ops@example.com --expand --redirect"
         );
         let web = IssueRequest {
             webroot: Some("/srv/my site".into()),
@@ -721,7 +860,7 @@ timer=certbot.timer|ActiveState=active|LoadState=loaded|NextElapseUSecRealtime=S
         };
         assert_eq!(
             issue_command(&web).unwrap(),
-            "certbot certonly --webroot -w '/srv/my site' -d example.org --non-interactive --agree-tos --register-unsafely-without-email --staging"
+            format!("certbot certonly --webroot -w '/srv/my site' -d example.org --non-interactive --agree-tos --register-unsafely-without-email --expand --deploy-hook '{RELOAD_HOOK}' --staging")
         );
         assert!(
             issue_command(&req(&["example.org"], CertMethod::Webroot)).is_err(),
@@ -749,6 +888,103 @@ timer=certbot.timer|ActiveState=active|LoadState=loaded|NextElapseUSecRealtime=S
             ..req(&["example.org"], CertMethod::Nginx)
         };
         assert!(issue_command(&bad_mail).is_err());
+    }
+
+    #[test]
+    fn a_certificate_here_is_extended_or_changed() {
+        let named = |n: &str| IssueRequest {
+            cert_name: Some(n.into()),
+            ..req(&["example.org"], CertMethod::Nginx)
+        };
+        assert_eq!(
+            issue_command(&named("example.org-0001")).unwrap(),
+            "certbot --nginx -d example.org --non-interactive --agree-tos -m ops@example.com --cert-name example.org-0001 --renew-with-new-domains --redirect"
+        );
+        assert!(issue_command(&named("x; id")).is_err());
+
+        let c = |name: &str, domains: &[&str], status: &str| Certificate {
+            name: name.into(),
+            domains: domains.iter().map(|d| d.to_string()).collect(),
+            status: status.into(),
+            ..Default::default()
+        };
+        let certs = [
+            c("a.org", &["a.org"], "VALID: 80 days"),
+            c("a.org-0001", &["a.org", "www.a.org"], "INVALID: TEST_CERT"),
+            c("b.org", &["b.org", "old.b.org"], "VALID: 80 days"),
+        ];
+        let find = |names: &[&str]| {
+            let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+            existing(&certs, None, &names).map(|c| c.name.as_str())
+        };
+        assert_eq!(find(&["a.org"]), Some("a.org"));
+        assert_eq!(find(&["WWW.a.org", "a.org"]), Some("a.org-0001"));
+        assert_eq!(find(&["a.org", "www.a.org", "x.a.org"]), Some("a.org-0001"));
+        assert_eq!(find(&["b.org"]), None, "certbot makes a new one when names would be dropped");
+        assert_eq!(existing(&certs, Some("b.org"), &[]).unwrap().name, "b.org");
+        assert!(certs[1].is_test() && !certs[0].is_test());
+    }
+
+    #[test]
+    fn renewal_settings_are_read() {
+        let conf = "@@conf\nshop.example.com authenticator nginx\nshop.example.com installer None\nold.example.com authenticator manual\nold.example.com installer nginx\n@@renew";
+        let st = parse_status(&OUT.replace("@@renew", conf), now()).unwrap();
+        let [shop, old] = &st.certificates[..] else { panic!() };
+        assert_eq!((shop.authenticator.as_deref(), shop.reloads), (Some("nginx"), false));
+        assert_eq!((old.authenticator.as_deref(), old.reloads), (Some("manual"), true));
+        for hook in ["shop.example.com hook yes", "* hook yes"] {
+            let st = parse_status(&OUT.replace("@@renew", &format!("@@conf\n{hook}\n@@renew")), now()).unwrap();
+            assert!(st.certificates[0].reloads, "{hook}");
+            assert_eq!(st.certificates[1].reloads, hook.starts_with('*'));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn renewal_fix_is_valid_sh_and_only_for_a_unit() {
+        let s = renewal_fix_script(true, Some("snap.certbot.renew.timer")).unwrap();
+        assert!(s.contains("systemctl enable --now snap.certbot.renew.timer"));
+        for s in [s.as_str(), STATUS_SCRIPT] {
+            let o = std::process::Command::new("sh").arg("-n").arg("-c").arg(s).output().unwrap();
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        }
+        assert!(!renewal_fix_script(false, None).unwrap().contains("orbital"));
+        assert!(renewal_fix_script(true, Some("/etc/cron.d/certbot; id")).is_err());
+    }
+
+    #[test]
+    fn only_names_without_https_in_their_own_files_are_connected() {
+        let https = |mut x: crate::nginx::NginxSite| {
+            x.ssl = true;
+            x
+        };
+        let cfg = crate::nginx::NginxConfig {
+            test_ok: true,
+            test_output: String::new(),
+            files: vec![],
+            sites: vec![
+                site("/etc/nginx/sites-enabled/default", &["stock.example.com", "_"]),
+                site("/etc/nginx/sites-enabled/a", &["Example.com", "www.example.com"]),
+                site("/etc/nginx/sites-enabled/b", &["done.example.com", "~^x\\.example\\.com$"]),
+                https(site("/etc/nginx/sites-enabled/b", &["done.example.com"])),
+                site("/etc/nginx/sites-enabled/c", &["other.test", "a.b.example.com"]),
+            ],
+            upstreams: vec![],
+        };
+        let d = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            waiting_for_https(&cfg, &d(&["example.com", "*.example.com"])),
+            (d(&["example.com", "www.example.com"]), d(&["/etc/nginx/sites-enabled/a"]))
+        );
+        assert_eq!(
+            waiting_for_https(&cfg, &d(&["done.example.com", "stock.example.com"])),
+            (vec![], vec![])
+        );
+        assert_eq!(
+            install_command("example.com", &d(&["example.com"]), false).unwrap(),
+            "certbot install --non-interactive --nginx --cert-name example.com -d example.com --no-redirect"
+        );
+        assert!(install_command("x y", &d(&["example.com"]), true).is_err());
     }
 
     #[test]

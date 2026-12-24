@@ -37,7 +37,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "1.5.2"
+VERSION = "1.6.0"
 
 # Tests point everything at a scratch folder; the installed service never sets this.
 _BASE = os.environ.get("ORBITAL_WATCH_DIR")
@@ -63,9 +63,9 @@ CERT_WARN_DAYS = 14
 CERT_BAD_DAYS = 3
 
 # Checks in a row before a problem is reported.
-NEED = {"disk": 2, "inode": 2, "memory": 3, "load": 5, "service": 1, "stopped": 2, "firewall": 2, "container": 2, "cert": 1, "backup": 1, "config": 1, "smart": 1, "weberrors": 2}
+NEED = {"disk": 2, "inode": 2, "memory": 3, "load": 5, "service": 1, "stopped": 2, "firewall": 2, "container": 2, "cert": 1, "backup": 1, "config": 1, "smart": 1, "weberrors": 2, "cron": 1}
 
-DEFAULT_CHECKS = {"disk": True, "memory": True, "load": True, "services": True, "containers": True, "restart": True, "certificates": True, "backups": True, "configs": True, "logins": True, "weberrors": True}
+DEFAULT_CHECKS = {"disk": True, "memory": True, "load": True, "services": True, "containers": True, "restart": True, "certificates": True, "backups": True, "configs": True, "logins": True, "weberrors": True, "cron": True}
 DEFAULT_THRESHOLDS = {"diskWarn": 85, "diskBad": 95, "memWarn": 90, "memBad": 95, "loadWarn": 1.2, "loadBad": 2.0}
 
 IGNORED_FS = re.compile(r"^(tmpfs|devtmpfs|overlay|squashfs|iso9660|udf|efivarfs|ramfs|nsfs|autofs|proc|sysfs|cgroup2?|fuse\..*)$")
@@ -735,6 +735,163 @@ def web_error_problems(state):
     return found, None
 
 
+# ---------------------------------------------------------------- cron jobs
+
+# Debian and Ubuntu's cron says which job failed when started with -L 4 (or 5),
+# in its log only: the job's process id, not its command. Other crons never do.
+CRON_BIN = "/usr/sbin/cron"
+CRON_PID = "/run/crond.pid"
+CRON_CMD_RE = re.compile(r"^(\d+\.\d+) \S+ CRON\[(\d+)\]: \(([^)]+)\) CMD \((.*)\)\s*$")
+CRON_BAD_RE = re.compile(r"^(\d+\.\d+) \S+ CRON\[\d+\]: \(CRON\) error \(grandchild #(\d+) (?:failed with exit status (\d+)|terminated by signal (\d+))")
+# Packaged jobs that skip themselves: "test -x /usr/bin/x && x" ends with 1 when there's nothing to do.
+CRON_GUARD_RE = re.compile(r"^\s*(?:test\s|\[\[?\s|command -v\s|which\s)[^|;]*&&")
+CRON_FAILED_MAX = 100
+
+
+def cron_recording():
+    """"on", "off" (this cron can say which jobs failed, but isn't asked to) or "none"."""
+    try:
+        with open(CRON_BIN, "rb") as f:
+            if b"grandchild #%d failed" not in f.read(4000000):
+                return "none"
+        with open(CRON_PID) as f:
+            pid = int(f.read().split()[0])
+        with open("/proc/%d/cmdline" % pid, "rb") as f:
+            args = f.read().decode("utf-8", "replace").replace("\0", " ")
+    except (OSError, ValueError, IndexError):
+        return "none"
+    m = re.search(r" -L *(\d{1,3})\b", args)
+    return "on" if m and int(m.group(1)) & 4 else "off"
+
+
+def hide_secrets(cmd):
+    """A command as it may appear in a message: no passwords, tokens or keys. Pure."""
+    cmd = re.sub(r"(://[^/\s:@]*:)[^@\s]+@", r"\1***@", cmd)
+    cmd = re.sub(r"(?i)\b(bearer|basic)\s+[^\s'\"]+", r"\1 ***", cmd)
+    word = r"[\w-]*(?:pass(?:word|wd|phrase)?|pwd|token|secret|api[_-]?key|access[_-]?key|auth)[\w-]*"
+    value = r"(\"[^\"]*\"|'[^']*'|\S+)"
+    cmd = re.sub(r"(?i)(%s\s*[=:]\s*)%s" % (word, value), r"\1***", cmd)
+    cmd = re.sub(r"(?i)(\s--?%s\s+)%s" % (word, value), r"\1***", cmd)
+    cmd = re.sub(r"(\s-p)(?=\S*[A-Za-z!@#$%^&*])[^\s/-]\S{3,}", r"\1***", cmd)
+    return re.sub(r"[A-Za-z0-9_+=-]{32,}", "***", cmd)
+
+
+CRON_WHEN_RE = re.compile(r"^\s*(?:@\S+|(?:[\w*/,~-]+\s+){4}[\w*/,~-]+)\s+")
+
+
+def cron_command(line, system):
+    """The command of a crontab line as cron logs it: cut at the first unescaped %. Pure."""
+    m = CRON_WHEN_RE.match(line)
+    if not m or line.lstrip().startswith("#"):
+        return None
+    cmd = line[m.end():].rstrip("\n")
+    if system:
+        cmd = (cmd.split(None, 1) + [""])[1]
+    return re.split(r"(?<!\\)%", cmd)[0].replace("\\%", "%").strip()
+
+
+def cron_tables():
+    """[(system file?, command)] of every job on the server."""
+    out = []
+    files = [(True, "/etc/crontab")]
+    for system, folder in ((True, "/etc/cron.d"), (False, "/var/spool/cron/crontabs")):
+        try:
+            files += [(system, os.path.join(folder, n)) for n in sorted(os.listdir(folder))]
+        except OSError:
+            pass
+    for system, path in files:
+        try:
+            with open(path, errors="replace") as f:
+                out += [(system, c) for c in (cron_command(l, system) for l in f) if c]
+        except OSError:
+            continue
+    return out
+
+
+def cron_runs(st, text, alive, lookup):
+    """Brings `st["failed"]` ("user cmd" -> what went wrong) up to date with new
+    log lines. `alive(pid)`: still running; `lookup(pid)`: (user, cmd) of a job
+    that started before these lines. Pure."""
+    failed = st.setdefault("failed", {})
+    seen = st.get("seen") or 0
+    starts, bad = [], {}
+    for line in (text or "").splitlines():
+        m = CRON_CMD_RE.match(line) or CRON_BAD_RE.match(line)
+        if not m or float(m.group(1)) <= seen:
+            continue
+        st["seen"] = max(st.get("seen") or 0, float(m.group(1)))
+        if m.re is CRON_CMD_RE:
+            starts.append((int(m.group(2)), m.group(3), m.group(4)[:500]))
+        else:
+            bad[int(m.group(2))] = {"code": int(m.group(3))} if m.group(3) else {"signal": int(m.group(4))}
+    # Runs that were still going last time and have ended well since.
+    for key in list(failed):
+        nxt = failed[key].get("next")
+        if nxt and nxt not in bad and not alive(nxt):
+            del failed[key]
+    known = set()
+    for pid, user, cmd in starts:
+        known.add(pid)
+        key = user + " " + cmd
+        if pid in bad:
+            failed[key] = dict(bad[pid], user=user, cmd=cmd)
+        elif key in failed:
+            if alive(pid):
+                failed[key]["next"] = pid
+            else:
+                del failed[key]
+    for pid, why in bad.items():
+        if pid not in known:
+            who = lookup(pid)
+            if who:
+                failed[who[0] + " " + who[1]] = dict(why, user=who[0], cmd=who[1])
+    for key in list(failed)[:-CRON_FAILED_MAX]:
+        del failed[key]
+
+
+def cron_text(f):
+    """(key, words) of a failed job. Pure."""
+    cmd = " ".join(hide_secrets(f["cmd"]).split())
+    cmd = "".join(c for c in cmd if c >= " ")
+    short = cmd if len(cmd) <= 120 else cmd[:119] + "\u2026"
+    code = f.get("code")
+    why = "stopped by signal %d" % f["signal"] if f.get("signal") else "exit %s" % code
+    why += {126: ", not allowed to run", 127: ", command not found"}.get(code, "")
+    return "cron:%s: %s" % (f["user"][:32], short), "Cron job failed (%s): %s (runs as %s)" % (why, short, f["user"][:32])
+
+
+def cron_problems(state, at, backups=True):
+    st = state.setdefault("cron", {})
+    if cron_recording() != "on":
+        st.clear()
+        return {}, None
+    st.setdefault("seen", at - 3600)
+    code, out = run(["journalctl", "-t", "CRON", "--since", "@%d" % (int(st["seen"]) - 1), "--no-pager", "-q", "-o", "short-unix"], timeout=20)
+    if code != 0:
+        return {}, "cron's log can't be read: %s" % (out or "").strip()[:200]
+
+    def lookup(pid):
+        _, past = run(["journalctl", "-t", "CRON", "_PID=%d" % pid, "--since", "-7d", "--no-pager", "-q", "-o", "short-unix"], timeout=20)
+        hits = [m for m in map(CRON_CMD_RE.match, (past or "").splitlines()) if m and int(m.group(2)) == pid]
+        return (hits[-1].group(3), hits[-1].group(4)[:500]) if hits else None
+
+    cron_runs(st, out, lambda pid: os.path.exists("/proc/%d" % pid), lookup)
+    found = {}
+    tables = cron_tables()
+    for key, f in list(st["failed"].items()):
+        where = [system for system, cmd in tables if cmd[:500] == f["cmd"].strip()]
+        if not where:
+            del st["failed"][key]  # deleted, changed or paused since
+            continue
+        if f.get("code") == 1 and all(where) and CRON_GUARD_RE.match(f["cmd"]):
+            continue
+        if backups and "/orbital/backup-" in f["cmd"]:
+            continue  # the backups check tells about these, with the reason
+        name, words = cron_text(f)
+        found[name] = ("bad", words, "Cron job " + name[5:])
+    return found, None
+
+
 def collect(cfg, at, skip=(), state=None):
     """(problems {key: (level, text, label)}, kinds that couldn't be checked {kind: error}).
     Kinds in `skip` aren't looked at this time."""
@@ -775,6 +932,8 @@ def collect(cfg, at, skip=(), state=None):
         guard("smart", smart_problems)
     if checks.get("weberrors") and state is not None:
         guard("weberrors", lambda: web_error_problems(state))
+    if checks.get("cron") and state is not None:
+        guard("cron", lambda: cron_problems(state, at, checks.get("backups")))
     if "disk" in errors:
         errors["inode"] = errors["disk"]
     return problems, errors
@@ -1071,7 +1230,7 @@ class Lock:
         os.close(self.fd)
 
 
-KEY_RE = re.compile(r"^(disk|inode|memory|load|service|stopped|firewall|container|cert|backup|config|smart|weberrors)(:[^\x00-\x1f]{1,200})?$")
+KEY_RE = re.compile(r"^(disk|inode|memory|load|service|stopped|firewall|container|cert|backup|config|smart|weberrors|cron)(:[^\x00-\x1f]{1,200})?$")
 DAILY_RE = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
 
 
@@ -1309,6 +1468,7 @@ def cmd_status():
         outbox=len(st["outbox"]),
         held=st.get("held", 0),
         dropped=st.get("dropped", 0),
+        cronLog=cron_recording(),
         lastRun=st.get("last_run"),
         lastSent=st.get("last_sent"),
         checkErrors=st.get("check_errors", {}),
@@ -1638,6 +1798,41 @@ def selftest():
         found, err = web_error_problems(ws)
         assert err is None and ws["weblogs"][path]["offset"] == len(ok_line) * 3, ws
     WEB_LOGS = saved_logs
+
+    # Cron jobs: told apart by their process id, over several runs of the watcher.
+    def cl(t, pid, what):
+        return "%d.5 web CRON[%d]: %s\n" % (t, pid, what)
+
+    going = set()
+    past = {40: ("deploy", "/srv/report.sh")}
+    cs = {"seen": 90.0}
+    cron_runs(cs, cl(80, 7, "(root) CMD (old)") + cl(80, 6, "(CRON) error (grandchild #7 failed with exit status 1)")
+              + cl(100, 11, "(deploy) CMD (backup.sh a)") + cl(100, 12, "(deploy) CMD (ping (x))") + cl(100, 13, "(root) CMD (slow)")
+              + cl(101, 10, "(CRON) error (grandchild #11 failed with exit status 3)") + cl(101, 9, "(CRON) error (grandchild #40 terminated by signal 9)")
+              + cl(101, 9, "(CRON) info (No MTA installed, discarding output)"), lambda p: p in going, past.get)
+    assert set(cs["failed"]) == {"deploy backup.sh a", "deploy /srv/report.sh"} and cs["seen"] == 101.5, cs
+    assert cs["failed"]["deploy backup.sh a"]["code"] == 3 and cs["failed"]["deploy /srv/report.sh"]["signal"] == 9
+    # The next run is still going: open until it ends; the same lines again change nothing.
+    going.add(21)
+    cron_runs(cs, cl(100, 11, "(deploy) CMD (backup.sh a)") + cl(200, 21, "(deploy) CMD (backup.sh a)"), lambda p: p in going, past.get)
+    assert "deploy backup.sh a" in cs["failed"], cs
+    going.clear()
+    cron_runs(cs, "", lambda p: p in going, past.get)
+    assert set(cs["failed"]) == {"deploy /srv/report.sh"}, cs
+    cron_runs(cs, cl(300, 31, "(deploy) CMD (/srv/report.sh)"), lambda p: p in going, past.get)
+    assert not cs["failed"], cs
+    assert cron_command("*/5 * * * *  tar cf /b/$(date +\\%F).tar /srv%in\n", False) == "tar cf /b/$(date +%F).tar /srv"
+    assert cron_command("@daily root\texit 3\n", True) == "exit 3" and cron_command("MAILTO=a@b.c d e f g h i\n", False) is None
+    assert cron_command("#orbital-paused# 0 3 * * * x\n", False) is None and cron_command("0 3 * * * x || exit 3\n", False) == "x || exit 3"
+    k, words = cron_text({"user": "deploy", "cmd": "/opt/x.sh  --token abc123", "code": 127})
+    assert k == "cron:deploy: /opt/x.sh --token ***" and KEY_RE.match(k), k
+    assert words == "Cron job failed (exit 127, command not found): /opt/x.sh --token *** (runs as deploy)", words
+    for raw in ("mysqldump -u root -phunter2x shop", "PGPASSWORD=hunter2x pg_dump", "curl https://u:hunter2x@h.example.com/", "curl -H 'Authorization: Bearer hunter2x' x", "x --password 'hunter2x y'", "x --api-key=hunter2x", "x --token hunter2x"):
+        assert "hunter2x" not in hide_secrets(raw), hide_secrets(raw)
+    assert hide_secrets("/opt/auth-sync daily") == "/opt/auth-sync daily"
+    assert hide_secrets("rsync -a -p /srv /backup && tar -pczf /b/x.tgz /srv") == "rsync -a -p /srv /backup && tar -pczf /b/x.tgz /srv"
+    assert CRON_GUARD_RE.match("test -x /usr/bin/certbot -a \\! -d /run/systemd/system && certbot -q renew")
+    assert CRON_GUARD_RE.match("[ -x /usr/lib/x ] && /usr/lib/x") and not CRON_GUARD_RE.match("cd /srv && ./x.sh")
 
     print("ok")
     return 0

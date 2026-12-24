@@ -115,17 +115,17 @@ function Incoming({ sid, data, reload }: { sid: string; data: TrafficReport; rel
             <div><span className="faint">Busiest addresses here:</span> {ips.map((x) => <button key={x.key} className="chip mono" title="Show only this address" onClick={() => set({ ip: x.key })}>{x.key} · {x.count}</button>)}</div>
           </div>
           <table className="table req-table">
-            <thead><tr><th>Time</th><th>Address</th><th>Site</th><th>Request</th><th className="num">Status</th><th className="num">Size</th></tr></thead>
+            <thead><tr><th className="wide-only">Time</th><th>Address</th><th className="wide-only">Site</th><th>Request</th><th className="num">Status</th><th className="num wide-only">Size</th></tr></thead>
             <tbody>
               {shown.length === 0 && <tr><td colSpan={6} className="faint">{filtered ? "Nothing matches these filters." : "Nothing in the logs yet."}</td></tr>}
               {(all ? shown : shown.slice(0, SHOWN)).map((r, i) => (
                 <tr key={`${r.source}:${r.ts}:${i}`} className={`click ${sel === r ? "sel" : ""}`} onClick={() => setSel(r)}>
-                  <td className="nowrap faint">{when(r)}</td>
+                  <td className="nowrap faint wide-only">{when(r)}</td>
                   <td className="mono">{r.ip}</td>
-                  <td className="mono muted">{r.host || "—"}</td>
+                  <td className="mono muted wide-only">{r.host || "—"}</td>
                   <td className="mono req-path" title={r.path}><b>{r.method || "?"}</b> {r.path}</td>
                   <td className="num"><span className={r.status >= 500 ? "bad-text" : r.status >= 400 ? "warn-text" : ""}>{r.status}</span></td>
-                  <td className="num faint">{bytes(r.bytes)}</td>
+                  <td className="num faint nowrap wide-only">{bytes(r.bytes)}</td>
                 </tr>
               ))}
             </tbody>

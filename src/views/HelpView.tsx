@@ -82,7 +82,7 @@ export function HelpView() {
 
           <Section icon={<LifeBuoy size={15} />} title="When something goes wrong">
             <Q q={`"Not connected" or "the connection to this server was lost"`}>
-              The connection dropped: the computer slept, the network changed or the server restarted. Click <b>Reconnect</b>; your tab, folder and selections are kept.
+              The connection dropped: the computer slept, the network changed or the server restarted. Orbital reconnects by itself while you have that server open in the selected window. <b>Reconnect</b> tries at once. Your tab, folder and selections are kept.
             </Q>
             <Q q={`"Permission denied"`}>
               Your user isn't allowed to do that. Allow sudo in the server's settings (Administrator access), and Orbital retries with sudo. Commands you run

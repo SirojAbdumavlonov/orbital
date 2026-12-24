@@ -9,7 +9,8 @@ import { OPEN_COMMANDS } from "../lib/commands";
 import { useOfferSshImport } from "../lib/sshImportable";
 import { Animated } from "./ui";
 import { JobsMenu } from "./JobsMenu";
-import { Activity, AppWindow, BookOpen, FolderInput, FolderPlus, Trash2, SquareCode, ChevronDown, Copy, ChevronLeft, ChevronRight, FileInput, Globe, Home, KeyRound, LifeBuoy, Loader2, MessageSquare, Moon, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Search, Settings, Sparkles, SquareTerminal, Sun, Unplug } from "lucide-react";
+import { NoticesMenu } from "./NoticesMenu";
+import { Activity, AppWindow, BookOpen, FolderInput, FolderPlus, Trash2, SquareCode, ChevronDown, Copy, ChevronLeft, ChevronRight, Ellipsis, FileInput, Globe, Home, KeyRound, LifeBuoy, Loader2, type LucideIcon, MessageSquare, Moon, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Search, Settings, Sparkles, SquareTerminal, Sun, Unplug } from "lucide-react";
 import { isMac, KEYS } from "../lib/platform";
 import { useResolvedTheme, useSettings } from "../lib/settings";
 import { useEffect, useMemo, useRef, useState, Fragment, type CSSProperties } from "react";
@@ -17,13 +18,29 @@ import { api, asApiError } from "../lib/api";
 import { openBlankWindow, openPageWindow, openProfileWindow, openServerWindow, PAGES, type GlobalPage } from "../lib/windows";
 import { Point, useTearOff } from "../lib/tearOff";
 import { applyOrder, useServerOrder } from "../lib/serverOrder";
-import { openContextMenu, TearGhost } from "./ContextMenu";
+import { openContextMenu, openMenuFrom, TearGhost, useMenuOpen } from "./ContextMenu";
 import { WorkspaceNav } from "./WorkspaceNav";
 import { sshCommand } from "../lib/sshCommand";
 import { useTags, withTags } from "../lib/tags";
 import { TagFilter } from "./TagFilter";
 import { goTo, useStore, useStoreKeys } from "../store";
 import { useSessionHealth } from "../lib/health";
+
+interface FootPage { page: GlobalPage; name: string; icon: LucideIcon }
+/** The pages kept in sight at the bottom, and the ones under More. */
+const FOOT_PAGES: FootPage[] = [
+  { page: "activity", name: "Activity log", icon: Activity },
+  { page: "domains", name: "Domains", icon: Globe },
+  { page: "snippets", name: "Snippets", icon: SquareCode },
+  { page: "settings", name: "Settings", icon: Settings },
+];
+const MORE_PAGES: FootPage[] = [
+  { page: "knownHosts", name: "Security", icon: KeyRound },
+  { page: "changes", name: "Changes", icon: Sparkles },
+  { page: "handbook", name: "Handbook", icon: BookOpen },
+  { page: "help", name: "Help", icon: LifeBuoy },
+  { page: "feedback", name: "Feedback", icon: MessageSquare },
+];
 
 export function Sidebar() {
   useKeymap((k) => k.map); // its shortcut labels follow Settings
@@ -51,6 +68,9 @@ export function Sidebar() {
   const theme = useResolvedTheme();
   const setPref = useSettings((x) => x.set);
   const rail = useSettings((x) => x.sidebarHidden);
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const moreOpen = useMenuOpen(moreRef);
+  const morePage = MORE_PAGES.find((p) => p.page === globalView);
 
   // A server opens in its own window when dragged out of the list or from its right-click menu.
   const inWindow = (profileId: string, at?: Point) => {
@@ -229,35 +249,18 @@ export function Sidebar() {
         openContextMenu(e, [{ label: "Open in new window", icon: AppWindow, run: () => void openPageWindow(page as GlobalPage, b!.dataset.pageName ?? "Orbital").catch((err) => useStore.getState().toast({ kind: "error", title: "Couldn't open a window", body: asApiError(err).message })) }]);
       }}>
         <JobsMenu />
-        <button title={rail ? "Changes" : undefined} className={`nav-item ${globalView === "changes" ? "on" : ""}`} data-page="changes" data-page-name="Changes" onClick={() => setGlobalView("changes")}>
-          <Sparkles size={15} /> Changes
-        </button>
-        <button title={rail ? "Domains" : undefined} className={`nav-item ${globalView === "domains" ? "on" : ""}`} data-page="domains" data-page-name="Domains" onClick={() => setGlobalView("domains")}>
-          <Globe size={15} /> Domains
-        </button>
-        <button title={rail ? "Activity log" : undefined} className={`nav-item ${globalView === "activity" ? "on" : ""}`} data-page="activity" data-page-name="Activity log" onClick={() => setGlobalView("activity")}>
-          <Activity size={15} /> Activity log
-        </button>
-        <button title={rail ? "Snippets" : undefined} className={`nav-item ${globalView === "snippets" ? "on" : ""}`} data-page="snippets" data-page-name="Snippets" onClick={() => setGlobalView("snippets")}>
-          <SquareCode size={15} /> Snippets
-        </button>
-        <button title={rail ? "Security" : undefined} className={`nav-item ${globalView === "knownHosts" ? "on" : ""}`} data-page="knownHosts" data-page-name="Security" onClick={() => setGlobalView("knownHosts")}>
-          <KeyRound size={15} /> Security
-        </button>
-        <button title={rail ? "Settings" : undefined} className={`nav-item ${globalView === "settings" ? "on" : ""}`} data-page="settings" data-page-name="Settings" onClick={() => setGlobalView("settings")}>
-          <Settings size={15} /> Settings
-        </button>
-        <button title={rail ? "Handbook" : undefined} className={`nav-item ${globalView === "handbook" ? "on" : ""}`} data-page="handbook" data-page-name="Handbook" onClick={() => setGlobalView("handbook")}>
-            <BookOpen size={15} /> Handbook
-        </button>
-        <div className="nav-pair">
-          <button title={rail ? "Help" : undefined} className={`nav-item ${globalView === "help" ? "on" : ""}`} data-page="help" data-page-name="Help" onClick={() => setGlobalView("help")}>
-            <LifeBuoy size={15} /> Help
+        {FOOT_PAGES.map((p) => (
+          <button key={p.page} title={rail ? p.name : undefined} className={`nav-item ${globalView === p.page ? "on" : ""}`} data-page={p.page} data-page-name={p.name} onClick={() => setGlobalView(p.page)}>
+            <p.icon size={15} /> {p.name}
           </button>
-          <button title={rail ? "Feedback" : undefined} className={`nav-item ${globalView === "feedback" ? "on" : ""}`} data-page="feedback" data-page-name="Feedback" onClick={() => setGlobalView("feedback")}>
-            <MessageSquare size={15} /> Feedback
-          </button>
-        </div>
+        ))}
+        <NoticesMenu />
+        {/* Right-clicking it, while one of its pages is shown, offers that page in a window like the others. */}
+        <button ref={moreRef} title={rail ? "More" : undefined} className={`nav-item ${morePage || moreOpen ? "on" : ""}`} data-nav="more" data-page={morePage?.page} data-page-name={morePage?.name}
+          aria-haspopup="menu" aria-expanded={moreOpen}
+          onClick={(e) => openMenuFrom(e.currentTarget, MORE_PAGES.map((p) => ({ label: p.name, icon: p.icon, on: globalView === p.page, run: () => setGlobalView(p.page) })))}>
+          <Ellipsis size={15} /> More
+        </button>
       </div>
       {ask && <GroupDialog ask={ask} paths={paths} onClose={() => setAsk(null)} onDone={(path) => {
         if (ask.kind === "new") addGroup(path);

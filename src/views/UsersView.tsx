@@ -246,18 +246,18 @@ export function UsersView({ s }: { s: SessionState }) {
         <div className="split">
           <div className="scroll">
             <table className="table">
-              <thead><tr><th>User</th><th>Groups</th><th>Shell</th><th>Sign-in</th><th className="num">Keys</th></tr></thead>
+              <thead><tr><th>User</th><th className="wide-only">Groups</th><th className="wide-only">Shell</th><th>Sign-in</th><th className="num">Keys</th></tr></thead>
               <Rows>
                 {list.map((u) => {
                   const st = status(u);
                   return (
                     <tr key={u.name} className={`click ${sel === u.name ? "sel" : ""}`} onClick={() => { setSel(u.name); setGroups(null); setPwFor(false); setKeyFor(false); }}>
-                      <td>
+                      <td className="fills">
                         <b className="mono">{u.name}</b>{u.name === me && <span className="badge amber" style={{ marginLeft: 6 }}>you</span>}{u.admin && <span className="badge" style={{ marginLeft: 6 }} title="Can run commands as root"><ShieldCheck size={11} /> admin</span>}
                         {u.fullName && <div className="faint" style={{ fontSize: 12 }}>{u.fullName}</div>}
                       </td>
-                      <td className="muted"><div className="cell-clip" style={{ maxWidth: 220 }}>{u.groups.join(", ") || "—"}</div></td>
-                      <td className="mono faint">{u.shell.split("/").pop()}</td>
+                      <td className="muted wide-only"><div className="cell-clip" style={{ maxWidth: 220 }}>{u.groups.join(", ") || "—"}</div></td>
+                      <td className="mono faint wide-only">{u.shell.split("/").pop()}</td>
                       <td><StateDot state={st.state} label={st.label} /></td>
                       <td className="num muted">{u.sshKeys ?? "—"}</td>
                     </tr>

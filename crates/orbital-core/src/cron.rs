@@ -39,6 +39,8 @@ pub struct CronJob {
     /// Next runs in the server's time (RFC 3339), up to three.
     pub next_runs: Vec<String>,
     pub last_run: Option<String>,
+    /// How that run failed ("exit 3", "signal 9"). Only known when cron records it (`CronReport::failures`).
+    pub last_failed: Option<String>,
     /// The line as it is in the crontab; changes name it to find the job.
     pub raw: String,
 }
@@ -73,6 +75,8 @@ pub struct CronReport {
     pub timezone: Option<String>,
     /// Every user's crontab could be read (needs root).
     pub complete: bool,
+    /// Whether cron records which jobs failed: `on`, `off` (it can, but isn't asked to) or `none`.
+    pub failures: String,
 }
 
 pub(crate) const SCRIPT: &str = r#"export LC_ALL=C
@@ -103,8 +107,13 @@ if command -v systemctl >/dev/null 2>&1; then
   done
 fi
 if command -v journalctl >/dev/null 2>&1; then
+  b=$(command -v cron 2>/dev/null || ls /usr/sbin/cron 2>/dev/null)
+  if [ -n "$b" ] && grep -q 'grandchild #%d failed' "$b" 2>/dev/null; then
+    p=$(cat /run/crond.pid 2>/dev/null) && echo "@@failures $(tr '\0' ' ' 2>/dev/null </proc/$p/cmdline)"
+  fi
   echo @@log
-  journalctl -u cron -u crond --since -3d -o short-iso --no-pager 2>/dev/null | grep -F ' CMD (' | tail -n 2000
+  # By name, not by unit: jobs that end at once are logged before the journal knows their unit.
+  journalctl -t CRON -t CROND --since -3d -o short-iso --no-pager 2>/dev/null | grep -E ' CMD \(|\(CRON\) error \(grandchild' | tail -n 4000
 fi
 "#;
 
@@ -434,14 +443,27 @@ fn split_job(line: &str, system: bool) -> Option<(String, Option<String>, String
 }
 
 static ENV_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r#"^[A-Za-z_][A-Za-z0-9_]*\s*="#).unwrap());
-static LOG_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(\S+)\s+\S+\s+\S+\[\d+\]:\s+\(([^)]+)\)\s+CMD\s+\((.*)\)\s*$").unwrap());
+static LOG_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(\S+)\s+\S+\s+\S+\[(\d+)\]:\s+\(([^)]+)\)\s+CMD\s+\((.*)\)\s*$").unwrap());
+static FAILED_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"\(CRON\) error \(grandchild #(\d+) (?:failed with exit status (\d+)|terminated by signal (\d+))").unwrap());
+static LEVEL_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r" -L *(\d{1,3})\b").unwrap());
+/// Packaged jobs that skip themselves: `test -x /usr/bin/x && x` ends with 1 when there's nothing to do.
+static GUARD_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^\s*(?:test\s|\[\[?\s|command -v\s|which\s)[^|;]*&&").unwrap());
+
+/// One run in cron's log: when it started, its process and how it failed.
+struct Run {
+    at: String,
+    pid: String,
+    failed: Option<String>,
+}
 
 pub fn parse(out: &str) -> CronReport {
     let mut r = CronReport::default();
     let mut section: (&str, String) = ("", String::new());
     let mut line_no = 0usize;
     let mut note: Option<String> = None;
-    let mut last: HashMap<(String, String), String> = HashMap::new();
+    let mut last: HashMap<(String, String), Run> = HashMap::new();
+    r.failures = "none".into();
     for raw in out.lines() {
         if let Some(v) = raw.strip_prefix("@@now ") {
             r.server_now = DateTime::parse_from_str(v.trim(), "%Y-%m-%dT%H:%M:%S%z")
@@ -509,6 +531,11 @@ pub fn parse(out: &str) -> CronReport {
             }
             continue;
         }
+        if let Some(args) = raw.strip_prefix("@@failures ") {
+            let level = LEVEL_RE.captures(args).and_then(|c| c[1].parse::<u32>().ok()).unwrap_or(1);
+            r.failures = if level & 4 != 0 { "on" } else { "off" }.into();
+            continue;
+        }
         if raw == "@@log" {
             section = ("log", String::new());
             continue;
@@ -550,7 +577,20 @@ pub fn parse(out: &str) -> CronReport {
             }
             "log" => {
                 if let Some(c) = LOG_RE.captures(raw.trim()) {
-                    last.insert((c[2].to_string(), c[3].trim().to_string()), c[1].to_string());
+                    let run = Run {
+                        at: c[1].to_string(),
+                        pid: c[2].to_string(),
+                        failed: None,
+                    };
+                    last.insert((c[3].to_string(), c[4].trim().to_string()), run);
+                } else if let Some(c) = FAILED_RE.captures(raw) {
+                    // Cron names the process only: the newest run that had it.
+                    if let Some(run) = last.values_mut().filter(|x| x.pid == c[1]).max_by(|a, b| a.at.cmp(&b.at)) {
+                        run.failed = c
+                            .get(2)
+                            .map(|x| format!("exit {}", x.as_str()))
+                            .or(c.get(3).map(|x| format!("signal {}", x.as_str())));
+                    }
                 }
             }
             _ => {}
@@ -561,7 +601,12 @@ pub fn parse(out: &str) -> CronReport {
         if let (Some(now), false) = (now, j.paused) {
             j.next_runs = next_runs(&j.schedule, &now, 3);
         }
-        j.last_run = last.get(&(j.user.clone(), j.command.clone())).cloned();
+        // The log has the command as the shell got it: cut at the first `%`.
+        if let Some(run) = last.get(&(j.user.clone(), runnable_command(&j.command).trim().to_string())) {
+            j.last_run = Some(run.at.clone());
+            let skipped = j.source == "system" && run.failed.as_deref() == Some("exit 1") && GUARD_RE.is_match(&j.command);
+            j.last_failed = run.failed.clone().filter(|_| !skipped);
+        }
     }
     r
 }
@@ -725,6 +770,41 @@ pub fn run_now_command(user: &str, command: &str) -> Result<String> {
     ))
 }
 
+/// Asks Debian and Ubuntu's cron to log the jobs that fail (`-L`, level 4 added
+/// to the one in use), with one marked line in /etc/default/cron. Restarting
+/// cron leaves running jobs alone (`KillMode=process`, checked). Puts the file
+/// back when cron doesn't come up with it. Exit 3: this cron can't.
+pub const RECORD_FAILURES: &str = r##"set -e
+export LC_ALL=C
+f=/etc/default/cron
+mark='# Orbital: also log the jobs that failed'
+no() { echo "$1" >&2; exit 3; }
+b=$(command -v cron) && grep -q 'grandchild #%d failed' "$b" || no "This server's cron doesn't record which jobs failed. Only Debian's and Ubuntu's can. A systemd timer (New timer) does it on any server."
+[ -d /run/systemd/system ] && systemctl cat cron.service 2>/dev/null | grep -q 'ExecStart=.*EXTRA_OPTS' || no "This server doesn't start cron with the options in $f, so they can't be changed there."
+[ "$(systemctl show -p KillMode cron.service)" = KillMode=process ] || no "Restarting cron here would stop the jobs that are running now, so nothing was changed."
+level() { sed -n 's/.* -L *\([0-9]\{1,3\}\).*/\1/p'; }
+running() { tr '\0' ' ' < "/proc/$(cat /run/crond.pid)/cmdline"; }
+now=$(running | level)
+if [ -n "$now" ] && [ $((now & 4)) -ne 0 ]; then echo already on; exit 0; fi
+[ -f "$f" ] || : > "$f"
+sed -i "/^$mark/,+1d" "$f"
+old=$(EXTRA_OPTS=; . "$f" >/dev/null 2>&1; printf '%s' "$EXTRA_OPTS")
+case "$old" in *[!A-Za-z0-9\ _./=,:-]*) no "The options already in $f can't be extended safely: add -L 5 to EXTRA_OPTS there yourself." ;; esac
+was=$(printf ' %s ' "$old" | level)
+[ -z "$(tail -c1 "$f")" ] || echo >> "$f"
+printf '%s\nEXTRA_OPTS="%s-L %d"\n' "$mark" "${old:+$old }" "$(( ${was:-1} | 5 ))" >> "$f"
+systemctl restart cron.service || true
+sleep 1
+now=$(running 2>/dev/null | level || true)
+if ! systemctl is-active -q cron.service || [ -z "$now" ] || [ $((now & 4)) -eq 0 ]; then
+  sed -i "/^$mark/,+1d" "$f"
+  systemctl restart cron.service
+  echo "Cron didn't start with the new option, so it was put back as it was." >&2
+  exit 1
+fi
+echo on
+"##;
+
 impl SshSession {
     pub async fn cron_report(&self) -> Result<CronReport> {
         let (o, _) = self.exec_inspect(SCRIPT).await?;
@@ -810,6 +890,58 @@ SHELL=/bin/sh
 2026-11-15T03:00:01+0500 web CRON[812]: (deploy) CMD (/usr/local/bin/backup.sh >> /var/log/backup.log 2>&1)
 2026-11-15T00:00:01+0500 web CRON[700]: (root) CMD (test -x /usr/bin/certbot && certbot -q renew)
 ";
+
+    #[test]
+    fn tells_which_run_failed() {
+        let log = |lines: &str| {
+            parse(&format!(
+                "{}{lines}",
+                OUT.replace("@@log", "@@failures /usr/sbin/cron -f -P -L 5 \n@@log")
+            ))
+        };
+        assert_eq!(parse(OUT).failures, "none");
+        assert_eq!(
+            parse(&OUT.replace("@@log", "@@failures /usr/sbin/cron -f -P \n@@log")).failures,
+            "off"
+        );
+        let r = log(
+            "2026-11-15T03:20:00+0500 web CRON[811]: (CRON) error (grandchild #812 failed with exit status 3)
+2026-11-15T03:20:01+0500 web CRON[699]: (CRON) error (grandchild #700 failed with exit status 1)
+",
+        );
+        assert_eq!(r.failures, "on");
+        assert_eq!(r.jobs[0].last_failed.as_deref(), Some("exit 3"));
+        // The packaged job only skipped itself; with another code it did fail.
+        assert_eq!(r.jobs.iter().find(|j| j.source == "system").unwrap().last_failed, None);
+        let r = log("2026-11-15T03:20:01+0500 web CRON[699]: (CRON) error (grandchild #700 terminated by signal 9)\n");
+        assert_eq!(
+            r.jobs.iter().find(|j| j.source == "system").unwrap().last_failed.as_deref(),
+            Some("signal 9")
+        );
+        // A later run that worked clears it.
+        let r = log(
+            "2026-11-15T03:20:00+0500 web CRON[811]: (CRON) error (grandchild #812 failed with exit status 3)
+2026-11-15T04:00:01+0500 web CRON[900]: (deploy) CMD (/usr/local/bin/backup.sh >> /var/log/backup.log 2>&1)
+",
+        );
+        assert_eq!(r.jobs[0].last_failed, None);
+        assert_eq!(r.jobs[0].last_run.as_deref(), Some("2026-11-15T04:00:01+0500"));
+    }
+
+    #[test]
+    fn matches_commands_with_percent_signs() {
+        let r = parse(
+            "@@now 2026-11-15T12:00:00+0500
+@@user deploy
+0 3 * * * tar cf /b/$(date +\\%F).tar /srv
+0 4 * * * mail -s hi ops%hello
+@@log
+2026-11-15T03:00:01+0500 web CRON[5]: (deploy) CMD (tar cf /b/$(date +%F).tar /srv)
+2026-11-15T04:00:01+0500 web CRON[6]: (deploy) CMD (mail -s hi ops)
+",
+        );
+        assert!(r.jobs.iter().all(|j| j.last_run.is_some()), "{:?}", r.jobs);
+    }
 
     #[test]
     fn parses_every_source() {

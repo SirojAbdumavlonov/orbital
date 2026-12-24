@@ -1,15 +1,17 @@
 import { Why } from "../components/Why";
 import { PaneClose } from "../components/PaneClose";
-import { CheckCircle2, CircleDashed, FlaskConical, Globe, Lock, Plus, RefreshCw, RotateCw, Trash2, XCircle } from "lucide-react";
+import { CheckCircle2, CircleDashed, FlaskConical, Globe, Lock, PencilLine, Plus, RefreshCw, RotateCw, Trash2, XCircle } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { confirm, Modal } from "../components/ui";
-import { api, asApiError, Certificate, CertbotStatus, CertMethod, DnsCheck, DnsProvider, ExecOutput, IssueRequest } from "../lib/api";
+import { api, asApiError, Certificate, CertbotStatus, CertMethod, DnsCheck, DnsProvider, ExecOutput, IssueRequest, NginxSite } from "../lib/api";
 import { runJob, useRunningJob } from "../lib/jobs";
 import { JobProgress } from "../components/JobProgress";
 import { useRemote, withSafetyOverride } from "../lib/remote";
 import { SessionState, useStore, useStoreKeys } from "../store";
 import { useKept } from "../lib/kept";
 import { readiness } from "../lib/dnsReady";
+import { LiveCheck } from "../components/LiveCheck";
+import { extended, renewalProblem, usesCert, waiting } from "../lib/certs";
 
 function DaysLeft({ c }: { c: Certificate }) {
   if (c.daysLeft == null) return <span className="faint">—</span>;
@@ -89,11 +91,11 @@ export function DnsReadiness({ sid, names }: { sid: string; names: string[] }) {
   );
 }
 
-function IssueDialog({ s, status, initialDomains, onClose, onDone }: { s: SessionState; status: CertbotStatus; initialDomains: string[]; onClose: () => void; onDone: (out: ExecOutput, title: string) => void }) {
+function IssueDialog({ s, status, initialDomains, change, onClose, onDone }: { s: SessionState; status: CertbotStatus; initialDomains: string[]; /** Change this certificate's names instead of asking for a new one. */ change?: Certificate; onClose: () => void; onDone: (out: ExecOutput, title: string) => void }) {
   const sid = s.info.id;
   const has = (p: string) => status.plugins.includes(p);
   const [domains, setDomains] = useState(initialDomains.join(" "));
-  const [chosen, setMethod] = useState<CertMethod | "dns">(has("nginx") ? "nginx" : has("apache") ? "apache" : "webroot");
+  const [chosen, setMethod] = useState<CertMethod | "dns">(change?.authenticator?.startsWith("dns-") ? "dns" : has("nginx") ? "nginx" : has("apache") ? "apache" : "webroot");
   const [webroot, setWebroot] = useState("/var/www/html");
   const [email, setEmail] = useState("");
   const [redirect, setRedirect] = useState(true);
@@ -116,14 +118,18 @@ function IssueDialog({ s, status, initialDomains, onClose, onDone }: { s: Sessio
   // A wildcard leaves only one way.
   const wildcard = list.some((d) => d.startsWith("*"));
   const method = wildcard ? "dns" : chosen;
-  const [provider, setProvider] = useState<DnsProvider>(status.dnsTokens[0] ?? "cloudflare");
+  const [provider, setProvider] = useState<DnsProvider>(DNS_PROVIDERS.find((p) => change?.authenticator === `dns-${p.id}`)?.id ?? status.dnsTokens[0] ?? "cloudflare");
   const [token, setToken] = useState("");
   const savedToken = status.dnsTokens.includes(provider);
+  // Asked for again with more names: certbot adds them to the certificate that is there.
+  const grows = change ? null : extended(status.certificates, list);
+  const dropped = change?.domains.filter((d) => !list.includes(d)) ?? [];
+  const sameNames = !!change && change.authenticator !== "manual" && dropped.length === 0 && list.every((d) => change.domains.includes(d.toLowerCase()));
   const add = (d: string) => !list.includes(d) && setDomains([...list, d].join(" "));
   const job = useRunningJob(`certbot:${sid}`);
   async function issue() {
     setBusy(true);
-    const common = { domains: list, email: email.trim() || null, staging, agreeTos: agree };
+    const common = { domains: list, email: email.trim() || null, staging, agreeTos: agree, certName: change?.name ?? null };
     try {
       const out = await runJob((p) => {
         if (method === "dns") return api.certbotIssueDns(sid, { ...common, provider }, token.trim() || null, p);
@@ -145,8 +151,8 @@ function IssueDialog({ s, status, initialDomains, onClose, onDone }: { s: Sessio
   }
   const m = METHODS.find((x) => x.id === method)!;
   return (
-    <Modal title="New HTTPS certificate" wide subtitle="Free certificates from Let's Encrypt, valid for 90 days and renewed automatically." onClose={onClose}
-      footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy || !agree || list.length === 0 || (method === "dns" && !savedToken && !token.trim())} onClick={issue}>{busy ? "Requesting…" : "Request certificate"}</button></>}>
+    <Modal title={change ? `Names of ${change.name}` : "New HTTPS certificate"} wide subtitle="Free certificates from Let's Encrypt, valid for 90 days and renewed automatically." onClose={onClose}
+      footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy || !agree || list.length === 0 || sameNames || (method === "dns" && !savedToken && !token.trim())} onClick={issue}>{busy ? "Requesting…" : grows?.added.length ? "Add to the certificate" : change ? "Change names" : "Request certificate"}</button></>}>
       <div className="form">
         {job && <JobProgress job={job} />}
         {method !== "dns" && <div className="notice" style={{ margin: 0 }}>
@@ -156,6 +162,15 @@ function IssueDialog({ s, status, initialDomains, onClose, onDone }: { s: Sessio
           <input className="input mono" autoFocus placeholder="example.com www.example.com" value={domains} onChange={(e) => setDomains(e.target.value)} />
           <small className="hint">One certificate can cover several names, separated by spaces. *.example.com covers every name one level below example.com, but not example.com itself: add both.</small>
         </label>
+        {grows && grows.added.length > 0 && (
+          <div className="notice" style={{ margin: 0 }}>{grows.added.join(", ")} will be added to the certificate you already have, {grows.cert.name}. It keeps covering {grows.cert.domains.join(", ")}.</div>
+        )}
+        {grows && grows.added.length === 0 && (
+          <div className="notice" style={{ margin: 0 }}>The certificate {grows.cert.name} already covers exactly these names, so it is used again and not requested twice.</div>
+        )}
+        {dropped.length > 0 && (
+          <div className="alert">{dropped.join(", ")} won't be covered any more. A site that still uses that name shows visitors a security warning.</div>
+        )}
         {suggest.length > 0 && (
           <div className="chips">
             <span className="faint">nginx sites without HTTPS:</span>
@@ -216,6 +231,16 @@ export function CertbotView({ s }: { s: SessionState }) {
   }, [fresh]);
   const [sel, setSel] = useKept<string | null>(`${s.info.id}:certbot:sel`, null);
   const [issuing, setIssuing] = useState<string[] | null>(null);
+  const [renaming, setRenaming] = useState<Certificate | null>(null);
+  // Which sites use a certificate; null when nginx isn't there or can't be read.
+  const [sites, setSites] = useState<NginxSite[] | null>(null);
+  const hasNginx = !!s.tools?.some((t) => t.id === "nginx" && t.onHost);
+  useEffect(() => {
+    if (!hasNginx || !fresh || fresh.busy) return;
+    let gone = false;
+    api.nginxConfig(sid).then((cfg) => !gone && setSites(cfg.sites), () => {});
+    return () => { gone = true; };
+  }, [sid, fresh, hasNginx]);
   const [output, setOutput] = useState<{ title: string; out: ExecOutput } | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -258,6 +283,36 @@ export function CertbotView({ s }: { s: SessionState }) {
     }
   }
 
+  async function connect(c: Certificate, names: string[]) {
+    const ok = await confirm({ title: `Turn on HTTPS for ${names.join(", ")}?`, body: "certbot adds the certificate to these sites in nginx and sends visitors from http:// to https://. It tests nginx, and puts the files back if something is wrong.", confirmLabel: "Turn on HTTPS" });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      const out = await runJob((p) => api.certbotInstall(sid, c.name, true, p), { key: `certbot:${sid}`, title: `HTTPS for ${names[0]}`, sid, done: (o) => (o.exitCode === 0 ? `https://${names[0]} is on` : { failed: "nginx wasn't changed" }) });
+      if (out.exitCode === 0) useStore.setState((x) => ({ websiteRev: x.websiteRev + 1 }));
+      show(out, out.exitCode === 0 ? `https://${names[0]} is on` : "nginx wasn't changed");
+    } catch (e) {
+      // The job reports the error.
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function fixRenewal() {
+    setBusy(true);
+    const { toast } = useStore.getState();
+    try {
+      const out = await api.certbotFixRenewal(sid);
+      if (out.exitCode === 0) toast({ kind: "success", title: "Renewal repaired", body: "Test renewal tells you whether Let's Encrypt can reach the names." });
+      else setOutput({ title: "Couldn't repair the renewal", out });
+      reload();
+    } catch (e) {
+      toast({ kind: "error", title: "Couldn't repair the renewal", body: asApiError(e).message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function remove(c: Certificate) {
     const ok = await confirm({ title: `Delete the certificate for ${c.name}?`, body: "The certificate and its private key are removed from this server. Sites using it stop working over HTTPS.", confirmLabel: "Delete certificate", danger: true, requireText: c.name });
     if (!ok) return;
@@ -278,12 +333,15 @@ export function CertbotView({ s }: { s: SessionState }) {
   const ar = st?.autoRenew;
   const job = useRunningJob(`certbot:${sid}`);
   const working = busy || !!job;
+  const waits = cur && sites && st?.plugins.includes("nginx") ? waiting(cur, sites) : [];
+  const problem = cur && renewalProblem(cur, sites);
   return (
     <div className="view">
       <div className="toolbar">
         {st && (ar ? (ar.active
           ? <span className="badge ok" title={ar.via}>Renews automatically{ar.nextRun ? ` · next check ${ar.nextRun}` : ""}</span>
-          : <span className="badge bad" title={ar.via}>Automatic renewal is off ({ar.via})</span>)
+          : <><span className="badge bad" title={ar.via}>Automatic renewal is off ({ar.via})</span>
+              {!ar.via.startsWith("/") && <button className="btn" disabled={working} onClick={() => void fixRenewal()}>Turn on</button>}</>)
           : <span className="badge bad">No automatic renewal set up</span>)}
         {st?.version && <span className="faint">certbot {st.version}</span>}
         <span className="spacer" />
@@ -306,14 +364,14 @@ export function CertbotView({ s }: { s: SessionState }) {
         <div className="split">
           <div className="scroll">
             <table className="table">
-              <thead><tr><th>Domains</th><th>Expires</th><th>Status</th><th>Key</th></tr></thead>
+              <thead><tr><th>Domains</th><th className="wide-only">Expires</th><th>Status</th><th className="wide-only">Key</th></tr></thead>
               <tbody>
                 {sorted.map((c) => (
                   <tr key={c.name} className={`click ${cur?.name === c.name ? "sel" : ""}`} onClick={() => setSel(c.name)}>
-                    <td className="mono"><div className="cell-clip" style={{ maxWidth: 300 }} title={c.domains.join(" ")}>{c.domains.join(", ")}</div></td>
-                    <td className="muted nowrap">{c.expires ? new Date(c.expires).toLocaleDateString() : "—"}</td>
-                    <td><DaysLeft c={c} /></td>
-                    <td className="faint">{c.keyType ?? "—"}</td>
+                    <td className="mono fills"><div className="cell-clip" style={{ maxWidth: 300 }} title={c.domains.join(" ")}>{c.domains.join(", ")}</div></td>
+                    <td className="muted nowrap wide-only">{c.expires ? new Date(c.expires).toLocaleDateString() : "—"}</td>
+                    <td className="nowrap"><DaysLeft c={c} />{sites && waiting(c, sites).length > 0 ? <> <span className="badge warn">Not connected</span></> : renewalProblem(c, sites) ? <> <span className="badge warn">Renewal needs care</span></> : null}</td>
+                    <td className="faint wide-only">{c.keyType ?? "—"}</td>
                   </tr>
                 ))}
               </tbody>
@@ -327,11 +385,29 @@ export function CertbotView({ s }: { s: SessionState }) {
                 <div className="actions">
                   <button className="btn" disabled={working} onClick={() => renew(cur.name, "dryRun")}><FlaskConical size={13} /> Test renewal</button>
                   <button className="btn" disabled={working} onClick={() => renew(cur.name, "force")}><RotateCw size={13} /> Renew now</button>
+                  <button className="btn" disabled={working} onClick={() => setRenaming(cur)}><PencilLine size={13} /> Add or remove names</button>
                   <button className="btn danger" disabled={working} onClick={() => remove(cur)}><Trash2 size={13} /> Delete</button>
                 </div>
+                {waits.length > 0 && (
+                  <div className="alert cert-note cert-gap">
+                    <span>nginx serves {waits.join(", ")} without HTTPS, although this certificate covers it.</span>
+                    <button className="btn primary" disabled={working} onClick={() => void connect(cur, waits)}>Connect to nginx</button>
+                  </div>
+                )}
+                {problem === "noReload" && (
+                  <div className="alert cert-note cert-gap">
+                    <span>It renews, but nothing tells the web server. Visitors would keep getting the old certificate until it expires.</span>
+                    <button className="btn primary" disabled={working} onClick={() => void fixRenewal()}>Reload after renewals</button>
+                  </div>
+                )}
+                {problem === "manual" && (
+                  <div className="alert cert-gap">It was requested by hand, so it can't renew by itself. Use "Add or remove names" to request it again with the same names in a way that can.</div>
+                )}
+                <LiveCheck key={cur.name} c={cur} className="cert-gap" />
                 <dl className="kv">
                   <dt>Covers</dt><dd className="mono">{cur.domains.join("\n")}</dd>
                   <dt>Expires</dt><dd>{cur.expires ? new Date(cur.expires).toLocaleString() : "—"}</dd>
+                  {sites && <><dt>Used by</dt><dd className="mono">{[...new Set(sites.filter((x) => usesCert(cur, x)).map((x) => x.file))].join("\n") || "—"}</dd></>}
                   <dt>Key type</dt><dd>{cur.keyType ?? "—"}</dd>
                   <dt>Certificate</dt><dd className="mono">{cur.certificatePath ?? "—"}</dd>
                   <dt>Private key</dt><dd className="mono">{cur.privateKeyPath ?? "—"}</dd>
@@ -343,6 +419,7 @@ export function CertbotView({ s }: { s: SessionState }) {
         </div>
       )}
       {issuing && st && <IssueDialog s={s} status={st} initialDomains={issuing} onClose={() => setIssuing(null)} onDone={show} />}
+      {renaming && st && <IssueDialog s={s} status={st} initialDomains={renaming.domains} change={renaming} onClose={() => setRenaming(null)} onDone={show} />}
       {output && (
         <Modal title={output.title} wide onClose={() => setOutput(null)} footer={<button className="btn primary" onClick={() => setOutput(null)}>Close</button>}>
           <pre className="output" style={{ maxHeight: 420 }}>{[output.out.stdout, output.out.stderr].filter((x) => x.trim()).join("\n") || "certbot printed nothing."}</pre>

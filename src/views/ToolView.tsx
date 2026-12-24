@@ -94,7 +94,7 @@ export function ToolView({ s, toolId }: { s: SessionState; toolId: string }) {
               {tool.paths.map((x) => (
                 <tr key={x.path} className="click" onClick={() => (x.isDir ? showFolder(sid, x.path) : openFile(sid, x.path))} title={x.isDir ? "Show in Files" : "Open in the editor"}>
                   <td style={{ width: 24 }}>{x.isDir ? <Folder size={14} color="var(--amber)" /> : <FileText size={14} className="faint" />}</td>
-                  <td className="mono">{x.path}</td>
+                  <td className="mono fills">{x.path}</td>
                   <td className="faint num">{x.isDir ? "Folder" : "File"}</td>
                 </tr>
               ))}

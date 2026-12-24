@@ -180,14 +180,14 @@ export function RecordingsView() {
           )}
           {list && list.length > 0 && (
             <table className="table">
-              <thead><tr><th>Terminal</th><th>Started</th><th className="num">Length</th><th className="num">Size</th><th /></tr></thead>
+              <thead><tr><th>Terminal</th><th>Started</th><th className="num wide-only">Length</th><th className="num wide-only">Size</th><th /></tr></thead>
               <tbody>
                 {list.map((r) => (
                   <tr key={r.name} className={`click ${sel === r.name ? "sel" : ""}`} onClick={() => setSel(r.name)}>
-                    <td className="mono"><div className="cell-clip" style={{ maxWidth: 340 }} title={r.title}>{r.title}</div></td>
+                    <td className="mono fills"><div className="cell-clip" style={{ maxWidth: 340 }} title={r.title}>{r.title}</div></td>
                     <td className="muted nowrap">{new Date(r.started * 1000).toLocaleString()}</td>
-                    <td className="num">{duration(r.seconds)}</td>
-                    <td className="num faint nowrap">{bytes(r.bytes)}</td>
+                    <td className="num wide-only">{duration(r.seconds)}</td>
+                    <td className="num faint nowrap wide-only">{bytes(r.bytes)}</td>
                     <td className="nowrap" style={{ textAlign: "right" }}>
                       <button className="icon-btn" aria-label="Save as .cast" onClick={(e) => { e.stopPropagation(); void save(r); }}><Download size={14} /></button>
                       <button className="icon-btn" aria-label="Delete recording" onClick={(e) => { e.stopPropagation(); void remove(r); }}><Trash2 size={14} /></button>

@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 
 pub const WATCH_PY: &str = include_str!("watch/orbital_watch.py");
 /// Kept equal to `VERSION` in the script.
-pub const VERSION: &str = "1.5.2";
+pub const VERSION: &str = "1.6.0";
 /// Minutes between checks that can be chosen.
 pub const INTERVALS: [u32; 5] = [1, 2, 5, 10, 15];
 
@@ -53,6 +53,9 @@ pub struct WatchChecks {
     /// A web server answering many requests with server errors.
     #[serde(default = "on")]
     pub weberrors: bool,
+    /// Cron jobs that failed (watchers before 1.6.0 lack it: on).
+    #[serde(default = "on")]
+    pub cron: bool,
 }
 
 fn on() -> bool {
@@ -73,6 +76,7 @@ impl Default for WatchChecks {
             configs: true,
             logins: true,
             weberrors: true,
+            cron: true,
         }
     }
 }
@@ -135,6 +139,7 @@ pub fn validate(s: &WatchSetup) -> Result<()> {
         c.configs,
         c.logins,
         c.weberrors,
+        c.cron,
     ]
     .iter()
     .any(|x| *x)
@@ -249,6 +254,7 @@ pub fn check_key(key: &str) -> Result<&str> {
         "config",
         "smart",
         "weberrors",
+        "cron",
     ];
     let ok =
         kinds.contains(&kind) && rest.chars().count() <= 200 && !rest.chars().any(char::is_control) && (k.contains(':') != rest.is_empty());
@@ -396,6 +402,10 @@ pub const REMOVE: &str = r#"if [ -d /run/systemd/system ]; then
   systemctl daemon-reload || true
   systemctl reset-failed orbital-watch.service >/dev/null 2>&1 || true
 fi
+if grep -q '^# Orbital: also log the jobs that failed' /etc/default/cron 2>/dev/null; then
+  sed -i '/^# Orbital: also log the jobs that failed/,+1d' /etc/default/cron
+  systemctl restart cron.service || true
+fi
 rm -f /etc/cron.d/orbital-watch
 rm -rf /opt/orbital-watch /etc/orbital-watch /var/lib/orbital-watch /run/orbital-watch /var/log/orbital-watch.log
 echo removed
@@ -475,6 +485,9 @@ pub struct WatchStatus {
     /// Time of the daily summary ("HH:MM", server time).
     pub daily: Option<String>,
     pub config_error: Option<String>,
+    /// Whether the server's cron records failed jobs: `on`, `off` (it can) or
+    /// `none` (watchers before 1.6.0 don't say).
+    pub cron_log: Option<String>,
     pub delivery: Delivery,
     /// Messages waiting to be sent.
     pub outbox: u32,
@@ -529,6 +542,7 @@ pub fn parse_status(out: &str) -> WatchStatus {
             st.chat_id = s("chatId").filter(|c| !c.is_empty());
             st.config_error = s("configError");
             st.daily = s("daily");
+            st.cron_log = s("cronLog");
             st.ignore = v
                 .get("ignore")
                 .and_then(|x| x.as_array())
@@ -782,6 +796,7 @@ mod tests {
             configs: false,
             logins: false,
             weberrors: false,
+            cron: false,
         };
         assert!(validate(&s).is_err());
     }
@@ -894,7 +909,7 @@ mod tests {
 @@scheduler systemd
 @@active active
 @@result success
-@@json {"version": "1.5.2", "chatId": "-100123", "interval": 5, "server": "web-1", "channel": "My phone", "channelId": "c1", "checks": {"disk": true, "memory": true, "load": false, "services": true, "containers": true, "restart": true, "certificates": true}, "thresholds": {"diskWarn": 85, "diskBad": 95, "memWarn": 90, "memBad": 95, "loadWarn": 1.2, "loadBad": 2.0}, "ignore": ["cert:old.example.com"], "daily": "09:00", "delivery": {"state": "stopped", "reason": "blocked", "words": "the bot was blocked in Telegram", "since": 1800000000.0}, "outbox": 0, "held": 0, "dropped": 2, "lastRun": 1800000100.0, "lastSent": null, "checkErrors": {"container": "docker: Cannot connect to the Docker daemon"}, "problems": [{"key": "disk:/", "level": "bad", "text": "Disk / is 97% full", "alerted": true}], "now": 1800000130.0}
+@@json {"version": "1.6.0", "chatId": "-100123", "interval": 5, "server": "web-1", "channel": "My phone", "channelId": "c1", "checks": {"disk": true, "memory": true, "load": false, "services": true, "containers": true, "restart": true, "certificates": true}, "thresholds": {"diskWarn": 85, "diskBad": 95, "memWarn": 90, "memBad": 95, "loadWarn": 1.2, "loadBad": 2.0}, "ignore": ["cert:old.example.com"], "daily": "09:00", "delivery": {"state": "stopped", "reason": "blocked", "words": "the bot was blocked in Telegram", "since": 1800000000.0}, "outbox": 0, "held": 0, "dropped": 2, "lastRun": 1800000100.0, "lastSent": null, "checkErrors": {"container": "docker: Cannot connect to the Docker daemon"}, "problems": [{"key": "disk:/", "level": "bad", "text": "Disk / is 97% full", "alerted": true}], "now": 1800000130.0}
 @@log {"time": "2026-12-02T10:00:00", "event": "stopped", "reason": "blocked"}
 "#;
         let st = parse_status(out);

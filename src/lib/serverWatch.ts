@@ -173,7 +173,7 @@ export function channelsToSkip(channelId: string | undefined, chatId: string | u
 export function keyLabel(key: string): string {
   const [kind, ...rest] = key.split(":");
   const what = rest.join(":");
-  const names: Record<string, string> = { disk: "Disk", inode: "Files on", memory: "Memory", load: "Load", service: "Service", stopped: "Not running:", firewall: "Firewall", container: "Container", cert: "Certificate", backup: "Backup", config: "Config of", smart: "Disk health", weberrors: "Web server errors:" };
+  const names: Record<string, string> = { disk: "Disk", inode: "Files on", memory: "Memory", load: "Load", service: "Service", stopped: "Not running:", firewall: "Firewall", container: "Container", cert: "Certificate", backup: "Backup", config: "Config of", smart: "Disk health", weberrors: "Web server errors:", cron: "Cron job of" };
   return `${names[kind] ?? kind}${what ? ` ${what.replace(/\.service$/, "")}` : ""}`;
 }
 

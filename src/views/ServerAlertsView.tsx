@@ -6,6 +6,7 @@ import { ChannelDialog } from "../components/NotifyChannels";
 import { confirm } from "../components/ui";
 import { api, asApiError, NotifyChannel, WatchChecks, WatchSetup, WatchStatus, WatchThresholds } from "../lib/api";
 import { runJob, useRunningJob } from "../lib/jobs";
+import { recordCronFailures } from "../lib/cronFailures";
 import { useRemote } from "../lib/remote";
 import { deliveryView, keyLabel, useWatched, watchActivity, watchedChannel } from "../lib/serverWatch";
 import { useWatcherUpdates } from "../lib/watcherUpdates";
@@ -25,9 +26,10 @@ const CHECKS: { id: keyof WatchChecks; label: string; hint: string }[] = [
   { id: "configs", label: "Web server configs with errors", hint: "nginx, Apache, HAProxy: the next reload would fail" },
   { id: "logins", label: "Sign-ins from new addresses", hint: "SSH sign-in from an address this server hasn't seen before" },
   { id: "weberrors", label: "Web server errors", hint: "a fifth or more of recent requests answered with a 5xx error" },
+  { id: "cron", label: "Cron jobs that failed", hint: "with the exit code; cron is asked to record them (Debian and Ubuntu)" },
 ];
 
-const ALL_ON: WatchChecks = { disk: true, memory: true, load: true, services: true, containers: true, restart: true, certificates: true, backups: true, configs: true, logins: true, weberrors: true };
+const ALL_ON: WatchChecks = { disk: true, memory: true, load: true, services: true, containers: true, restart: true, certificates: true, backups: true, configs: true, logins: true, weberrors: true, cron: true };
 
 const clean = (e: unknown) => asApiError(e).message.replace(/^Invalid input: /, "");
 
@@ -316,6 +318,13 @@ function Installed({ s, st, reload, onEdit }: { s: SessionState; st: WatchStatus
         </select>
         <span className="faint">"All fine" or what's open, with disks, memory and load, once a day (server time). If it stops arriving, the server or the watcher is down.</span>
       </div>
+
+      {st.checks?.cron && (st.cronLog === "off" || st.cronLog === "none") && (
+        <div className="notice notice-act">
+          <span>{st.cronLog === "off" ? "Failed cron jobs aren't noticed yet: this server's cron has to be asked to record them." : "Failed cron jobs can't be noticed here: only Debian's and Ubuntu's cron records them. Systemd timers are watched on every server."}</span>
+          {st.cronLog === "off" && <button className="btn" disabled={!!job} onClick={async () => { if (await recordCronFailures(sid)) reload(); }}>Record failed jobs…</button>}
+        </div>
+      )}
 
       {st.checkErrors.length > 0 && (
         <div className="notice">Couldn't check: {st.checkErrors.map(([k, e]) => `${k} (${e})`).join("; ")}. The rest is still watched.</div>

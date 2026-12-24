@@ -129,6 +129,8 @@ export interface JobOptions<T> {
   sid?: string;
   /** How it went, in words ("example.com renewed"), or `{ failed }` when the result means it didn't work. */
   done?: (r: T) => string | { failed: string };
+  /** More about the result, for the notification when it worked. */
+  detail?: (r: T) => string | undefined;
   /**
    * While the user is still looking at it, the view shows the result itself
    * (an output panel), so the job says nothing. `false`: a toast either way.
@@ -172,7 +174,7 @@ export async function runJob<T>(run: (onProgress: OnProgress) => Promise<T>, opt
     const d = opts.done?.(r);
     const failed = typeof d === "object" ? d.failed : undefined;
     update(id, () => ({ status: failed ? "failed" : "done", ended: Date.now(), outcome: failed ?? (typeof d === "string" ? d : "Done") }));
-    finished(id, opts.quietHere !== false);
+    finished(id, opts.quietHere !== false, failed ? undefined : opts.detail?.(r));
     return r;
   } catch (e) {
     const err = asApiError(e);
@@ -188,13 +190,13 @@ export async function runJob<T>(run: (onProgress: OnProgress) => Promise<T>, opt
 const isHere = (j: Job) => sameLoc(currentLoc(), j.loc) && document.visibilityState === "visible" && document.hasFocus();
 
 /** Tell the user how a job ended: a toast (with "Show" when they're elsewhere), and the system when Orbital is in the background. */
-function finished(id: string, quietHere: boolean) {
+function finished(id: string, quietHere: boolean, detail?: string) {
   const j = useJobs.getState().jobs.find((x) => x.id === id);
   if (!j) return;
   const here = isHere(j);
   const ok = j.status === "done";
   const title = ok ? j.outcome && j.outcome !== "Done" ? j.outcome : `${j.title}: done` : `${j.title}: failed`;
-  const body = [j.server, ok ? undefined : j.outcome].filter(Boolean).join(" · ") || undefined;
+  const body = [detail, [j.server, ok ? undefined : j.outcome].filter(Boolean).join(" · ")].filter(Boolean).join("\n") || undefined;
   if (!(here && quietHere)) {
     const away = !sameLoc(currentLoc(), j.loc) && reachable(j.loc);
     useStore.getState().toast({ kind: ok ? "success" : "error", title, body, action: away ? { label: "Show", run: () => goTo(j.loc) } : undefined });

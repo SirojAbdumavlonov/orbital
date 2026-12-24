@@ -146,7 +146,7 @@ export function Fail2banView({ s }: { s: SessionState }) {
         <div className="split">
           <div className="scroll">
             <table className="table">
-              <thead><tr><th>Jail</th><th className="num">Banned now</th><th className="num">Bans in total</th><th className="num">Failures now</th><th>Watching</th></tr></thead>
+              <thead><tr><th>Jail</th><th className="num">Banned now</th><th className="num">Bans in total</th><th className="num">Failures now</th><th className="wide-only">Watching</th></tr></thead>
               <Rows>
                 {st.jails.map((j) => (
                   <tr key={j.name} className={`click ${jail?.name === j.name ? "sel" : ""}`} onClick={() => setSel(j.name)}>
@@ -154,7 +154,7 @@ export function Fail2banView({ s }: { s: SessionState }) {
                     <td className="num">{j.currentlyBanned > 0 ? <span className="badge bad">{j.currentlyBanned}</span> : 0}</td>
                     <td className="num muted">{j.totalBanned}</td>
                     <td className="num muted">{j.currentlyFailed}</td>
-                    <td className="mono faint"><div className="cell-clip" style={{ maxWidth: 260 }} title={j.watching.join(" ")}>{j.watching.join(" ") || "—"}</div></td>
+                    <td className="mono faint wide-only"><div className="cell-clip" style={{ maxWidth: 260 }} title={j.watching.join(" ")}>{j.watching.join(" ") || "—"}</div></td>
                   </tr>
                 ))}
               </Rows>
@@ -163,13 +163,13 @@ export function Fail2banView({ s }: { s: SessionState }) {
             <div className="section-title">Banned now{banned ? ` · ${banned}` : ""}</div>
             {banned === 0 ? <p className="faint" style={{ margin: "0 16px", fontSize: 12.5 }}>Nobody is banned right now.</p> : (
               <table className="table">
-                <thead><tr><th>Address</th><th>Jail</th><th /></tr></thead>
+                <thead><tr><th>Address</th><th className="wide-only">Jail</th><th /></tr></thead>
                 <Rows>
                   {st.jails.flatMap((j) => j.banned.map((ip) => (
                     <tr key={`${j.name}:${ip}`}>
                       <td className="mono">{ip}{ip === st.clientIp && <span className="badge amber" style={{ marginLeft: 6 }}>you</span>}</td>
-                      <td className="mono faint">{j.name}</td>
-                      <td style={{ textAlign: "right" }} className="nowrap">{blockBtn(ip)} <button className="btn" disabled={busy} onClick={() => unban(ip, j.name)}>Unban</button></td>
+                      <td className="mono faint wide-only">{j.name}</td>
+                      <td style={{ textAlign: "right" }}>{blockBtn(ip)} <button className="btn" disabled={busy} onClick={() => unban(ip, j.name)}>Unban</button></td>
                     </tr>
                   )))}
                 </Rows>
@@ -217,7 +217,7 @@ export function Fail2banView({ s }: { s: SessionState }) {
                     {jail.banned.map((ip) => (
                       <tr key={ip}>
                         <td className="mono">{ip}{ip === st.clientIp && <span className="badge amber" style={{ marginLeft: 6 }}>you</span>}</td>
-                        <td style={{ textAlign: "right" }} className="nowrap">{blockBtn(ip)} <button className="btn" disabled={busy} onClick={() => unban(ip, jail.name)}>Unban</button></td>
+                        <td style={{ textAlign: "right" }}>{blockBtn(ip)} <button className="btn" disabled={busy} onClick={() => unban(ip, jail.name)}>Unban</button></td>
                       </tr>
                     ))}
                   </Rows></table>

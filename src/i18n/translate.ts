@@ -125,6 +125,8 @@ const PASSED_ON = ["placeholder", "aria-label"];
 export function translateProps(type: unknown, props: Record<string, unknown> | null): Record<string, unknown> | null {
   if (!state.exact || !props) return props;
   if (type === "code" || type === "pre" || type === "textarea" || type === "style" || type === "script") return props;
+  // What the user wrote themselves (a note): never translated.
+  if (props.translate === "no") return props;
   // Paths, commands and server data are shown in the code font: leave them.
   if (typeof props.className === "string" && /(^|\s)mono(\s|$)/.test(props.className) && typeof type === "string") return props;
   let out: Record<string, unknown> | null = null;

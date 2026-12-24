@@ -9,11 +9,13 @@ export function setNotConnectedHandler(f: (sessionId: string) => void) {
 }
 
 /**
- * Reconnects a server quietly (the store's `reconnect` with `quiet`): the new
- * session id, or null when it can't (no network, a password nobody saved, …).
+ * Reconnects a server quietly (the store's `quietReconnect`): the new session id, or null
+ * when it can't (no network, a password nobody saved, …) or shouldn't (not on screen).
+ * `involved`: every server the call is about.
  */
-let reconnector: ((sessionId: string) => Promise<string | null>) | null = null;
-export function setReconnector(f: (sessionId: string) => Promise<string | null>) {
+type Reconnector = (sessionId: string, involved: string[]) => Promise<string | null>;
+let reconnector: Reconnector | null = null;
+export function setReconnector(f: Reconnector) {
   reconnector = f;
 }
 
@@ -58,7 +60,7 @@ const isNotConnected = (e: unknown) => !!e && typeof e === "object" && (e as { k
 
 /**
  * Every backend call. When it finds its server's connection gone, Orbital
- * reconnects in the background (a few tries) and makes the call once more on
+ * reconnects quietly if that server is on screen and makes the call once more on
  * the new connection, so a dropped connection goes unnoticed. Only when that
  * fails is the server marked as disconnected (its header offers Reconnect).
  */
@@ -89,7 +91,7 @@ async function invokeReconnecting<T>(cmd: string, args?: Record<string, unknown>
     }
     let job = reconnecting.get(sid);
     if (!job) {
-      job = reconnector(sid).finally(() => reconnecting.delete(sid));
+      job = reconnector(sid, SESSION_ARGS.map((k) => args[k]).filter((x): x is string => typeof x === "string")).finally(() => reconnecting.delete(sid));
       reconnecting.set(sid, job);
     }
     const fresh = await job.catch(() => null);
@@ -801,6 +803,8 @@ export interface CronJob {
   description: string;
   nextRuns: string[];
   lastRun: string | null;
+  /** How that run failed ("exit 3", "signal 9"); only known when cron records it. */
+  lastFailed: string | null;
   raw: string;
 }
 
@@ -811,6 +815,8 @@ export interface CronReport {
   serverNow: string | null;
   timezone: string | null;
   complete: boolean;
+  /** Whether cron records which jobs failed: it does, it can but isn't asked to, or it can't. */
+  failures: "on" | "off" | "none";
 }
 
 export type CronChange =
@@ -1210,6 +1216,10 @@ export interface Certificate {
   certificatePath: string | null;
   privateKeyPath: string | null;
   status: string;
+  /** How a renewal proves the names: nginx, webroot, dns-cloudflare, manual, … */
+  authenticator?: string | null;
+  /** Something reloads the web server after a renewal. */
+  reloads?: boolean;
 }
 
 export interface CertbotStatus {
@@ -1233,6 +1243,8 @@ export interface DnsIssueRequest {
   provider: DnsProvider;
   staging: boolean;
   agreeTos: boolean;
+  /** Change this certificate to exactly these names. */
+  certName?: string | null;
 }
 
 export type CertMethod = "nginx" | "apache" | "webroot" | "standalone";
@@ -1245,6 +1257,8 @@ export interface IssueRequest {
   redirect: boolean;
   staging: boolean;
   agreeTos: boolean;
+  /** Change this certificate to exactly these names. */
+  certName?: string | null;
 }
 
 export type RenewMode = "dryRun" | "renew" | "force";
@@ -1365,7 +1379,7 @@ export interface UpdatesReport {
 
 // ---------- Server alerts (a watcher on the server sends Telegram alerts itself) ----------
 
-export interface WatchChecks { disk: boolean; memory: boolean; load: boolean; services: boolean; containers: boolean; restart: boolean; certificates: boolean; backups: boolean; configs: boolean; logins: boolean; weberrors: boolean }
+export interface WatchChecks { disk: boolean; memory: boolean; load: boolean; services: boolean; containers: boolean; restart: boolean; certificates: boolean; backups: boolean; configs: boolean; logins: boolean; weberrors: boolean; cron: boolean }
 /** What updating a server's watcher after an Orbital update did (`note` is the Activity log line). */
 export interface WatchAutoUpdate { installed: boolean; updated: boolean; from: string | null; to: string; note: string | null; error: string | null }
 export interface WatchThresholds { diskWarn: number; diskBad: number; memWarn: number; memBad: number; loadWarn: number; loadBad: number }
@@ -1406,6 +1420,8 @@ export interface WatchStatus {
   /** Time of the daily summary ("HH:MM", server time), or null. */
   daily: string | null;
   configError: string | null;
+  /** Whether the server's cron records failed jobs (watchers before 1.6.0 don't say). */
+  cronLog?: string | null;
   delivery: WatchDelivery;
   outbox: number;
   held: number;
@@ -1830,6 +1846,11 @@ export const api = {
     invoke<ExecOutput>("certbot_issue_dns", { sessionId, request, token, progress: progressChannel(onProgress) }),
   certbotRenew: (sessionId: string, name: string | null, mode: RenewMode, onProgress?: OnProgress) =>
     invoke<ExecOutput>("certbot_renew", { sessionId, name, mode, progress: progressChannel(onProgress) }),
+  /** Turn HTTPS on in the nginx sites this certificate covers and that don't have it. */
+  certbotInstall: (sessionId: string, name: string, redirect: boolean, onProgress?: OnProgress) =>
+    invoke<ExecOutput>("certbot_install", { sessionId, name, redirect, progress: progressChannel(onProgress) }),
+  /** Reload the web server after renewals, and turn certbot's timer on. */
+  certbotFixRenewal: (sessionId: string) => invoke<ExecOutput>("certbot_fix_renewal", { sessionId }),
   certbotDelete: (sessionId: string, name: string, force = false, onProgress?: OnProgress) =>
     invoke<ExecOutput>("certbot_delete", { sessionId, name, force, progress: progressChannel(onProgress) }),
 
@@ -1860,6 +1881,7 @@ export const api = {
   cronReport: (sessionId: string) => invoke<CronReport>("cron_report", { sessionId }),
   /** Changes a user's crontab through `crontab -u USER -`; the change names the line it replaces. */
   cronChange: (sessionId: string, user: string, change: CronChange) => invoke<CronReport>("cron_change", { sessionId, user, change }),
+  cronRecordFailures: (sessionId: string) => invoke<CronReport>("cron_record_failures", { sessionId }),
   cronRun: (sessionId: string, user: string, command: string) => invoke<ExecOutput>("cron_run", { sessionId, user, command }),
   cronPreview: (schedule: string, serverNow: string) => invoke<CronPreview>("cron_preview", { schedule, serverNow }),
   diskUsage: (sessionId: string, path: string) => invoke<DiskUsage>("disk_usage", { sessionId, path }),

@@ -31,7 +31,7 @@ import logo from "../assets/logo.svg";
 import { useOfferSshImport } from "../lib/sshImportable";
 import logoLight from "../assets/logo-light.svg";
 import { WhatsNewCard } from "./WhatsNew";
-import { HomeSummary } from "./HomeSummary";
+import { HomeCardsButton, HomeSummary } from "./HomeSummary";
 import { AutoConnectHint } from "./AutoConnectHint";
 import { GettingStarted } from "./GettingStarted";
 
@@ -108,7 +108,7 @@ function Overview() {
         )}
         <button className="btn ghost" title="What each server costs a month, and which ones you hardly use" onClick={() => setCosts(true)}><Wallet size={13} /> Costs…</button>
         <button className="btn ghost" title="All servers in one table, to save as CSV or Markdown" onClick={() => setReport(true)}><FileText size={13} /> Report…</button>
-        <RangePicker />
+        <span className="overview-range"><RangePicker /><HomeCardsButton /></span>
       </div>
       <TagFilter />
       <HomeSummary list={list} live={live} />

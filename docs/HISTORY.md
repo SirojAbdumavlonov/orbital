@@ -3,6 +3,18 @@
 What each release was checked with, and what was not verified at the time.
 Old entries are records, not the current state.
 
+## Status (failed cron jobs, what runs after a container restart; 3.15.0, 2026-12-24)
+- 536 vitest tests, typecheck, build (0.94 MB at startup), the watcher's selftest on Python 3.6 and current. Live on Ubuntu 24.04 (`failed_cron_jobs_are_noticed`): a failing and a working job, recording switched on through the engine, one alert, the line taken out with the watcher. The restart report was checked against `docker inspect` of a real container that runs and one that exits. Demo-checked in English, Russian and the light theme.
+- **Not verified**: a real Telegram message about a cron job; a real container with a slow health check.
+
+## Status (tabs that fit, one notification, simpler sidebar, Home cards, columns beside a panel; unreleased, 2026-12-24)
+- 531 vitest tests, typecheck, build (0.94 MB at startup). Demo-checked at 800, 1024 and 1440 px: nothing cut off in nine lists with the panel open or closed, the tab menu, dragging a tab and a card, hiding a card, the bell, More; also in the light theme, with the folded sidebar and in Russian.
+- **Not yet verified**: not tried in the installed app (WKWebView), on Windows or on Linux, nor with the keyboard and a screen reader. Uzbek texts weren't looked at on screen.
+
+## Status (automatic reconnect, certificate names, connecting, renewal repair; unreleased, 2026-12-24)
+- Rust unit, parser and vitest suites, Clippy, build. All 89 live SSH tests passed on Ubuntu 24.04 (the firewalld and Mosh ones skip there and weren't run on their own servers), the certificate ones with certbot 2.9.0 and a stand-in for Let's Encrypt. Demo-checked: both states in the list, connecting, repairing, adding and removing names, the visitors check (also at the end of New website), reconnect with the window hidden and selected.
+- **Not yet verified**: no real certificate was extended or replaced through Orbital (that needs a public domain); Apache wasn't tried; reconnect wasn't tried on a connection that really dropped.
+
 ## Status (transfers, wildcard certificates, firewalld, own model, security keys, tmux windows, Mosh, motion; 3.14.0, 2026-12-23)
 - Rust, mock-server and vitest suites, Clippy on both crates, build. All 88 live SSH tests passed on the Mac: Ubuntu, Rocky Linux 9 for firewalld (`it-docker.sh rocky`) and `mosh-server` (`it-docker.sh mosh`), Mosh also with 20% of packets lost.
 - Demo-checked: the tmux and Mosh menu, firewalld, wildcard certificate form, own model setup, new key on a security key and the touch note, closing menus, messages coming and going.

@@ -1,5 +1,5 @@
 import { PaneClose } from "../components/PaneClose";
-import { CalendarClock, FileText, Folder, Pause, Pencil, Play, Plus, RefreshCw, Search, Trash2, Zap } from "lucide-react";
+import { AlertTriangle, CalendarClock, FileText, Folder, Pause, Pencil, Play, Plus, RefreshCw, Search, Trash2, Zap } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { confirm, DrawerClose, Modal, StateDot, Rows, Skeleton } from "../components/ui";
 import { api, asApiError, CronJob, CronPreview, CronReport, ExecOutput } from "../lib/api";
@@ -7,6 +7,7 @@ import { useRemote } from "../lib/remote";
 import { SessionState, useStore, useStoreKeys } from "../store";
 import { WithServicePane } from "./DatabaseView";
 import { useKept } from "../lib/kept";
+import { failedText, recordCronFailures } from "../lib/cronFailures";
 import { NewTimer } from "../components/NewTimer";
 
 /** "in 3 h", "in 12 min", "tomorrow 03:00" — relative to the server's clock. */
@@ -203,25 +204,32 @@ export function CronView({ s }: { s: SessionState }) {
       {error && <div className="empty"><div><h3>Couldn't read the scheduled jobs</h3><p>{error.message}</p></div></div>}
       {!r && !error && <Skeleton rows={6} />}
       {r && !r.complete && <div className="notice">Only your own crontab is shown: other users' jobs need root. Turn on sudo for this server, then reconnect.</div>}
+      {r?.failures === "off" && r.jobs.length > 0 && (
+        <div className="notice notice-act">
+          <span>Cron on this server doesn't record which jobs failed.</span>
+          <button className="btn" onClick={async () => { const next = await recordCronFailures(sid); if (next) setData(next); }}>Record failed jobs…</button>
+        </div>
+      )}
       {r && (
         <div className="split">
           <div className="scroll">
             <table className="table">
-              <thead><tr><th>When</th><th>Command</th><th>User</th><th className="nowrap">Next run</th><th className="nowrap">Last run</th></tr></thead>
+              <thead><tr><th>When</th><th>Command</th><th className="wide-only">User</th><th className="nowrap wide-only">Next run</th><th className="nowrap widest-only">Last run</th></tr></thead>
               <Rows>
                 {jobs.map((j) => (
                   <tr key={key(j)} className={`click ${sel === key(j) ? "sel" : ""} ${j.paused ? "dim" : ""}`} onClick={() => setSel(key(j))}>
                     <td>
-                      <div style={{ minWidth: 170 }}>{j.paused ? <span className="badge">Paused</span> : <b>{j.description}</b>}</div>
+                      <div className="cron-when">{j.paused ? <span className="badge">Paused</span> : <b>{j.description}</b>}</div>
                       <div className="mono faint" style={{ fontSize: 11.5, whiteSpace: "nowrap" }}>{j.schedule}</div>
+                      {j.lastFailed && !j.paused && <div className="bad-text cron-failed" title={`The last run failed: ${failedText(j.lastFailed)}`}><AlertTriangle size={12} /> Failed</div>}
                     </td>
-                    <td className="mono">
+                    <td className="mono fills">
                       <div className="cell-clip" style={{ maxWidth: 220 }} title={j.command}>{j.command}</div>
-                      {j.note && <div className="faint" style={{ fontSize: 12, fontFamily: "var(--sans)" }}>{j.note}</div>}
+                      {j.note && <div className="faint" translate="no" style={{ fontSize: 12, fontFamily: "var(--sans)" }}>{j.note}</div>}
                     </td>
-                    <td className="mono muted">{j.user}{j.source === "system" && <div className="faint" style={{ fontSize: 11 }}>{j.file?.split("/").pop()}</div>}</td>
-                    <td className="nowrap">{j.nextRuns[0] ? <span title={clock(j.nextRuns[0])}>{when(j.nextRuns[0], r.serverNow)}</span> : <span className="faint">{j.paused ? "—" : j.schedule === "@reboot" ? "at startup" : "—"}</span>}</td>
-                    <td className="nowrap faint">{j.lastRun ? when(j.lastRun.replace(/([+-]\d{2})(\d{2})$/, "$1:$2"), r.serverNow) : "—"}</td>
+                    <td className="mono muted wide-only">{j.user}{j.source === "system" && <div className="faint" style={{ fontSize: 11 }}>{j.file?.split("/").pop()}</div>}</td>
+                    <td className="nowrap wide-only">{j.nextRuns[0] ? <span title={clock(j.nextRuns[0])}>{when(j.nextRuns[0], r.serverNow)}</span> : <span className="faint">{j.paused ? "—" : j.schedule === "@reboot" ? "at startup" : "—"}</span>}</td>
+                    <td className="nowrap faint widest-only">{j.lastRun ? when(j.lastRun.replace(/([+-]\d{2})(\d{2})$/, "$1:$2"), r.serverNow) : "—"}</td>
                   </tr>
                 ))}
               </Rows>
@@ -231,14 +239,14 @@ export function CronView({ s }: { s: SessionState }) {
             {r.timers.length > 0 && <>
               <div className="section-title">Systemd timers <span className="faint">(the newer way services schedule work, e.g. certificate renewal and updates)</span></div>
               <table className="table">
-                <thead><tr><th>Timer</th><th>Schedule</th><th>Next</th><th>Last</th><th /></tr></thead>
+                <thead><tr><th>Timer</th><th className="wide-only">Schedule</th><th>Next</th><th className="wide-only">Last</th><th /></tr></thead>
                 <Rows>
                   {r.timers.map((t) => (
                     <tr key={t.unit}>
-                      <td title={t.description ?? ""}><span className="mono">{t.unit.replace(/\.timer$/, "")}</span></td>
-                      <td className="mono faint nowrap">{t.calendar ?? "—"}</td>
+                      <td className="fills" title={t.description ?? ""}><span className="mono">{t.unit.replace(/\.timer$/, "")}</span></td>
+                      <td className="mono faint nowrap wide-only">{t.calendar ?? "—"}</td>
                       <td className="faint nowrap" title={t.next ?? ""}>{stamp(t.next)}</td>
-                      <td className="faint nowrap" title={t.last ?? ""}>{stamp(t.last)}</td>
+                      <td className="faint nowrap wide-only" title={t.last ?? ""}>{stamp(t.last)}</td>
                       <td style={{ textAlign: "right" }} className="nowrap">
                         <button className="icon-btn" aria-label={`Run ${t.activates} now`} title={`Start ${t.activates} once now`} onClick={() => startTimer(t.unit, t.activates)}><Zap size={14} /></button>
                         <button className="icon-btn" aria-label={`Remove ${t.unit}`} title="Remove (only timers Orbital created)" onClick={() => void removeTimer(t.unit)}><Trash2 size={14} /></button>
@@ -260,7 +268,7 @@ export function CronView({ s }: { s: SessionState }) {
                 ))}
               </Rows></table>
             </>}
-            <p className="footnote">Jobs in users' crontabs are changed through the crontab command, which checks the syntax first. Jobs in /etc/crontab and /etc/cron.d are edited in their file. Paused jobs stay in the crontab, commented out.</p>
+            <p className="footnote">Jobs in users' crontabs are changed through the crontab command, which checks the syntax first. Jobs in /etc/crontab and /etc/cron.d are edited in their file. Paused jobs stay in the crontab, commented out. Server alerts can message you when a job fails.</p>
           </div>
           <aside className="drawer">
             <PaneClose />
@@ -285,11 +293,12 @@ export function CronView({ s }: { s: SessionState }) {
                 </div>
                 <dl className="kv">
                   <dt>Command</dt><dd className="mono">{cur.command}</dd>
-                  {cur.note && <><dt>Note</dt><dd>{cur.note}</dd></>}
+                  {cur.note && <><dt>Note</dt><dd translate="no">{cur.note}</dd></>}
                   <dt>Runs as</dt><dd className="mono">{cur.user}</dd>
                   <dt>Defined in</dt><dd className="mono">{cur.file ? `${cur.file}:${cur.line}` : `${cur.user}'s crontab, line ${cur.line}`}</dd>
                   <dt>Next runs</dt><dd>{cur.nextRuns.length ? cur.nextRuns.map((n) => <div key={n}>{clock(n)} <span className="faint">({when(n, r.serverNow)})</span></div>) : "—"}</dd>
                   <dt>Last run</dt><dd>{cur.lastRun ? clock(cur.lastRun.replace(/([+-]\d{2})(\d{2})$/, "$1:$2")) : <span className="faint">Not in the cron log of the last 3 days</span>}</dd>
+                  {cur.lastRun && r.failures === "on" && <><dt>Result</dt><dd>{cur.lastFailed ? <><span className="bad-text">Failed: {failedText(cur.lastFailed)}</span><div className="faint">Run it now to see what it prints.</div></> : "No failure recorded"}</dd></>}
                   <dt>Status</dt><dd><StateDot state={cur.paused ? "inactive" : "running"} label={cur.paused ? "Paused" : "Scheduled"} /></dd>
                 </dl>
               </>

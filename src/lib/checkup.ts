@@ -106,6 +106,10 @@ export function checkup(x: CheckupInput): Finding[] {
         add({ level: "warn", title: `Certificate ${c.name} expires in ${d} days`, detail: "Certbot normally renews 30 days ahead, so automatic renewal may be failing. Try a renewal test.", go: { label: "Open certificates", tab: "tool:certbot" } });
       }
     }
+    for (const c of x.certs.certificates.filter((c) => c.authenticator === "manual")) {
+      worry = true;
+      add({ level: "warn", title: `Certificate ${c.name} can't renew by itself`, detail: "It was requested by hand. Request it again with the same names in the certificates tab, in a way that can renew.", go: { label: "Open certificates", tab: "tool:certbot" } });
+    }
     if (x.certs.autoRenew && !x.certs.autoRenew.active && x.certs.certificates.length) {
       worry = true;
       add({ level: "warn", title: "Certificates don't renew automatically", detail: `${x.certs.autoRenew.via} is off, so certificates will expire in 90 days.`, go: { label: "Open certificates", tab: "tool:certbot" } });

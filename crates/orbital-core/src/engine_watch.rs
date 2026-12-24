@@ -102,6 +102,11 @@ impl Engine {
         self.system_exec_quiet(&s, "watch.schedule", &target, &w::schedule_script(setup.interval), short)
             .await?
             .check()?;
+        if setup.checks.cron && s.watch_status().await.ok().and_then(|st| st.cron_log).as_deref() == Some("off") {
+            progress::step("Asking cron to record failed jobs …");
+            // The rest is watched even if this doesn't work: the tab says so, and why is in the Activity log.
+            let _ = self.record_cron_failures(&s).await;
+        }
         progress::step("Sending a test message from the server …");
         let test_error = self.watch_test_inner(&s).await.err().map(|e| e.to_string());
         Ok(WatchInstalled {

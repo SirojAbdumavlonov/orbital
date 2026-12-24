@@ -141,14 +141,14 @@ export function ServicesView({ s }: { s: SessionState }) {
       <div className="split">
         <div className="scroll">
           <table className="table">
-            <thead><tr><th>Service</th><th>State</th><th>Boot</th><th>Description</th></tr></thead>
+            <thead><tr><th>Service</th><th>State</th><th>Boot</th><th className="wide-only">Description</th></tr></thead>
             <Rows>
               {shown.map((x) => (
                 <tr key={x.unit} className={`click ${sel === x.unit ? "sel" : ""}`} onClick={() => setSel(x.unit)}>
-                  <td className="mono">{x.unit.replace(".service", "")}</td>
+                  <td className="mono fills">{x.unit.replace(".service", "")}</td>
                   <td><StateDot state={x.active === "active" ? "running" : x.active} label={x.sub} /></td>
                   <td className="faint">{x.unitFileState ?? "—"}</td>
-                  <td className="muted" style={{ maxWidth: 360, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{x.description}</td>
+                  <td className="muted wide-only" style={{ maxWidth: 360, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{x.description}</td>
                 </tr>
               ))}
             </Rows>
