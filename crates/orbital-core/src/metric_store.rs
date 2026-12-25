@@ -207,7 +207,7 @@ pub fn slope(points: &[(i64, f64)]) -> Option<f64> {
         num += (*t as f64 - mx) * (y - my);
         den += (*t as f64 - mx).powi(2);
     }
-    (den > 0.0).then(|| num / den)
+    (den > 0.0).then_some(num / den)
 }
 
 /// Every disk's use over a range, one sample per bucket, with its growth.

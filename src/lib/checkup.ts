@@ -1,4 +1,4 @@
-import type { CertbotStatus, Container, Metrics, SshdReport, SystemInfo } from "./api";
+import type { CertbotStatus, Container, CronReport, Metrics, SshdReport, SystemInfo } from "./api";
 import type { FirewallState } from "./firewall";
 import { bytes } from "./format";
 
@@ -25,6 +25,8 @@ export interface CheckupInput {
   certs: CertbotStatus | null;
   /** Docker containers; null without Docker. */
   containers?: Container[] | null;
+  /** Scheduled jobs; null when they can't be read. */
+  cron?: CronReport | null;
 }
 
 const ORDER: Record<Level, number> = { bad: 0, warn: 1, ok: 2 };
@@ -63,6 +65,12 @@ export function checkup(x: CheckupInput): Finding[] {
     if (m.load[0] > m.cores * 1.5) {
       add({ level: "warn", title: "The CPU is overloaded", detail: `Load ${m.load[0].toFixed(2)} on ${m.cores} cores: more work is waiting than the CPU can do. Monitor shows which programs use it.`, go: monitor });
     }
+  }
+
+  // Scheduled jobs
+  const jobs = x.cron?.jobs.filter((j) => j.lastFailed && !j.paused) ?? [];
+  if (jobs.length) {
+    add({ level: "warn", title: jobs.length === 1 ? "A cron job failed the last time it ran" : `${jobs.length} cron jobs failed the last time they ran`, detail: "Cron shows which, with the exit code. Run it now there to see what it prints.", go: { label: "Open Cron", tab: "tool:cron" } });
   }
 
   // Services, updates, reboot

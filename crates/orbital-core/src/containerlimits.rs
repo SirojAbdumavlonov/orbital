@@ -43,7 +43,7 @@ pub fn read(inspect: &serde_json::Value) -> ContainerLimitsState {
     let memory = hc["Memory"].as_u64().filter(|m| *m > 0).map(|m| m / (1024 * 1024));
     let cpus = hc["NanoCpus"].as_u64().filter(|n| *n > 0).map(|n| n as f64 / 1e9).or_else(|| {
         let (q, p) = (hc["CpuQuota"].as_i64().unwrap_or(0), hc["CpuPeriod"].as_i64().unwrap_or(0));
-        (q > 0 && p > 0).then(|| q as f64 / p as f64)
+        (q > 0 && p > 0).then_some(q as f64 / p as f64)
     });
     let restart = hc["RestartPolicy"]["Name"].as_str().filter(|s| !s.is_empty()).map(String::from);
     let max_retries = hc["RestartPolicy"]["MaximumRetryCount"]

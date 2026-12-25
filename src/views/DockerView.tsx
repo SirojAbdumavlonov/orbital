@@ -1,4 +1,4 @@
-import { restartContainer } from "../lib/containerRestart";
+import { startContainer } from "../lib/afterStart";
 import { DockerPrune } from "../components/DockerPrune";
 import { Why } from "../components/Why";
 import { DockerSecurity } from "./DockerSecurity";
@@ -289,7 +289,7 @@ function ContainersView({ s, modeSwitch }: { s: SessionState; modeSwitch: ReactN
     }
     setBusy(true);
     try {
-      if (action === "restart") await restartContainer(sid, cur.id, cur.names, `container:${sid}`);
+      if (action === "start" || action === "restart") await startContainer(sid, cur.id, cur.names, `container:${sid}`, action, () => { setBusy(false); load(); });
       else await runJob((p) => api.containerAction(sid, cur.id, action, p), {
         key: `container:${sid}`,
         title: `${cur.names}: ${action === "forceRemove" ? "remove" : action}`,

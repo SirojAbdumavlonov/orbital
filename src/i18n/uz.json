@@ -5104,5 +5104,12 @@
  "{0}: restart": "{0}: qayta ishga tushirish",
  "It started, then ran out of memory and stopped again": "Ishga tushdi, lekin xotira yetmay yana toʻxtadi",
  "It started, then stopped again (exit {0}): see its logs": "Ishga tushdi va yana toʻxtadi (kod {0}): jurnalini koʻring",
- "It is running, but its health check fails: see its logs": "Ishlayapti, lekin holat tekshiruvi xato bermoqda: jurnalini koʻring"
+ "It is running, but its health check fails: see its logs": "Ishlayapti, lekin holat tekshiruvi xato bermoqda: jurnalini koʻring",
+ "{0} of memory": "{0} xotira",
+ "It ran and ended without an error": "Ishladi va xatosiz tugadi",
+ "It keeps stopping and starting again: see its logs": "Qayta-qayta toʻxtab, ishga tushmoqda: jurnalini koʻring",
+ "A cron job failed the last time it ran": "Cron vazifasi oxirgi marta xato bilan tugadi",
+ "{0} cron jobs failed the last time they ran": "{0} ta cron vazifasi oxirgi marta xato bilan tugadi",
+ "Cron shows which, with the exit code. Run it now there to see what it prints.": "Cron oynasi qaysi biri va qanday kod bilan ekanini koʻrsatadi. Nima chiqarishini koʻrish uchun uni oʻsha yerda ishga tushiring.",
+ "Open Cron": "Cronni ochish"
 }

@@ -3,6 +3,10 @@
 What each release was checked with, and what was not verified at the time.
 Old entries are records, not the current state.
 
+## Status (review of everything since 3.14.0; services after a start, faster Changes; 3.15.0, 2026-12-25)
+- The first 3.15.0 build (2026-12-24) was never published; this one replaces it under the same number. 539 vitest tests, typecheck, build. Live SSH: 88 of 90 in one run; the other 2 failed because the temporary folder's cleaner had taken a test key's public half, and passed after `it-docker.sh`/`it-sshd.sh` learned to make both halves again. Clippy 1.101 clean. `serviceView` checked against `systemctl show` of real services: one that exits, two that keep restarting, a oneshot, a healthy one. No page in the demo holds the main thread for 50 ms (Changes did, for 190).
+- **Not verified**: frame rate on a real screen (the demo pane was throttled); a real Telegram message about a cron job.
+
 ## Status (failed cron jobs, what runs after a container restart; 3.15.0, 2026-12-24)
 - 536 vitest tests, typecheck, build (0.94 MB at startup), the watcher's selftest on Python 3.6 and current. Live on Ubuntu 24.04 (`failed_cron_jobs_are_noticed`): a failing and a working job, recording switched on through the engine, one alert, the line taken out with the watcher. The restart report was checked against `docker inspect` of a real container that runs and one that exits. Demo-checked in English, Russian and the light theme.
 - **Not verified**: a real Telegram message about a cron job; a real container with a slow health check.

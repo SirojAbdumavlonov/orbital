@@ -17,15 +17,16 @@ export function CheckupView({ s }: { s: SessionState }) {
   async function run() {
     setBusy(true);
     const ok = <T,>(p: Promise<T>) => p.catch(() => null);
-    const [info, sshd, firewall, certs, containers] = await Promise.all([
+    const [info, sshd, firewall, certs, containers, cron] = await Promise.all([
       ok(api.systemInfo(sid)),
       ok(api.sshdReport(sid)),
       s.tools === null ? Promise.resolve(null) : ok(readFirewall(sid, has)),
       has("certbot") ? ok(api.certbotStatus(sid)) : Promise.resolve(null),
       s.info.dockerVersion ? ok(api.listContainers(sid)) : Promise.resolve(null),
+      ok(api.cronReport(sid)),
     ]);
     const metrics = lastMetrics(sid) ?? null;
-    setFound(checkup({ info, metrics, sshd, firewall, certs, containers }));
+    setFound(checkup({ info, metrics, sshd, firewall, certs, containers, cron }));
     setAt(Date.now());
     setBusy(false);
   }

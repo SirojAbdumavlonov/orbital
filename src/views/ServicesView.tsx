@@ -4,6 +4,7 @@ import { Gauge, Plus, Play, ScrollText, RefreshCw, RotateCw, Search, Square, Tog
 import { useEffect, useMemo, useState } from "react";
 import { confirm, StateDot, DrawerClose, Rows, Skeleton } from "../components/ui";
 import { api, asApiError, Service, ServiceAction, ServiceDetail } from "../lib/api";
+import { serviceAction } from "../lib/afterStart";
 import { runJob, useRunningJob } from "../lib/jobs";
 import { JobProgress } from "../components/JobProgress";
 import { rangeSeconds, useLogPane } from "../components/LogPane";
@@ -103,12 +104,13 @@ export function ServicesView({ s }: { s: SessionState }) {
     }
     setBusy(action);
     try {
-      await runJob((p) => api.serviceAction(sid, cur.unit, action, p), {
+      await runJob((p) => serviceAction(sid, cur.unit, action, p), {
         key: `service:${sid}`,
         title: `${name}: ${action}`,
         sid,
         quietHere: false,
-        done: (r) => (r.output.exitCode === 0 ? `${name}: ${action} done${r.preflight ? ` (${r.preflight[0]} passed)` : ""}` : { failed: withHint("systemd", (r.output.stderr || r.output.stdout).trim() || `exit code ${r.output.exitCode}`) }),
+        done: (r) => (r.after?.failed ? { failed: r.after.failed } : r.output.exitCode === 0 ? `${name}: ${action} done${r.preflight ? ` (${r.preflight[0]} passed)` : ""}` : { failed: withHint("systemd", (r.output.stderr || r.output.stdout).trim() || `exit code ${r.output.exitCode}`) }),
+        detail: (r) => r.after?.detail,
       });
     } catch (e) {
       const err = asApiError(e);

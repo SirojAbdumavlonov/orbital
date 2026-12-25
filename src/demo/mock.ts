@@ -2153,7 +2153,8 @@ export function install() {
       }
       case "service_detail": return {
         unit: args.unit,
-        properties: { MainPID: "812", ActiveEnterTimestamp: "Tue 2026-10-27 09:14:02 UTC", MemoryCurrent: "48234496", TasksCurrent: "9", NRestarts: "0", User: "", FragmentPath: `/lib/systemd/system/${args.unit}` },
+        // The worker can't start without its database: a start doesn't last.
+        properties: { ...(String(args.unit).includes("worker") ? { ActiveState: "failed", SubState: "failed", Result: "exit-code", ExecMainStatus: "1" } : { ActiveState: "active", SubState: "running", Result: "success", ExecMainStatus: "0" }), MainPID: "812", ActiveEnterTimestamp: "Tue 2026-10-27 09:14:02 UTC", MemoryCurrent: "48234496", TasksCurrent: "9", NRestarts: "0", User: "", FragmentPath: `/lib/systemd/system/${args.unit}` },
         logs: `2026-11-14T22:10:01+0000 prod-web-01 systemd[1]: Reloading ${args.unit}...\n2026-11-14T22:10:01+0000 prod-web-01 nginx[30211]: nginx: the configuration file /etc/nginx/nginx.conf syntax is ok\n2026-11-14T22:10:01+0000 prod-web-01 nginx[30211]: nginx: configuration file /etc/nginx/nginx.conf test is successful\n2026-11-14T22:10:01+0000 prod-web-01 systemd[1]: Reloaded ${args.unit}.\n`,
       };
       case "list_containers": return containers;

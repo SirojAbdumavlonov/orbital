@@ -1,3 +1,4 @@
+import { serviceAction } from "../lib/afterStart";
 import { isShortcut, shellKey } from "../lib/keymap";
 import { OPEN_COMMANDS } from "../lib/commands";
 import { Command } from "cmdk";
@@ -126,7 +127,12 @@ export function CommandMenu() {
               <Command.Item key={`restart-${t.id}`} value={`restart ${t.name} service quick action`} onSelect={run(async () => {
                 const unit = t.unit as string;
                 if (!(await confirm({ title: `Restart ${t.name} on ${s.profile.name}?`, body: `Runs systemctl restart ${unit}. Whatever it serves is unavailable for a moment.`, confirmLabel: "Restart" }))) return;
-                try { await api.serviceAction(s.info.id, unit, "restart"); st.toast({ kind: "success", title: `${t.name} restarted`, body: s.profile.name }); }
+                try {
+                  const r = await serviceAction(s.info.id, unit, "restart");
+                  const failed = r.output.exitCode !== 0 ? (r.output.stderr || r.output.stdout).trim() : r.after?.failed;
+                  if (failed) st.toast({ kind: "error", title: `Couldn't restart ${t.name}`, body: failed });
+                  else st.toast({ kind: "success", title: `${t.name} restarted`, body: [r.after?.detail, s.profile.name].filter(Boolean).join("\n") });
+                }
                 catch (e) { st.toast({ kind: "error", title: `Couldn't restart ${t.name}`, body: asApiError(e).message }); }
               })}><RefreshCw size={14} /> Restart {t.name}<span className="cmdk-hint">{s.profile.name}</span></Command.Item>
             ))}

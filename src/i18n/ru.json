@@ -5104,5 +5104,12 @@
  "{0}: restart": "{0}: перезапуск",
  "It started, then ran out of memory and stopped again": "Запустился, но ему не хватило памяти, и он снова остановился",
  "It started, then stopped again (exit {0}): see its logs": "Запустился и снова остановился (код {0}): смотрите его журнал",
- "It is running, but its health check fails: see its logs": "Работает, но проверка состояния не проходит: смотрите его журнал"
+ "It is running, but its health check fails: see its logs": "Работает, но проверка состояния не проходит: смотрите его журнал",
+ "{0} of memory": "{0} памяти",
+ "It ran and ended without an error": "Отработал и завершился без ошибки",
+ "It keeps stopping and starting again: see its logs": "Снова и снова останавливается и запускается: смотрите его журнал",
+ "A cron job failed the last time it ran": "Задание cron завершилось с ошибкой при последнем запуске",
+ "{0} cron jobs failed the last time they ran": "Заданий cron, завершившихся с ошибкой при последнем запуске: {0}",
+ "Cron shows which, with the exit code. Run it now there to see what it prints.": "Вкладка Cron показывает какое и с каким кодом. Запустите его там, чтобы увидеть, что оно выводит.",
+ "Open Cron": "Открыть Cron"
 }

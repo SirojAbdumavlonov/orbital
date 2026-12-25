@@ -52,8 +52,9 @@ docker run -d --name "$NAME" --privileged --cgroupns=host -v /sys/fs/cgroup:/sys
   -p 127.0.0.1:2222:2222 orbital-it:24.04 >/dev/null
 for _ in $(seq 1 40); do docker exec "$NAME" systemctl is-system-running 2>/dev/null | grep -qE 'running|degraded' && break; sleep 1; done
 mkdir -p "$KEYDIR"
-[ -f "$KEYDIR/id_ed25519" ] || ssh-keygen -q -t ed25519 -N '' -f "$KEYDIR/id_ed25519"
-[ -f "$KEYDIR/id_enc" ] || ssh-keygen -q -t ed25519 -N 'keypass' -f "$KEYDIR/id_enc"
+# Both halves: a temporary folder's cleaner may have taken one.
+[ -f "$KEYDIR/id_ed25519" ] && [ -f "$KEYDIR/id_ed25519.pub" ] || { rm -f "$KEYDIR/id_ed25519" "$KEYDIR/id_ed25519.pub"; ssh-keygen -q -t ed25519 -N '' -f "$KEYDIR/id_ed25519"; }
+[ -f "$KEYDIR/id_enc" ] && [ -f "$KEYDIR/id_enc.pub" ] || { rm -f "$KEYDIR/id_enc" "$KEYDIR/id_enc.pub"; ssh-keygen -q -t ed25519 -N 'keypass' -f "$KEYDIR/id_enc"; }
 docker exec -i "$NAME" bash -s <<SETUP
 set -e
 id orbital >/dev/null 2>&1 || useradd -m -s /bin/bash orbital

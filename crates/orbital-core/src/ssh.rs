@@ -526,7 +526,7 @@ impl SshSession {
                             Some(d) => handle
                                 .authenticate_certificate_with(user.clone(), cert, None, d)
                                 .await
-                                .map_err(&sk_failed)?,
+                                .map_err(sk_failed)?,
                             None => handle.authenticate_openssh_cert(user.clone(), key.clone(), cert).await?,
                         };
                         detail.refused(&r);
@@ -544,7 +544,7 @@ impl SshSession {
                         Some(d) => handle
                             .authenticate_publickey_with(user.clone(), key.public_key().clone(), None, d)
                             .await
-                            .map_err(&sk_failed)?,
+                            .map_err(sk_failed)?,
                         None => {
                             let hash = handle.best_supported_rsa_hash().await?.flatten();
                             handle

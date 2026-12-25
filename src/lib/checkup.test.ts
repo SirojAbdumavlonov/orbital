@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { CertbotStatus, Metrics, SshdReport, SystemInfo } from "./api";
+import type { CertbotStatus, CronReport, Metrics, SshdReport, SystemInfo } from "./api";
 import type { FirewallState } from "./firewall";
 import { checkup } from "./checkup";
 
@@ -48,6 +48,14 @@ describe("checkup", () => {
       ["warn", "Container job stopped with an error"],
     ]);
     expect(f[0].go?.tab).toBe("tool:docker");
+  });
+
+  it("tells about cron jobs whose last run failed, not paused ones", () => {
+    const cron = (...jobs: object[]) => ({ jobs }) as unknown as CronReport;
+    const none = { info: null, metrics: null, sshd: null, firewall: null, certs: null };
+    expect(checkup({ ...none, cron: cron({ lastFailed: "exit 3", paused: true }, { lastFailed: null, paused: false }) })).toEqual([]);
+    const f = checkup({ ...none, cron: cron({ lastFailed: "exit 3", paused: false }, { lastFailed: "signal 9", paused: false }) });
+    expect(f.map((x) => [x.level, x.title, x.go?.tab])).toEqual([["warn", "2 cron jobs failed the last time they ran", "tool:cron"]]);
   });
 
   it("missing data is skipped, not reported as a problem", () => {

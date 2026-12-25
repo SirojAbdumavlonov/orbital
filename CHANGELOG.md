@@ -4,20 +4,21 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
-## 3.15.0 (2026-12-24)
+## 3.15.0 (2026-12-25)
 
 - **Reconnects by itself**: when the connection to a server is lost, Orbital keeps trying until it answers, for example after a restart. It does this only for the server you have open in the selected window. Others wait until you go back to them, and a server that needs a password or a code from you waits for Reconnect.
 - **Add names to a certificate**: ask for example.com and www.example.com when you already have one for example.com, and the new name is added to it. Before, certbot stopped with "Missing command line flag". Add or remove names changes any certificate's names.
 - **Connect a certificate to its site**: Orbital shows when nginx serves a name without HTTPS although a certificate for it is on the server, and turns HTTPS on with one click.
 - **Renewals that reach visitors**: Orbital finds certificates that renew without nginx or Apache noticing, or that can't renew at all, and repairs the first kind. If automatic renewal is off, you can turn it on.
 - **What do visitors get?**: opens each name of a certificate from your computer and says whether visitors get this certificate, another one, or one from before the last renewal. New website checks this by itself when it finishes, for the www. name too.
-- **Scheduled jobs that fail**: Cron marks a job whose last run failed and shows its exit code, and Server alerts can tell you when it happens. Debian and Ubuntu don't record failures by default, so Orbital offers to turn that on. Red Hat and its relatives have no way to record them.
-- **What is running after a restart**: when you restart a container, the notification says whether it is running and healthy, how long it took, its image and its ports. If the program stopped again right away, you see that with its exit code instead of "done".
+- **Scheduled jobs that fail**: Cron marks a job whose last run failed and shows its exit code, and Server alerts can tell you when it happens, and Checkup lists it. Debian and Ubuntu don't record failures by default, so Orbital offers to turn that on. Red Hat and its relatives have no way to record them.
+- **What is running after a start**: when you start or restart a service or a container, the notification says whether it is really running, how long it took and how much memory or which ports it uses. If the program stopped again right away, you see that with its exit code instead of "done".
 - **Tabs that fit**: tabs that don't fit in the row are in a menu beside it, instead of being cut off. Drag a tab to put it where you want it; every server follows the same order.
 - **Calmer notifications**: one notification shows at a time, with a small number for the ones behind it. Point at it to open them all. The bell in the sidebar keeps the ones you missed until you close Orbital.
 - **Simpler sidebar**: Activity log, Domains, Snippets and Settings stay in sight, and Security, Changes, Handbook, Help and Feedback are under More.
 - **Arrange Home**: drag the summary cards into your own order, or hide the ones you don't need with the button beside the dates. They now fill the row without a gap.
 - **Status stays visible**: opening the details panel of a list no longer pushes the status out of sight. Less important columns step aside instead.
+- **Faster Changes page**: it opens at once. Older versions appear as you scroll.
 - **Fixed**: with several notifications at once, the first one floated in the middle of the page with empty cards under it.
 - **Fixed**: Cron didn't find the last run of many short jobs.
 - **Fixed**: asking for a real certificate after a test one for the same names kept the test one, which browsers don't trust.

@@ -1,3 +1,4 @@
+import { tr } from "../i18n/translate";
 import { create } from "zustand";
 import { installPercent, isProgressLine } from "./installProgress";
 import { useSettings } from "./settings";
@@ -202,7 +203,7 @@ function finished(id: string, quietHere: boolean, detail?: string) {
     useStore.getState().toast({ kind: ok ? "success" : "error", title, body, action: away ? { label: "Show", run: () => goTo(j.loc) } : undefined });
   }
   if (document.visibilityState !== "visible" || !document.hasFocus()) {
-    void api.notify(title, body ?? "").catch(() => {});
+    void api.notify(tr(title), tr(body ?? "")).catch(() => {});
   }
   // A long one also goes to Telegram, email or the agent, when a channel takes job alerts.
   if (reportsElsewhere(j)) {

@@ -532,7 +532,11 @@ pub fn parse(out: &str) -> CronReport {
             continue;
         }
         if let Some(args) = raw.strip_prefix("@@failures ") {
-            let level = LEVEL_RE.captures(args).and_then(|c| c[1].parse::<u32>().ok()).unwrap_or(1);
+            let level = LEVEL_RE
+                .captures_iter(args)
+                .last()
+                .and_then(|c| c[1].parse::<u32>().ok())
+                .unwrap_or(1);
             r.failures = if level & 4 != 0 { "on" } else { "off" }.into();
             continue;
         }
@@ -903,6 +907,11 @@ SHELL=/bin/sh
         assert_eq!(
             parse(&OUT.replace("@@log", "@@failures /usr/sbin/cron -f -P \n@@log")).failures,
             "off"
+        );
+        // Given twice, cron goes by the last one.
+        assert_eq!(
+            parse(&OUT.replace("@@log", "@@failures /usr/sbin/cron -f -L 2 -L 7 \n@@log")).failures,
+            "on"
         );
         let r = log(
             "2026-11-15T03:20:00+0500 web CRON[811]: (CRON) error (grandchild #812 failed with exit status 3)

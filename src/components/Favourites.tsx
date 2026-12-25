@@ -1,4 +1,4 @@
-import { restartContainer } from "../lib/containerRestart";
+import { serviceAction, startContainer } from "../lib/afterStart";
 import { Boxes, FileText, Folder, Play, RotateCcw, RefreshCw, Star, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, asApiError, Snippet } from "../lib/api";
@@ -36,10 +36,12 @@ function FavButton({ s, f }: { s: SessionState; f: Favourite }) {
     setBusy(true);
     try {
       if (f.kind === "container") {
-        await restartContainer(sid, f.target, f.target, `fav:${sid}:${f.id}`);
+        await startContainer(sid, f.target, f.target, `fav:${sid}:${f.id}`);
       } else if (f.kind === "restart" || f.kind === "reload") {
-        await runJob((p) => api.serviceAction(sid, f.target, f.kind as "restart" | "reload", p), {
-          key: `fav:${sid}:${f.id}`, title: f.label, sid, done: () => `${f.label}: done`,
+        await runJob((p) => serviceAction(sid, f.target, f.kind as "restart" | "reload", p), {
+          key: `fav:${sid}:${f.id}`, title: f.label, sid,
+          done: (r) => (r.output.exitCode !== 0 ? { failed: (r.output.stderr || r.output.stdout).trim() || `exit code ${r.output.exitCode}` } : r.after?.failed ? { failed: r.after.failed } : `${f.label}: done`),
+          detail: (r) => r.after?.detail,
         });
       } else {
         const [r] = await api.runSnippet(f.target, [sid], {});

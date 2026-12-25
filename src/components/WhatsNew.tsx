@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, ExternalLink, MessageSquare, Sparkles, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { create } from "zustand";
 import changelog from "../../CHANGELOG.md?raw";
 import pkg from "../../package.json";
@@ -126,6 +126,28 @@ function ReleaseNotes({ release }: { release: Release }) {
   );
 }
 
+/** How many releases are drawn at a time: all of them at once would hold the window up for a moment. */
+const AT_ONCE = 6;
+
+/** The notes, newest first; older ones are drawn as you scroll towards them. */
+function ReleaseList({ releases }: { releases: Release[] }) {
+  const [shown, setShown] = useState(AT_ONCE);
+  const end = useRef<HTMLDivElement>(null);
+  const more = shown < releases.length;
+  useEffect(() => {
+    if (!more || !end.current) return;
+    // Well before the end comes into view, so scrolling never meets a gap. Watched anew after
+    // each step: a tall window may still be near the end.
+    const watch = new IntersectionObserver((e) => e.some((x) => x.isIntersecting) && setShown((n) => n + AT_ONCE), { root: end.current.closest(".wn-list, .scroll"), rootMargin: "1200px" });
+    watch.observe(end.current);
+    return () => watch.disconnect();
+  }, [shown, more]);
+  return <>
+    {releases.slice(0, shown).map((r) => <ReleaseNotes key={r.version} release={r} />)}
+    {more && <div ref={end} />}
+  </>;
+}
+
 /** The dialog in the middle of the window: after an update, or from the main page, ⌘K and Settings. */
 export function WhatsNewDialog() {
   const { releases, mode, close } = useWhatsNew();
@@ -151,7 +173,7 @@ export function WhatsNewDialog() {
         </>
       }
     >
-      <div className="wn-list">{releases.map((r) => <ReleaseNotes key={r.version} release={r} />)}</div>
+      <div className="wn-list"><ReleaseList releases={releases} /></div>
     </Modal>
   );
 }
@@ -217,7 +239,7 @@ export function ChangesView() {
     <div className="view">
       <div className="scroll">
         <div className="settings wn-page">
-          {RELEASES.map((r) => <ReleaseNotes key={r.version} release={r} />)}
+          <ReleaseList releases={RELEASES} />
         </div>
       </div>
     </div>

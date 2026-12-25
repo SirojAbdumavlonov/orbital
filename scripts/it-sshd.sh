@@ -10,8 +10,9 @@ id "$USER_NAME" >/dev/null 2>&1 || useradd -m -s /bin/bash "$USER_NAME"
 echo "$USER_NAME:$PASS" | chpasswd
 echo "$USER_NAME ALL=(ALL) ALL" > /etc/sudoers.d/$USER_NAME && chmod 440 /etc/sudoers.d/$USER_NAME
 mkdir -p /run/sshd "$KEYDIR" /home/$USER_NAME/.ssh
-[ -f "$KEYDIR/id_ed25519" ] || ssh-keygen -q -t ed25519 -N '' -f "$KEYDIR/id_ed25519"
-[ -f "$KEYDIR/id_enc" ] || ssh-keygen -q -t ed25519 -N 'keypass' -f "$KEYDIR/id_enc"
+# Both halves: a temporary folder's cleaner may have taken one.
+[ -f "$KEYDIR/id_ed25519" ] && [ -f "$KEYDIR/id_ed25519.pub" ] || { rm -f "$KEYDIR/id_ed25519" "$KEYDIR/id_ed25519.pub"; ssh-keygen -q -t ed25519 -N '' -f "$KEYDIR/id_ed25519"; }
+[ -f "$KEYDIR/id_enc" ] && [ -f "$KEYDIR/id_enc.pub" ] || { rm -f "$KEYDIR/id_enc" "$KEYDIR/id_enc.pub"; ssh-keygen -q -t ed25519 -N 'keypass' -f "$KEYDIR/id_enc"; }
 cat "$KEYDIR/id_ed25519.pub" "$KEYDIR/id_enc.pub" > /home/$USER_NAME/.ssh/authorized_keys
 chown -R $USER_NAME:$USER_NAME /home/$USER_NAME/.ssh
 chmod 700 /home/$USER_NAME/.ssh && chmod 600 /home/$USER_NAME/.ssh/authorized_keys

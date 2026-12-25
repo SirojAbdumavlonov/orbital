@@ -760,8 +760,8 @@ def cron_recording():
             args = f.read().decode("utf-8", "replace").replace("\0", " ")
     except (OSError, ValueError, IndexError):
         return "none"
-    m = re.search(r" -L *(\d{1,3})\b", args)
-    return "on" if m and int(m.group(1)) & 4 else "off"
+    level = re.findall(r" -L *(\d{1,3})\b", args)[-1:]  # given twice, the last one counts
+    return "on" if level and int(level[0]) & 4 else "off"
 
 
 def hide_secrets(cmd):
@@ -772,8 +772,9 @@ def hide_secrets(cmd):
     value = r"(\"[^\"]*\"|'[^']*'|\S+)"
     cmd = re.sub(r"(?i)(%s\s*[=:]\s*)%s" % (word, value), r"\1***", cmd)
     cmd = re.sub(r"(?i)(\s--?%s\s+)%s" % (word, value), r"\1***", cmd)
-    cmd = re.sub(r"(\s-p)(?=\S*[A-Za-z!@#$%^&*])[^\s/-]\S{3,}", r"\1***", cmd)
-    return re.sub(r"[A-Za-z0-9_+=-]{32,}", "***", cmd)
+    # mysql's -pPASSWORD, but not find's -print, -path, -perm, -prune.
+    cmd = re.sub(r"(\s-p)(?!rint|ath|erm|rune|roto|ort|rofile|rogress|reserve)(?=\S*[A-Za-z!@#$%^&*])[^\s/-]\S{3,}", r"\1***", cmd)
+    return re.sub(r"(?=[A-Za-z_+=-]*\d)(?=[\d_+=-]*[A-Za-z])[A-Za-z0-9_+=-]{32,}", "***", cmd)
 
 
 CRON_WHEN_RE = re.compile(r"^\s*(?:@\S+|(?:[\w*/,~-]+\s+){4}[\w*/,~-]+)\s+")
@@ -1831,6 +1832,9 @@ def selftest():
         assert "hunter2x" not in hide_secrets(raw), hide_secrets(raw)
     assert hide_secrets("/opt/auth-sync daily") == "/opt/auth-sync daily"
     assert hide_secrets("rsync -a -p /srv /backup && tar -pczf /b/x.tgz /srv") == "rsync -a -p /srv /backup && tar -pczf /b/x.tgz /srv"
+    for raw in ("find /tmp -path './x*' -mtime +7 -print -delete", "/opt/send-the-weekly-report-to-every-customer.sh"):
+        assert hide_secrets(raw) == raw, hide_secrets(raw)
+    assert hide_secrets("x 0123456789abcdef0123456789abcdef01") == "x ***"
     assert CRON_GUARD_RE.match("test -x /usr/bin/certbot -a \\! -d /run/systemd/system && certbot -q renew")
     assert CRON_GUARD_RE.match("[ -x /usr/lib/x ] && /usr/lib/x") and not CRON_GUARD_RE.match("cd /srv && ./x.sh")
 

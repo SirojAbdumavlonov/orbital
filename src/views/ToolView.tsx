@@ -1,3 +1,5 @@
+import { serviceAction } from "../lib/afterStart";
+import { tr } from "../i18n/translate";
 import { PaneClose } from "../components/PaneClose";
 import { FileText, Folder, Play, RefreshCw, RotateCw, Square, Zap } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -57,8 +59,9 @@ export function ToolView({ s, toolId }: { s: SessionState; toolId: string }) {
     }
     setBusy(action);
     try {
-      const rep = await api.serviceAction(sid, unit, action);
-      if (rep.output.exitCode === 0) toast({ kind: "success", title: `${name}: ${action} done`, body: rep.preflight ? `${rep.preflight[0]} passed` : undefined });
+      const rep = await serviceAction(sid, unit, action);
+      if (rep.after?.failed) toast({ kind: "error", title: `${name}: ${action} failed`, body: rep.after.failed });
+      else if (rep.output.exitCode === 0) toast({ kind: "success", title: `${name}: ${action} done`, body: [rep.preflight && tr(`${rep.preflight[0]} passed`), rep.after?.detail].filter(Boolean).join("\n") || undefined });
       else toast({ kind: "error", title: `${name}: ${action} failed`, body: rep.output.stderr || rep.output.stdout });
     } catch (e) {
       const err = asApiError(e);
