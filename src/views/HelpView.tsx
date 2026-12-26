@@ -114,7 +114,7 @@ export function HelpView() {
               <li>Servers, trusted host keys and the activity log stay on this computer, in <span className="mono">{dataDir}</span>.</li>
               <li>Saved passwords and key passphrases are encrypted and can be read only on this computer.</li>
               <li>Every change Orbital makes on a server is written to the <b>Activity log</b>, chained so that later edits to it can be detected.</li>
-              <li>Anonymous usage statistics are sent only if you said yes (Settings → Privacy). Feedback is sent only when you click Send.</li>
+              <li>Anonymous usage statistics are sent unless you turn them off (Settings → Privacy, which also lists what is in them). Feedback is sent only when you click Send.</li>
             </ul>
           </Section>
         </div>

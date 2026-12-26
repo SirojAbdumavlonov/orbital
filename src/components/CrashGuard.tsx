@@ -4,6 +4,9 @@ import { AlertTriangle, MessageSquare, RefreshCw, Send, X } from "lucide-react";
 import { api, asApiError } from "../lib/api";
 import { crashMessage, errorParts } from "../lib/crash";
 import { reportCrash } from "../lib/feedbackDraft";
+import { viewId } from "../lib/stats";
+import { countUse, PART_OF } from "../lib/usageCounts";
+import { useStore } from "../store";
 
 interface Props {
   /** The part's name as users know it, a fixed word of ours: it goes into reports. */
@@ -34,6 +37,8 @@ export class CrashGuard extends Component<Props, { crash: { error: unknown } | n
 
   componentDidCatch(error: unknown, info: ErrorInfo) {
     console.error(`${this.props.name} crashed`, error, info.componentStack);
+    // For the anonymous statistics: which part, never the error.
+    countUse("crashes", PART_OF[this.props.name] ?? (this.props.layer ? "dialog" : viewId(useStore.getState())));
   }
 
   retry = () => this.setState({ crash: null, hidden: false });

@@ -23,8 +23,8 @@ import { EditorPane, FilesView } from "./views/FilesView";
 import { useApplyTheme, useSettings } from "./lib/settings";
 import { usePanelResizing } from "./lib/resize";
 import { useUpdateChecks } from "./lib/updates";
-import { useStatsPings } from "./lib/stats";
-import { StatsPrompt } from "./components/StatsPrompt";
+import { useStatsPings, useViewCounts } from "./lib/stats";
+import { countUse } from "./lib/usageCounts";
 import { ChangesView, useWhatsNewAnnounce, WhatsNewDialog } from "./components/WhatsNew";
 import { isShortcut, shellKey } from "./lib/keymap";
 import { paneHidden, usePanes } from "./lib/panes";
@@ -331,7 +331,7 @@ function MainWindowJobs() {
 export default function App() {
   const { loadProfiles, order, sessions, active, globalView, setEditing, setGlobalView, newWebsite } = useStoreKeys("loadProfiles", "order", "sessions", "active", "globalView", "setEditing", "setGlobalView", "newWebsite");
   useNavigationGestures();
-  useEffect(() => { watchStrayErrors((title, body) => useStore.getState().toast({ kind: "error", title, body })); }, []);
+  useEffect(() => { watchStrayErrors((title, body) => { countUse("crashes", "background"); useStore.getState().toast({ kind: "error", title, body }); }); }, []);
   useApplyTheme();
   const sidebarHidden = useSettings((x) => x.sidebarHidden);
   useSidebarFold(sidebarHidden);
@@ -352,6 +352,7 @@ export default function App() {
   useFailedPolling();
   useRememberFolders((f) => useStore.subscribe(f));
   useFleetUpdates();
+  useViewCounts();
 
   useEffect(() => {
     // A window opened for a server: show it (same connection), or connect to it here.
@@ -466,7 +467,6 @@ export default function App() {
     {isMainWindow && <CrashGuard name="Server alerts update warning" layer><WatcherNotice /></CrashGuard>}
     {isDemoSite && <DemoBanner />}
     <CrashGuard name="Shortcuts" layer><ShortcutSheet /></CrashGuard>
-    <CrashGuard name="Statistics question" layer><StatsPrompt /></CrashGuard>
     <CrashGuard name="What's new" layer><WhatsNewDialog /></CrashGuard>
     </>
   );

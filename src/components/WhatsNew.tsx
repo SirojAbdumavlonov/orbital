@@ -4,7 +4,6 @@ import { create } from "zustand";
 import changelog from "../../CHANGELOG.md?raw";
 import pkg from "../../package.json";
 import { announcement, ChangeItem, currentRelease, KIND_LABEL, parseChangelog, Release } from "../lib/whatsNew";
-import { useStatsAsking } from "./StatsPrompt";
 import { Modal } from "./ui";
 import { openRepoUrl, REPO_URL } from "../lib/links";
 import { useStore } from "../store";
@@ -45,9 +44,9 @@ const useCard = create<{ version: string | null; showFor(v: string): void; close
  * tabs, bookmarks, panel sizes) tells them apart: a fresh install has none.
  */
 const usedBefore = (() => {
-  // Taken when the app starts, before anything this run writes (the stats question's flag, say).
+  // Taken when the app starts, before anything this run writes.
   try {
-    return Object.keys(localStorage).some((k) => k.startsWith("orbital.") && ![SEEN_KEY, CARD_KEY, "orbital.statsAsked", "orbital.statsNoticed"].includes(k));
+    return Object.keys(localStorage).some((k) => k.startsWith("orbital.") && ![SEEN_KEY, CARD_KEY, "orbital.statsAsked", "orbital.statsNoticed", "orbital.statsOff"].includes(k));
   } catch {
     return false;
   }
@@ -151,8 +150,7 @@ function ReleaseList({ releases }: { releases: Release[] }) {
 /** The dialog in the middle of the window: after an update, or from the main page, ⌘K and Settings. */
 export function WhatsNewDialog() {
   const { releases, mode, close } = useWhatsNew();
-  const statsAsking = useStatsAsking();
-  if (!releases || statsAsking) return null;
+  if (!releases) return null;
   const one = releases.length === 1;
   const title = mode === "update"
     ? `Orbital is updated to ${releases[0].version}`

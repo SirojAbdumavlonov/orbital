@@ -488,11 +488,11 @@ export function SettingsView() {
             <>
               <h3 className="settings-title">Privacy</h3>
               <Row title="Share anonymous usage statistics" hint={STATS_WHAT}>
-                <input type="checkbox" className="switch" checked={stats.enabled === true} onChange={(e) => { useStats.getState().acknowledge(); void useStats.getState().set(e.target.checked); }} />
+                <input type="checkbox" className="switch" checked={stats.enabled} onChange={(e) => void useStats.getState().set(e.target.checked)} />
               </Row>
               <Row title="Report every" hint="How often the statistics are sent while Orbital is open.">
                 <div className="segmented">
-                  {[1, 3, 6, 12].map((n) => <button key={n} disabled={stats.enabled !== true} className={st.statsHours === n ? "on" : ""} onClick={() => st.set({ statsHours: n })}>{n} h</button>)}
+                  {[1, 3, 6, 12].map((n) => <button key={n} disabled={!stats.enabled} className={st.statsHours === n ? "on" : ""} onClick={() => st.set({ statsHours: n })}>{n} h</button>)}
                 </div>
               </Row>
               <Row title="Share details" hint="Off unless you turn it on. Sends the name or contact you write here with the statistics, so the developers know who uses Orbital and can reach you about problems.">
@@ -572,7 +572,7 @@ function StatsDetails() {
     api.setStatsDetails(details, name).then((state) => useStats.setState({ state })).catch((e) => useStore.getState().toast({ kind: "error", title: "Couldn't save that", body: asApiError(e).message }));
   return (
     <div className="stats-details">
-      <input type="checkbox" className="switch" aria-label="Share details" checked={on} disabled={stats?.enabled !== true} onChange={(e) => void save(e.target.checked)} />
+      <input type="checkbox" className="switch" aria-label="Share details" checked={on} disabled={!stats?.enabled} onChange={(e) => void save(e.target.checked)} />
       {on && <input className="input" aria-label="Your name or contact" placeholder="Your name or contact" maxLength={80} value={name} onChange={(e) => setName(e.target.value)} onBlur={() => void save(true)} />}
     </div>
   );

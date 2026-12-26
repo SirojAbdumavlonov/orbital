@@ -1,6 +1,8 @@
 // How often kinds of error happen, for the anonymous statistics: the command's
 // name and the error's kind (both ours, from fixed lists), never a message.
 
+import { addCounts, countingOff } from "./usageCounts";
+
 const KEY = "orbital.errorCounts";
 /** Answers that are part of normal use, not failures. */
 const EXPECTED = new Set(["Cancelled", "PreflightFailed", "CredentialsRequired", "HostKeyUnknown", "PresenceRequired"]);
@@ -30,7 +32,7 @@ function write(v: Record<string, number>) {
 }
 
 export function countError(cmd: string, kind: unknown) {
-  if (cmd.startsWith("stats_")) return;
+  if (cmd.startsWith("stats_") || countingOff()) return;
   const before = read();
   const after = addCount(before, cmd, kind);
   if (after !== before) write(after);
@@ -41,4 +43,8 @@ export function takeErrors(): Record<string, number> {
   const v = read();
   write({});
   return v;
+}
+/** A report didn't arrive: its counts go with the next one. */
+export function returnErrors(v: Record<string, number>) {
+  if (!countingOff()) write(addCounts(read(), v));
 }

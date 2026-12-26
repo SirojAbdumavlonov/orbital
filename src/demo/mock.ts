@@ -273,7 +273,7 @@ const demoSudo = [
   { file: "/etc/sudoers", who: "%sudo", text: "%sudo ALL=(ALL:ALL) ALL", noPassword: false, ours: false },
   { file: "/etc/sudoers.d/90-orbital-ci", who: "ci", text: "ci ALL=(ALL:ALL) NOPASSWD: /usr/bin/systemctl restart shop-api", noPassword: true, ours: true },
 ];
-let statsState = { available: true, enabled: null as boolean | null, details: false, name: "" };
+let statsState = { available: true, enabled: true, details: false, name: "" };
 
 let agentOn = false;
 let demoSftp: string[] = [];
@@ -2523,7 +2523,7 @@ export function install() {
       case "stats_state": return statsState;
       case "set_stats": statsState = { ...statsState, enabled: args.enabled }; return statsState;
       case "set_stats_details": statsState = { ...statsState, details: args.on, name: args.name.trim() }; return statsState;
-      case "stats_ping": return null;
+      case "stats_ping": return true;
       case "feedback_available": return true;
       case "send_feedback": await new Promise((r) => setTimeout(r, 700)); if (/fail/i.test(args.feedback.message)) throw { kind: "Other", message: "couldn't reach the feedback server (connection refused); check the internet connection and try again" }; return null;
       case "plugin:dialog|save": return `/Users/demo/Downloads/${args.options?.defaultPath ?? "download"}`;

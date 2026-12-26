@@ -1,7 +1,9 @@
 import { isDemoSite } from "./platform";
 import { useEffect } from "react";
 import { create } from "zustand";
+import { countError } from "./errorCounts";
 import { useSettings } from "./settings";
+import { countUse } from "./usageCounts";
 import { useStore } from "../store";
 
 // In-app updates (tauri-plugin-updater). Each release publishes latest.json
@@ -91,6 +93,7 @@ export const useUpdates = create<UpdateState>((set, get) => ({
         else if (ev.event === "Progress") set((s) => ({ got: s.got + ev.data.chunkLength }));
       });
       set({ status: "ready" });
+      countUse("features", "app_update");
       useStore.getState().toast({
         kind: "success",
         title: `Orbital ${u.version} is installed`,
@@ -98,6 +101,7 @@ export const useUpdates = create<UpdateState>((set, get) => ({
         action: { label: "Restart now", run: () => void get().restart() },
       });
     } catch (e) {
+      countError("app_update", "Failed");
       set({ status: "error", error: message(e) });
       useStore.getState().toast({ kind: "error", title: "The update couldn't be installed", body: message(e) });
     }

@@ -508,7 +508,14 @@ impl Engine {
     }
 
     /// Send "opened" or "active" with the counts, unless statistics are off (see `stats`).
-    pub async fn stats_ping(&self, event: crate::stats::StatsEvent, minutes: u32, errors: std::collections::BTreeMap<String, u32>) {
+    /// False when it didn't arrive.
+    pub async fn stats_ping(
+        &self,
+        event: crate::stats::StatsEvent,
+        minutes: u32,
+        errors: std::collections::BTreeMap<String, u32>,
+        usage: crate::stats::Usage,
+    ) -> bool {
         let counts = crate::stats::Counts {
             servers_connected: self.sessions.read().await.len() + self.storage.read().await.len(),
             servers_saved: self.list_profiles().map(|p| p.len()).unwrap_or(0),
@@ -525,9 +532,10 @@ impl Engine {
             minutes,
             errors,
             types,
-            name: None,
+            usage,
+            ..Default::default()
         };
-        crate::stats::send(&self.db, event, counts, report).await;
+        crate::stats::send(&self.db, event, counts, report).await
     }
 
     /// Feedback from the Feedback page, sent to the project's server (see `stats::send_feedback`).

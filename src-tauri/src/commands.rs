@@ -1459,9 +1459,11 @@ pub async fn stats_ping(
     event: orbital_core::stats::StatsEvent,
     minutes: Option<u32>,
     errors: Option<std::collections::BTreeMap<String, u32>>,
-) -> R<()> {
-    engine.stats_ping(event, minutes.unwrap_or(0), errors.unwrap_or_default()).await;
-    Ok(())
+    usage: Option<orbital_core::stats::Usage>,
+) -> R<bool> {
+    Ok(engine
+        .stats_ping(event, minutes.unwrap_or(0), errors.unwrap_or_default(), usage.unwrap_or_default())
+        .await)
 }
 
 /// Save text the UI already shows (a log pane) to a file the user picked in the save dialog.

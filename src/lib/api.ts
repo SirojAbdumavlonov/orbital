@@ -1,5 +1,6 @@
 // Typed bridge to the Rust engine. Types mirror orbital-core's serde output.
 import { countError } from "./errorCounts";
+import { countCommand, type UsageCounts } from "./usageCounts";
 import { invoke as tauriInvoke, Channel } from "@tauri-apps/api/core";
 
 /** Told about every call that found its server's connection gone and couldn't reconnect (the store marks it lost). */
@@ -66,7 +67,9 @@ const isNotConnected = (e: unknown) => !!e && typeof e === "object" && (e as { k
  */
 async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   try {
-    return await invokeReconnecting<T>(cmd, args);
+    const r = await invokeReconnecting<T>(cmd, args);
+    countCommand(cmd);
+    return r;
   } catch (e) {
     // For the anonymous statistics: only the command's name and the kind of error.
     countError(cmd, (e as { kind?: unknown } | null)?.kind);
@@ -759,7 +762,9 @@ export interface DockerFinding { container: string; level: "high" | "medium" | "
 export interface AutoUpdates { manager: string; installed: boolean; enabled: boolean; reboot: boolean; rebootTime: string }
 export interface NetInterface { name: string; up: boolean; mac: string; mtu: number; addresses: string[] }
 export interface NetInfo { interfaces: NetInterface[]; routes: { to: string; via: string; interface: string }[]; dns: string[] }
-export interface StatsState { available: boolean; enabled: boolean | null; details: boolean; name: string }
+export interface StatsState { available: boolean; enabled: boolean; details: boolean; name: string }
+/** Counted by the UI, every name from a fixed list (the engine's `stats::Usage`). */
+export interface StatsUsage extends UsageCounts { lastSession?: string; language: string; theme: string; settings: string[] }
 
 export type NetCheck = "ping" | "dns" | "port" | "http" | "trace";
 export interface NetResult { ok: boolean; summary: string; output: string; command: string }
@@ -2123,7 +2128,7 @@ export const api = {
   setAutoUpdates: (sessionId: string, settings: { enabled: boolean; reboot: boolean; rebootTime: string }) => invoke<AutoUpdates>("set_auto_updates", { sessionId, settings }),
   netInfo: (sessionId: string) => invoke<NetInfo>("net_info", { sessionId }),
   setStatsDetails: (on: boolean, name: string) => invoke<StatsState>("set_stats_details", { on, name }),
-  statsPing: (event: "opened" | "active", minutes = 0, errors: Record<string, number> = {}) => invoke<void>("stats_ping", { event, minutes, errors }),
+  statsPing: (event: "opened" | "active", minutes = 0, errors: Record<string, number> = {}, usage?: StatsUsage) => invoke<boolean>("stats_ping", { event, minutes, errors, usage }),
   /** Sent to the project's feedback server; only what was typed, plus version and OS. */
   sendFeedback: (feedback: FeedbackInput) => invoke<void>("send_feedback", { feedback }),
   /** Whether this build has a feedback server (release builds); otherwise feedback goes to GitHub issues. */

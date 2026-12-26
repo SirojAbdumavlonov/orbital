@@ -8,10 +8,19 @@ Orbital (unless the user turned statistics off) sends small JSON events here:
      "version": "1.3.4", "os": "macos", "arch": "aarch64",
      "connected": 2, "saved": 7, "minutes": 180,
      "types": {"sftp": 6, "s3": 1}, "errors": {"connect:AuthFailed": 2},
+     "osVersion": "15", "distro": "ubuntu" (Linux), "language": "en",
+     "theme": "dark", "updatedFrom": "1.3.3" (right after an update),
+     "lastSession": "30mto2h", "settings": ["auto_updates"],
+     "views": {"docker": 3}, "features": {"safe_save": 2},
+     "crashes": {"sidebar": 1},
      "name": "only when the person chose Share details and wrote one"}
 
-Only those fields are kept, each checked; anything else is dropped. No IP
-address, no request log, no cookies. Events are kept for 400 days.
+Only those fields are kept, each checked; anything else is dropped. Names of
+pages, features and so on come from the fixed lists below (the same as in
+crates/orbital-core/src/stats.rs, where a test compares them); a word this
+server doesn't know yet counts as "other". Everything from "minutes" on may be
+missing: older versions of Orbital don't send it. No IP address, no request
+log, no cookies. Events are kept for 400 days.
 
 Feedback (sent only when someone writes it in Orbital's Feedback page and
 clicks Send; it doesn't need the statistics "yes"):
@@ -24,9 +33,10 @@ clicks Send; it doesn't need the statistics "yes"):
 The message (up to 4000 characters) and the optional contact (up to 200,
 for a reply) are what the person typed; nothing else about them is kept.
 
-    GET /            the dashboard (HTTP Basic auth: user "orbital", the token)
+    GET /            the dashboard, the files in web/ (HTTP Basic auth: user
+                     "orbital", the token)
+    GET /v1/summary  its numbers as JSON (same auth)
                      ?from=YYYY-MM-DD&to=YYYY-MM-DD&version=1.20.0&os=macos
-    GET /v1/summary  the same numbers as JSON (same auth, same filters)
     GET /v1/feedback the feedback as JSON, newest first (same auth)
     GET /healthz     "ok"
 
@@ -42,7 +52,6 @@ Python 3.8+ standard library only. Settings come from the environment:
 import base64
 import calendar
 import hmac
-import html
 import json
 import os
 import re
@@ -68,10 +77,62 @@ KEEP_DAYS = 400
 MAX_BODY = 16 * 1024
 MAX_NAME = 80
 ERROR_KEY = re.compile(r"^[a-z0-9_]{1,48}:[A-Za-z]{1,32}$")
+NAME_KEY = re.compile(r"^[a-z0-9_-]{1,32}$")
 TYPE_KEY = re.compile(r"^[a-z0-9]{1,16}$")
 # Columns added after the first version, for databases made before them.
-ADDED = (("minutes", "INTEGER"), ("types", "TEXT"), ("errors", "TEXT"), ("name", "TEXT"))
-DAY = 86400
+ADDED = (
+    ("minutes", "INTEGER"), ("types", "TEXT"), ("errors", "TEXT"), ("name", "TEXT"),
+    ("os_version", "TEXT"), ("distro", "TEXT"), ("language", "TEXT"), ("theme", "TEXT"), ("updated_from", "TEXT"),
+    ("last_session", "TEXT"), ("views", "TEXT"), ("features", "TEXT"), ("crashes", "TEXT"), ("settings", "TEXT"),
+)
+HOUR = 3600
+DAY = 24 * HOUR
+WEEK = 7 * DAY
+MONDAY = 4 * DAY  # 1970-01-05, so weeks start on Mondays
+OS_VERSION = re.compile(r"^[0-9]{1,3}(\.[0-9]{1,3})?$")
+
+VIEWS = (
+    "files", "monitor", "terminal", "services", "activity", "home", "workspace", "activity_log", "security",
+    "settings", "domains", "uptime", "snippets", "changes", "help", "handbook", "feedback", "recordings", "tls",
+    "checkup", "setup", "timeline", "alerts", "logs", "logins", "processes", "disks", "network", "requests",
+    "stacks", "deploy", "tunnels", "ports", "backups", "caches", "secaudit", "sshkeys", "users", "sudo",
+    "whydown", "statuspage", "compare", "confighistory", "system", "updates", "packages", "kernel", "cleanup",
+    "notes", "agent", "nginx", "apache", "caddy", "haproxy", "docker", "postgresql", "mysql", "redis",
+    "mongodb", "php-fpm", "sshd", "fail2ban", "ufw", "firewalld", "certbot", "cron", "nodejs", "memcached",
+    "supervisor", "chrony", "auto-updates", "wireguard", "node-exporter", "git", "tmux", "mosh", "htop",
+    "rclone", "restic", "rabbitmq", "mosquitto", "varnish", "squid", "netdata",
+)
+FEATURES = (
+    "connect", "terminal", "safe_save", "save_file", "upload", "download", "copy_between_servers", "find_files",
+    "search_text", "archives", "new_website", "website_test", "diagnose_site", "certificate",
+    "container_action", "compose_action", "image_action", "move_container", "service_action", "new_service",
+    "install_software", "install_updates", "package_change", "deploy", "stack_action", "backup",
+    "backup_schedule", "restore", "cron_change", "firewall_rule", "ban_address", "harden_ssh", "security_audit",
+    "snippet", "tunnel", "ai_explain", "ai_agent", "server_alerts", "uptime_check", "status_page", "sql_query",
+    "cleanup", "compare_servers", "ssh_key", "user_change", "recording", "add_server", "import_servers",
+    "export_data", "import_data", "add_domain", "reboot", "feedback", "app_update",
+)
+PARTS = (
+    "sidebar", "server_header", "editor", "folder_panel", "new_website", "server_settings", "search",
+    "messages", "dialog", "background",
+)
+SETTINGS = ("auto_updates", "restore_session", "terminal_tmux", "record_terminals", "health_alerts", "keep_running", "auto_lock", "compact")
+SESSION_BANDS = ("under5m", "5to30m", "30mto2h", "2to8h", "over8h")
+LANGUAGES = ("en", "ru", "uz")
+THEMES = ("system", "light", "dark")
+DISTROS = (
+    "ubuntu", "debian", "fedora", "arch", "manjaro", "linuxmint", "pop", "opensuse", "rhel", "centos", "rocky",
+    "almalinux", "kali", "nixos", "elementary", "zorin", "endeavouros", "gentoo", "other",
+)
+ERROR_KINDS = (
+    "Ssh", "Sftp", "ConnectFailed", "AuthFailed", "UnknownHostKey", "HostKeyMismatch", "CodeRequired",
+    "CredentialsRequired", "PresenceRequired", "Secret", "Db", "InvalidInput", "NotFound", "Remote",
+    "PermissionDenied", "Conflict", "ValidationFailed", "PreflightFailed", "NotConnected", "Io", "Cancelled",
+    "Other", "Failed",
+)
+
+# Saved servers per person, as ranges: (label, from, to).
+SERVER_BANDS = (("0", 0, 0), ("1", 1, 1), ("2-5", 2, 5), ("6-10", 6, 10), ("11-25", 11, 25), ("26+", 26, 10**9))
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS events (
@@ -118,12 +179,10 @@ class Store:
 
     def add(self, e, now=None):
         now = int(now if now is not None else time.time())
+        row = {"at": now, **{k: json.dumps(v) if isinstance(v, (dict, list)) else v for k, v in e.items()}}
         with self.lock, self.db:
-            self.db.execute(
-                "INSERT INTO events (at, install, session, event, version, os, arch, connected, saved, minutes, types, errors, name) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (now, e["install"], e["session"], e["event"], e["version"], e["os"], e["arch"], e["connected"], e["saved"],
-                 e.get("minutes"), json.dumps(e.get("types") or {}), json.dumps(e.get("errors") or {}), e.get("name")),
-            )
+            self.db.execute(  # the column names are clean()'s, never the sender's
+                "INSERT INTO events (%s) VALUES (%s)" % (", ".join(row), ",".join("?" * len(row))), list(row.values()))
             if now - self.pruned > DAY:
                 self.db.execute("DELETE FROM events WHERE at < ?", (now - KEEP_DAYS * DAY,))
                 self.pruned = now
@@ -150,53 +209,66 @@ class Store:
         keys = ("id", "at", "kind", "about", "message", "contact", "version", "os", "arch")
         return [dict(zip(keys, r)) for r in rows]
 
-    def summary(self, now=None, since=None, until=None, version=None, os_name=None):
-        """Numbers for the events between `since` and `until` (seconds; by default the last 30 days)."""
-        now = int(now if now is not None else time.time())
-        until = int(until if until is not None else now + 1)
-        since = int(since if since is not None else now - 30 * DAY)
+    def rows(self, since, until, version=None, os_name=None):
+        """The events between two times, oldest first, with their JSON columns read."""
         where, args = ["at >= ?", "at < ?"], [since, until]
         for column, value in (("version", version), ("os", os_name)):
             if value:
                 where.append(column + " = ?")
                 args.append(value)
-        cols = ("at", "install", "event", "version", "os", "connected", "saved", "minutes", "types", "errors", "name")
+        cols = ("at", "install", "event", "version", "os", "arch", "connected", "saved") + tuple(c for c, _ in ADDED)
         with self.lock:
-            rows = [dict(zip(cols, r)) for r in self.db.execute(
-                "SELECT %s FROM events WHERE %s ORDER BY at" % (", ".join(cols), " AND ".join(where)), args)]
-            q = lambda sql, *a: self.db.execute(sql, a).fetchall()  # noqa: E731
-            everyone = q("SELECT COUNT(DISTINCT install) FROM events")[0][0]
+            found = self.db.execute(
+                "SELECT %s FROM events WHERE %s ORDER BY at" % (", ".join(cols), " AND ".join(where)), args).fetchall()
+        rows = [dict(zip(cols, r)) for r in found]
+        for r in rows:
+            for column in ("types", "errors", "views", "features", "crashes", "settings"):
+                r[column] = json.loads(r[column]) if r[column] else None
+            # Newer apps say how many minutes they were open; each "active" of older ones was 30.
+            if r["minutes"] is None:
+                r["minutes"] = 30 if r["event"] == "active" else 0
+        return rows
+
+    def summary(self, now=None, since=None, until=None, version=None, os_name=None):
+        """Numbers for the events between `since` and `until` (seconds; by default the last 30 days)."""
+        now = int(now if now is not None else time.time())
+        until = int(until if until is not None else now + 1)
+        since = int(since if since is not None else now - 30 * DAY)
+        rows = self.rows(since, until, version, os_name)
+        with self.lock:
+            q = lambda sql: self.db.execute(sql).fetchall()  # noqa: E731
             firsts = dict(q("SELECT install, MIN(at) FROM events GROUP BY install"))
-            versions_all = sorted((r[0] for r in q("SELECT DISTINCT version FROM events")), reverse=True)
+            weeks = q("SELECT DISTINCT install, (at - %d) / %d FROM events" % (MONDAY, WEEK))
+            versions_all = sorted((r[0] for r in q("SELECT DISTINCT version FROM events")), key=version_key, reverse=True)
             os_all = sorted(r[0] for r in q("SELECT DISTINCT os FROM events"))
-        active = lambda days: len({r["install"] for r in rows if r["at"] >= now - days * DAY})  # noqa: E731
         latest = {r["install"]: r for r in rows}  # rows are oldest first
         people = len(latest)
-        # Newer apps say how many minutes they were open; each "active" of older ones was 30.
-        minutes = sum(r["minutes"] if r["minutes"] is not None else (30 if r["event"] == "active" else 0) for r in rows)
+        active = lambda days: len({r["install"] for r in rows if r["at"] >= now - days * DAY})  # noqa: E731
 
-        def count_by(key):
-            seen = {}
-            for r in latest.values():
-                seen[r[key]] = seen.get(r[key], 0) + 1
-            return sorted(seen.items(), key=lambda kv: (-kv[1], kv[0]))
+        # A range still running is compared with the same stretch of the one before it.
+        # Only a period we have data for from its start gives a fair comparison.
+        passed = min(until, now + 1)
+        length = until - since
+        previous = None
+        if firsts and min(firsts.values()) < since - length + DAY:
+            before = self.rows(since - length, passed - length, version, os_name)
+            previous = {**totals(before, firsts, since - length), "series": series(before, firsts, since - length, passed - length)}
 
-        def read(text):
-            try:
-                v = json.loads(text or "{}")
-                return v if isinstance(v, dict) else {}
-            except ValueError:
-                return {}
+        def known(column):
+            """Each person's newest value of a field that older versions don't send."""
+            found = {r["install"]: r[column] for r in rows if r[column] is not None}
+            return list(found.values())
 
         types = {}
-        for r in latest.values():
-            for k, n in read(r["types"]).items():
+        for saved in known("types"):
+            for k, n in saved.items():
                 t = types.setdefault(k, {"type": k, "connections": 0, "people": 0})
                 t["connections"] += n
                 t["people"] += 1
+
         errors = {}
         for r in rows:
-            for k, n in read(r["errors"]).items():
+            for k, n in (r["errors"] or {}).items():
                 action, _, kind = k.partition(":")
                 e = errors.setdefault((action, kind, r["version"]), {"action": action, "kind": kind, "version": r["version"], "count": 0, "who": set()})
                 e["count"] += n
@@ -204,17 +276,19 @@ class Store:
         error_rows = sorted(errors.values(), key=lambda e: (-e["count"], e["action"]))[:100]
         for e in error_rows:
             e["people"] = len(e.pop("who"))
-        # Every day of the range, newest last (at most the last 92).
-        days = []
-        last = (min(until, now + 1) - 1) // DAY
-        first = max(since // DAY, last - 91)
-        for day in range(first, last + 1):
-            start = day * DAY
-            days.append({
-                "day": time.strftime("%Y-%m-%d", time.gmtime(start)),
-                "people": len({r["install"] for r in rows if start <= r["at"] < start + DAY}),
-                "new": sum(1 for at in firsts.values() if start <= at < start + DAY),
-            })
+
+        updates = {}
+        for r in rows:
+            if r["updated_from"]:
+                updates.setdefault((r["updated_from"], r["version"]), set()).add(r["install"])
+        hours = [[0] * 24 for _ in range(7)]  # Monday first, UTC
+        for r in rows:
+            if r["event"] == "opened":
+                t = time.gmtime(r["at"])
+                hours[t.tm_wday][t.tm_hour] += 1
+        system = {r["install"]: (r["os"], r["distro"] or "", r["os_version"]) for r in rows if r["os_version"] or r["distro"]}
+        saved = [r["saved"] for r in latest.values()]
+        now_totals = totals(rows, firsts, since)
         named = [
             {"name": r["name"], "version": r["version"], "os": r["os"], "last": r["at"]}
             for r in sorted(latest.values(), key=lambda r: -r["at"]) if r["name"]
@@ -222,31 +296,153 @@ class Store:
         return {
             "from": time.strftime("%Y-%m-%d", time.gmtime(since)),
             "to": time.strftime("%Y-%m-%d", time.gmtime(until - 1)),
-            "people": everyone,
+            "now": now,
+            "people": len(firsts),
             "activeToday": active(1),
             "active7": active(7),
             "activeInRange": people,
-            "newInRange": sum(1 for at in firsts.values() if since <= at < until),
-            "hours": round(minutes / 60, 1),
-            "hoursPerPerson": round(minutes / 60 / people, 1) if people else 0,
+            "newInRange": now_totals["new"],
+            "hours": now_totals["hours"],
+            "hoursPerPerson": now_totals["hoursPerPerson"],
             "avgConnected": round(sum(r["connected"] for r in rows) / len(rows), 1) if rows else 0,
-            "avgSaved": round(sum(r["saved"] for r in latest.values()) / people, 1) if people else 0,
-            "versions": count_by("version"),
-            "os": count_by("os"),
+            "avgSaved": round(sum(saved) / people, 1) if people else 0,
+            "totals": now_totals,
+            "previous": previous,
+            "series": series(rows, firsts, since, passed),
+            "hourly": hours,
+            "retention": retention(weeks, (until - 1 - MONDAY) // WEEK, (now - MONDAY) // WEEK),
+            # People on a version that sends the newer details, out of `activeInRange`.
+            "detailed": len(known("views")),
+            "versions": tally(r["version"] for r in latest.values()),
+            "os": tally(r["os"] for r in latest.values()),
+            "arch": tally(r["arch"] for r in latest.values()),
+            "systems": [{"os": o, "distro": d, "version": v or "", "people": n} for (o, d, v), n in tally(system.values())],
+            "languages": tally(known("language")),
+            "themes": tally(known("theme")),
+            "sessions": in_order(SESSION_BANDS, (r["last_session"] for r in rows)),
+            "servers": [[label, sum(1 for n in saved if low <= n <= high)] for label, low, high in SERVER_BANDS],
+            "settings": tally(x for on in known("settings") for x in on),
+            "settingsKnown": len(known("settings")),
+            "updates": sorted(({"from": a, "to": b, "people": len(who)} for (a, b), who in updates.items()), key=lambda u: (-u["people"], u["to"], u["from"])),
+            "views": uses(rows, "views"),
+            "features": uses(rows, "features"),
+            "crashes": uses(rows, "crashes"),
             "types": sorted(types.values(), key=lambda t: (-t["connections"], t["type"])),
             "errors": error_rows,
             "named": named[:200],
             "allVersions": versions_all,
             "allOs": os_all,
-            "daily": days,
         }
+
+
+def version_key(v):
+    """1.10.0 after 1.9.0, and a beta before its release."""
+    main, _, pre = v.partition("-")
+    return [int(x) if x.isdigit() else 0 for x in main.split(".")], pre == "", pre
+
+
+def tally(values):
+    """[value, how many], most first."""
+    seen = {}
+    for v in values:
+        seen[v] = seen.get(v, 0) + 1
+    return [[k, n] for k, n in sorted(seen.items(), key=lambda kv: (-kv[1], str(kv[0])))]
+
+
+def in_order(names, values):
+    seen = dict(tally(values))
+    return [[n, seen.get(n, 0)] for n in names]
+
+
+def uses(rows, column):
+    """[{id, count, people}] of a column of counts, most people first."""
+    out = {}
+    for r in rows:
+        for k, n in (r[column] or {}).items():
+            u = out.setdefault(k, {"id": k, "count": 0, "who": set()})
+            u["count"] += n
+            u["who"].add(r["install"])
+    found = [{"id": u["id"], "count": u["count"], "people": len(u["who"])} for u in out.values()]
+    return sorted(found, key=lambda u: (-u["people"], -u["count"], u["id"]))
+
+
+def totals(rows, firsts, since):
+    """The headline numbers of some events that start at `since`."""
+    who = {r["install"] for r in rows}
+    crashed = {r["install"] for r in rows if r["crashes"]}
+    counted = {r["install"] for r in rows if r["crashes"] is not None}
+    hours = sum(r["minutes"] for r in rows) / 60
+    new = sum(1 for i in who if firsts[i] >= since)
+    return {
+        "people": len(who),
+        "new": new,
+        "returning": len(who) - new,
+        "opens": sum(1 for r in rows if r["event"] == "opened"),
+        "hours": round(hours, 1),
+        "hoursPerPerson": round(hours / len(who), 1) if who else 0,
+        "errors": sum(sum((r["errors"] or {}).values()) for r in rows),
+        # None, not 0, when nobody's version reports crashes.
+        "crashes": sum(sum((r["crashes"] or {}).values()) for r in rows) if counted else None,
+        # Of the people whose version reports crashes; None when nobody's does.
+        "crashFree": round(100 * (1 - len(crashed) / len(counted)), 1) if counted else None,
+    }
+
+
+def series(rows, firsts, since, until):
+    """Totals per hour (one day), per day, or per week (over 92 days), oldest first."""
+    length = until - since
+    step = HOUR if length <= DAY else DAY if length <= 92 * DAY + 1 else WEEK
+    first = since - since % min(step, DAY)
+    count = max(1, -(-(until - first) // step))
+    parts = [[] for _ in range(count)]
+    for r in rows:
+        parts[(r["at"] - first) // step].append(r)
+    out = []
+    for i, part in enumerate(parts):
+        t = totals(part, firsts, first + i * step)
+        out.append({"at": first + i * step, "step": step,
+                    **{k: t[k] or 0 for k in ("people", "new", "opens", "hours", "errors", "crashes")}})
+    return out
+
+
+def retention(weeks, last, current, shown=8):
+    """Of the people first seen in each week, the share who used Orbital in each later week."""
+    seen = {}
+    for install, week in weeks:
+        seen.setdefault(install, set()).add(week)
+    out = []
+    for start in range(last - shown + 1, last + 1):
+        group = [w for w in seen.values() if min(w) == start]
+        later = [round(100 * sum(1 for w in group if start + n in w) / len(group)) for n in range(1, min(last, current - 1) - start + 1)] if group else []
+        out.append({"week": time.strftime("%Y-%m-%d", time.gmtime(start * WEEK + MONDAY)), "people": len(group), "back": later})
+    return out
 
 
 def counts(v, key):
     if not isinstance(v, dict):
         return {}
     good = {k: n for k, n in v.items() if key.match(str(k)) and isinstance(n, int) and not isinstance(n, bool) and 0 < n <= 100000}
-    return dict(list(good.items())[:50])
+    return dict(list(good.items())[:200])
+
+
+def listed(v, allowed):
+    """Counts under names from a fixed list; a well-formed name that isn't in it (a newer app's) counts as "other".
+    None when the app doesn't send them."""
+    if not isinstance(v, dict):
+        return None
+    out = {}
+    for k, n in counts(v, NAME_KEY).items():
+        k = k if k in allowed else "other"
+        out[k] = out.get(k, 0) + n
+    return out
+
+
+def one_of(v, allowed):
+    return v if isinstance(v, str) and v in allowed else None
+
+
+def matching(v, pattern):
+    return v if isinstance(v, str) and pattern.match(v) else None
 
 
 def clean(body):
@@ -274,7 +470,18 @@ def clean(body):
     minutes = e.get("minutes")
     out["minutes"] = minutes if isinstance(minutes, int) and not isinstance(minutes, bool) and 0 <= minutes <= 10080 else None
     out["types"] = counts(e.get("types"), TYPE_KEY)
-    out["errors"] = counts(e.get("errors"), ERROR_KEY)
+    out["errors"] = {k: n for k, n in counts(e.get("errors"), ERROR_KEY).items() if k.partition(":")[2] in ERROR_KINDS}
+    out["os_version"] = matching(e.get("osVersion"), OS_VERSION)
+    out["distro"] = one_of(e.get("distro"), DISTROS)
+    out["language"] = one_of(e.get("language"), LANGUAGES)
+    out["theme"] = one_of(e.get("theme"), THEMES)
+    out["updated_from"] = matching(e.get("updatedFrom"), VERSION)
+    out["last_session"] = one_of(e.get("lastSession"), SESSION_BANDS)
+    out["views"] = listed(e.get("views"), VIEWS)
+    out["features"] = listed(e.get("features"), FEATURES)
+    out["crashes"] = listed(e.get("crashes"), PARTS + VIEWS)
+    settings = e.get("settings")
+    out["settings"] = [x for x in SETTINGS if x in settings] if isinstance(settings, list) else None
     name = e.get("name")
     name = CONTROL.sub("", name).replace("\n", " ").strip()[:MAX_NAME] if isinstance(name, str) else ""
     out["name"] = name or None
@@ -332,96 +539,30 @@ def clean_feedback(body):
     return out if ok else None
 
 
-def feedback_html(items):
-    if not items:
-        return "<p>No feedback yet.</p>"
-    out = []
-    for f in items:
-        when = time.strftime("%Y-%m-%d %H:%M", time.gmtime(f["at"]))
-        meta = " · ".join(html.escape(x) for x in (f["kind"], f["about"], f"Orbital {f['version']}", f["os"]) if x)
-        contact = f"<div class=contact>Reply to: {html.escape(f['contact'])}</div>" if f["contact"] else ""
-        out.append(
-            f"<article class='fb {html.escape(f['kind'])}'><header><b>{meta}</b><span>{when}</span></header>"
-            f"<div class=msg>{html.escape(f['message'])}</div>{contact}</article>"
-        )
-    return "".join(out)
+WEB_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".woff2": "font/woff2"}
 
 
-def page(s, items=(), version="", os_name=""):
-    top = max([d["people"] for d in s["daily"]] + [1])
-    rows = "".join(
-        f"<tr><td>{d['day']}</td><td>{d['people']}</td><td>{d['new']}</td>"
-        f"<td><div class=bar style='width:{min(100, d['people'] * 100 // top)}%'></div></td></tr>"
-        for d in reversed(s["daily"])
-    )
-    esc = lambda v: html.escape(str(v))  # noqa: E731
-    lst = lambda kv: "".join(f"<li><b>{esc(k)}</b> {n}</li>" for k, n in kv) or "<li>—</li>"  # noqa: E731
-    card = lambda label, value, hint="": f"<div class=card><small>{label}</small><b>{value}</b><span>{hint}</span></div>"  # noqa: E731
-    table = lambda head, body: f"<table><tr>{''.join(f'<th>{h}</th>' for h in head)}</tr>{body}</table>" if body else "<p>Nothing in these dates.</p>"  # noqa: E731
-    types = "".join(f"<tr><td>{esc(t['type'])}</td><td>{t['connections']}</td><td>{t['people']}</td></tr>" for t in s["types"])
-    errors = "".join(
-        f"<tr><td>{esc(e['action'])}</td><td>{esc(e['kind'])}</td><td>{esc(e['version'])}</td><td>{e['count']}</td><td>{e['people']}</td></tr>"
-        for e in s["errors"]
-    )
-    named = "".join(
-        f"<tr><td>{esc(n['name'])}</td><td>{esc(n['version'])}</td><td>{esc(n['os'])}</td><td>{time.strftime('%Y-%m-%d %H:%M', time.gmtime(n['last']))}</td></tr>"
-        for n in s["named"]
-    )
-    options = lambda values, chosen: "<option value=''>All</option>" + "".join(  # noqa: E731
-        f"<option{' selected' if v == chosen else ''}>{esc(v)}</option>" for v in values
-    )
-    today = time.time()
-    day = lambda back: time.strftime("%Y-%m-%d", time.gmtime(today - back * DAY))  # noqa: E731
-    quick = " ".join(f"<a href='?from={day(n - 1)}&to={day(0)}'>{label}</a>" for n, label in ((1, "Today"), (7, "7 days"), (30, "30 days"), (90, "90 days")))
-    return f"""<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
-<title>Orbital usage</title>
-<style>
-:root{{--bg:#12161d;--card:#1a2029;--ink:#e6e9ef;--dim:#8a93a3;--amber:#f0b44c;--line:#262e3a}}
-@media (prefers-color-scheme: light){{:root{{--bg:#f4f5f7;--card:#fff;--ink:#1b2230;--dim:#667085;--line:#e3e6eb}}}}
-body{{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 -apple-system,"IBM Plex Sans",system-ui,sans-serif}}
-main{{max-width:960px;margin:0 auto;padding:24px 16px}}
-.filters{{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:18px;color:var(--dim)}}.filters input,.filters select,.filters button{{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:4px 8px;font:inherit}}
-.filters a{{color:var(--amber);margin-right:8px}}.scroll{{max-height:420px;overflow:auto}}h1{{font-size:20px;margin:0 0 4px}}p{{color:var(--dim);margin:0 0 20px}}
-.cards{{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:22px}}
-.card{{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:flex;flex-direction:column}}
-.card small{{color:var(--dim)}}.card b{{font-size:26px}}.card span{{color:var(--dim);font-size:12px}}
-.cols{{display:grid;grid-template-columns:2fr 1fr;gap:16px}}@media (max-width:700px){{.cols{{grid-template-columns:1fr}}}}
-table{{width:100%;border-collapse:collapse}}td,th{{padding:5px 6px;border-bottom:1px solid var(--line);text-align:left;font-variant-numeric:tabular-nums}}
-th{{color:var(--dim);font-weight:500}}.bar{{height:8px;background:var(--amber);border-radius:4px;min-width:2px}}
-ul{{list-style:none;padding:0;margin:0 0 16px}}li{{padding:3px 0;border-bottom:1px solid var(--line)}}li b{{display:inline-block;min-width:90px}}
-h2{{font-size:14px;color:var(--dim);font-weight:500;margin:0 0 8px}}
-.fb{{background:var(--card);border:1px solid var(--line);border-left:3px solid var(--dim);border-radius:8px;padding:10px 12px;margin-bottom:8px}}
-.fb.problem{{border-left-color:#e5645a}}.fb.idea{{border-left-color:var(--amber)}}.fb.praise{{border-left-color:#4fbf8b}}
-.fb header{{display:flex;justify-content:space-between;gap:10px;color:var(--dim);font-size:12px;margin-bottom:4px}}.fb header b{{color:var(--ink);font-weight:500}}
-.msg{{white-space:pre-wrap;overflow-wrap:anywhere}}.contact{{color:var(--dim);font-size:12px;margin-top:6px}}
-</style>
-<main>
-<h1>Orbital usage</h1><p>Anonymous counts from copies of Orbital with statistics on. Dates and times in UTC.</p>
-<form method=get class=filters>
-<label>From <input type=date name=from value="{s['from']}"></label>
-<label>To <input type=date name=to value="{s['to']}"></label>
-<label>Version <select name=version>{options(s['allVersions'], version)}</select></label>
-<label>System <select name=os>{options(s['allOs'], os_name)}</select></label>
-<button>Show</button> <span>{quick}</span>
-</form>
-<div class=cards>
-{card("People, all time", s["people"])}
-{card("Active today", s["activeToday"], "last 24 hours, within these dates")}
-{card("Active this week", s["active7"], "last 7 days, within these dates")}
-{card("Active in these dates", s["activeInRange"], f"{s['newInRange']} new")}
-{card("Hours open", f"{s['hours']:g}", f"{s['hoursPerPerson']:g} h per person")}
-{card("Servers per person", f"{s['avgSaved']:g}", f"saved · {s['avgConnected']:g} connected at a time")}
-</div>
-<div class=cols>
-<div><h2>By day</h2><div class=scroll>{table(("Day", "People", "New", ""), rows)}</div></div>
-<div><h2>Versions</h2><ul>{lst(s["versions"])}</ul><h2>Systems</h2><ul>{lst(s["os"])}</ul>
-<h2>Connection types</h2>{table(("Type", "Saved", "People"), types)}</div>
-</div>
-<h2 style="margin-top:24px">Errors</h2>{table(("Action", "Kind", "Version", "Times", "People"), errors)}
-<h2 style="margin-top:24px">People who chose to share their name</h2>{table(("Name or contact", "Version", "System", "Last seen"), named)}
-<h2 style="margin-top:24px">Feedback (newest first)</h2>
-{feedback_html(items)}
-</main>"""
+def web_files(folder=os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")):
+    """The dashboard's files, read once: address → (content, type). Only these can be asked for."""
+    files = {}
+    for where, _, names in os.walk(folder):
+        for name in names:
+            kind = WEB_TYPES.get(os.path.splitext(name)[1])
+            if kind:
+                path = os.path.join(where, name)
+                with open(path, "rb") as f:
+                    files["/" + os.path.relpath(path, folder).replace(os.sep, "/")] = (f.read(), kind)
+    if "/index.html" in files:
+        files["/"] = files["/index.html"]
+    return files
+
+
+# The page runs only its own script and talks only to this server.
+PAGE_HEADERS = (
+    ("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
+    ("X-Content-Type-Options", "nosniff"),
+    ("Referrer-Policy", "no-referrer"),
+)
 
 
 def filters(query):
@@ -444,7 +585,9 @@ def filters(query):
     )
 
 
-def make_handler(store, token):
+def make_handler(store, token, web=None):
+    web = web_files() if web is None else web
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "orbital-stats"
         sys_version = ""
@@ -496,22 +639,56 @@ def make_handler(store, token):
             path = url.path
             if path == "/healthz":
                 return self.send(200, b"ok")
-            if path not in ("/", "/v1/summary", "/v1/feedback"):
+            if path not in ("/", "/v1/summary", "/v1/feedback") and path not in web:
                 return self.send(404)
             if not self.authorized():
                 return self.send(401, b"sign in", extra=[("WWW-Authenticate", 'Basic realm="Orbital usage"')])
             if path == "/v1/feedback":
                 return self.send(200, json.dumps(store.feedback()).encode(), "application/json")
-            since, until, version, os_name = filters(url.query)
-            s = store.summary(since=since, until=until, version=version, os_name=os_name)
             if path == "/v1/summary":
+                since, until, version, os_name = filters(url.query)
+                s = store.summary(since=since, until=until, version=version, os_name=os_name)
                 return self.send(200, json.dumps(s).encode(), "application/json")
-            items = [f for f in store.feedback()
-                     if (since is None or f["at"] >= since) and (until is None or f["at"] < until)
-                     and (not version or f["version"] == version) and (not os_name or f["os"] == os_name)]
-            self.send(200, page(s, items, version, os_name).encode(), "text/html; charset=utf-8")
+            if path not in web:
+                return self.send(500, b"The dashboard's files are missing: put the web folder next to orbital_stats.py and restart.")
+            body, kind = web[path]
+            self.send(200, body, kind, extra=PAGE_HEADERS)
 
     return Handler
+
+
+def selftest_details(ev, a, b, now):
+    """The details newer apps send: only known words are kept, and they add up."""
+    sent = clean(json.dumps(ev(
+        a, osVersion="15", language="ru", theme="dark", updatedFrom="1.3.3", lastSession="2to8h",
+        settings=["auto_lock", "db.internal"], views={"docker": 3, "brand_new_page": 2, "db.internal": 1, "/etc/shadow": 4},
+        features={"safe_save": 2, "rm -rf": 1}, crashes={"sidebar": 1},
+        errors={"connect:AuthFailed": 1, "connect:Hunter": 1})).encode())
+    assert sent["views"] == {"docker": 3, "other": 2} and sent["features"] == {"safe_save": 2}, sent
+    assert sent["settings"] == ["auto_lock"] and sent["errors"] == {"connect:AuthFailed": 1}, sent
+    odd = clean(json.dumps(ev(
+        b, osVersion="15 on db.internal", distro="acme", language=["ru"], theme="/etc", updatedFrom="a b", lastSession="yesterday",
+        settings="all", views="docker", features=[1], crashes={"sidebar": -1})).encode())
+    assert odd and [odd[k] for k in ("os_version", "distro", "language", "theme", "updated_from", "last_session", "settings", "views", "features")] == [None] * 9 and odd["crashes"] == {}, odd
+    s = Store(":memory:")
+    s.add(sent, now)
+    s.add(clean(json.dumps(ev(a, "opened", views={"docker": 1}, crashes={})).encode()), now - DAY)
+    s.add(clean(json.dumps(ev(b, "opened", os="linux", distro="ubuntu", osVersion="24.04", saved=30, views={"files": 1, "docker": 1}, crashes={})).encode()), now - 2 * DAY)
+    s.add(clean(json.dumps(ev(b, "opened")).encode()), now - 9 * DAY)  # an older app
+    s.add(clean(json.dumps(ev(b)).encode()), now - 15 * DAY)
+    x = s.summary(now, since=now - 7 * DAY)
+    assert x["views"][0] == {"id": "docker", "count": 5, "people": 2}, x["views"]
+    assert x["updates"] == [{"from": "1.3.3", "to": "1.3.4", "people": 1}] and x["languages"] == [["ru", 1]], x
+    assert {"os": "linux", "distro": "ubuntu", "version": "24.04", "people": 1} in x["systems"], x["systems"]
+    assert dict(x["sessions"])["2to8h"] == 1 and dict(x["servers"])["26+"] == 1 and x["settings"] == [["auto_lock", 1]], x
+    assert x["totals"]["crashFree"] == 50.0 and x["totals"]["new"] == 1 and x["detailed"] == 2, x["totals"]
+    assert x["previous"]["people"] == 1 and x["previous"]["crashFree"] is None, x["previous"]
+    assert len(x["previous"]["series"]) == len(x["series"]) == 8, x
+    assert sum(map(sum, x["hourly"])) == 2, x["hourly"]
+    assert sum(w["people"] for w in x["retention"]) == 2 and any(w["back"] and max(w["back"]) == 100 for w in x["retention"]), x["retention"]
+    long = s.summary(now, since=now - 200 * DAY)
+    assert long["series"][0]["step"] == WEEK and sum(p["opens"] for p in long["series"]) == 3, long["series"]
+    assert version_key("1.10.0") > version_key("1.9.0") > version_key("1.9.0-beta.1")
 
 
 def selftest():
@@ -538,7 +715,9 @@ def selftest():
     assert r["people"] == 2 and r["activeToday"] == 1 and r["active7"] == 2 and r["activeInRange"] == 2, r
     assert r["hours"] == 2.0 and r["hoursPerPerson"] == 1.0, r
     assert dict(r["os"]) == {"macos": 1, "linux": 1}, r
-    assert len(r["daily"]) == 31 and r["daily"][-1]["people"] == 1, r
+    assert len(r["series"]) == 31 and r["series"][-1]["people"] == 1, r["series"]
+    assert r["previous"] is None, "no fair comparison without data for the whole earlier period"
+    assert r["detailed"] == 0 and r["views"] == [] and r["totals"]["crashFree"] is None, "older apps don't send these"
     # Newer fields: counted, filtered by date and version; odd ones dropped, not the event.
     s2 = Store(":memory:")
     s2.add(clean(json.dumps(ev(a, minutes=180, types={"sftp": 3, "a b": 1}, errors={"connect:AuthFailed": 2, "x y": 1}, name=" Alex\x07 ")).encode()), now)
@@ -554,8 +733,7 @@ def selftest():
     assert filters("from=2027-01-01&to=2027-01-02&version=1.4.0&os=bad%20os")[2:] == ("1.4.0", "")
     f_since, f_until = filters("from=2027-01-01&to=2027-01-02")[:2]
     assert f_until - f_since == 2 * DAY and filters("from=junk")[0] is None
-    assert "Alex" in page(x) and "connect" in page(x)
-    assert "<script>" not in page(s2.summary(now), (), "<script>", "")
+    selftest_details(ev, a, b, now)
     # A database from before these columns gets them.
     import tempfile
     with tempfile.TemporaryDirectory() as d:
@@ -565,8 +743,11 @@ def selftest():
         c.execute("INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?)", (now, a, a, "active", "1.3.4", "macos", "aarch64", 1, 2))
         c.commit()
         c.close()
-        assert Store(old).summary(now + 1)["hours"] == 0.5
-    assert "<title>Orbital usage</title>" in page(r)
+        upgraded = Store(old)
+        assert upgraded.summary(now + 1)["hours"] == 0.5
+        upgraded.add(clean(json.dumps(ev(b, views={"docker": 1})).encode()), now)
+        both = Store(old).summary(now + 1)  # and opening it again changes nothing
+        assert both["activeInRange"] == 2 and both["detailed"] == 1, both
     # Old events go once a day.
     s.add(clean(json.dumps(ev(b)).encode()), now + KEEP_DAYS * DAY)
     assert s.db.execute("SELECT COUNT(*) FROM events WHERE at < ?", (now,)).fetchone()[0] == 0
@@ -583,8 +764,11 @@ def selftest():
     assert s.add_feedback(clean_feedback(fb(kind="problem", contact="me@example.com")), now + 1) is True
     items = s.feedback()
     assert [i["kind"] for i in items] == ["problem", "idea"] and items[0]["contact"] == "me@example.com", items
-    shown = page(r, items)
-    assert "&lt;b&gt;compose&lt;/b&gt;" in shown and "<b>compose</b>" not in shown, "feedback must be escaped"
+    # The dashboard writes people's words as text only, never as HTML.
+    web = web_files()
+    assert {"/", "/app.js", "/style.css"} <= set(web), "the web folder must be next to orbital_stats.py"
+    assert not re.search(rb"innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(", web["/app.js"][0])
+    assert b"http" not in web["/"][0].replace(b"http://www.w3.org/2000/svg", b""), "nothing is loaded from elsewhere"
     for i in range(FEEDBACK_PER_HOUR - 2):
         assert s.add_feedback(f, now + 2 + i)
     assert s.add_feedback(f, now + 100) is False, "hourly brake"

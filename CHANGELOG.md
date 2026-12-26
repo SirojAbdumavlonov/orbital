@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **More in the anonymous statistics**: they now also count which pages and features are used, crashes, your system's version, language and theme. They are on by default, and Orbital no longer asks about them when it starts. If you turned them off, they stay off. Settings → Privacy lists what is sent and turns them off. Server names, addresses, files, commands and anything you type are never sent.
+
 ## 3.15.0 (2026-12-25)
 
 - **Reconnects by itself**: when the connection to a server is lost, Orbital keeps trying until it answers, for example after a restart. It does this only for the server you have open in the selected window. Others wait until you go back to them, and a server that needs a password or a code from you waits for Reconnect.
