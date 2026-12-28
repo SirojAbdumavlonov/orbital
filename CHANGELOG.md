@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 3.17.0 (2026-12-28)
+
 - **Safe updates**: updates a Docker Compose app and puts the old version back by itself, data included, if the new one doesn't work. You see the release notes first, with possible breaking changes marked, and choose what is copied. The server does the work, so it finishes even if your connection drops. For 7 days you can go back with one click. A database's new major version, which can't read the old files, is refused with the reason. Needs root or sudo on the server.
 - **Ask your AI**: opens Claude Code, Codex or Gemini CLI beside your server, already connected to it, with your question. It uses the account you signed in to there, so no API key is needed. The Ask AI button is on the logs of services and containers and on error messages, and in the search (⌘K) for a question of your own. The program can only look until you allow more, and every change waits for your Approve.
 - **Copy for AI**: the same button prepares the details and log lines with likely secrets hidden, ready to paste in ChatGPT, Claude, Gemini or any other chat.
