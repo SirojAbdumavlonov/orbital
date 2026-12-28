@@ -17,7 +17,7 @@ export function Toasts() {
       closeButton
       visibleToasts={4}
       style={{ "--toasts-behind": behind > 0 ? `"+${behind}"` : "none" } as CSSProperties}
-      toastOptions={{ unstyled: true, classNames: { toast: "toast", title: "toast-title", description: "toast-body", actionButton: "btn primary toast-action", closeButton: "toast-close", success: "success", error: "error", icon: "toast-icon" } }}
+      toastOptions={{ unstyled: true, classNames: { toast: "toast", title: "toast-title", description: "toast-body", actionButton: "btn primary toast-action", cancelButton: "btn toast-action", closeButton: "toast-close", success: "success", error: "error", icon: "toast-icon" } }}
     />
   );
 }

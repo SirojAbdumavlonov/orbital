@@ -4,6 +4,13 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **Safe updates**: updates a Docker Compose app and puts the old version back by itself, data included, if the new one doesn't work. You see the release notes first, with possible breaking changes marked, and choose what is copied. The server does the work, so it finishes even if your connection drops. For 7 days you can go back with one click. A database's new major version, which can't read the old files, is refused with the reason. Needs root or sudo on the server.
+- **Ask your AI**: opens Claude Code, Codex or Gemini CLI beside your server, already connected to it, with your question. It uses the account you signed in to there, so no API key is needed. The Ask AI button is on the logs of services and containers and on error messages, and in the search (⌘K) for a question of your own. The program can only look until you allow more, and every change waits for your Approve.
+- **Copy for AI**: the same button prepares the details and log lines with likely secrets hidden, ready to paste in ChatGPT, Claude, Gemini or any other chat.
+- **AI agents see more**: they can also search logs, list recent changes, busy processes, open ports, certificates, scheduled jobs and waiting updates, and run the security audit. All of these only read.
+- **Dates in Files**: every file and folder shows when it was last changed.
+- **Connect with one click**: Settings, AI agents adds Orbital to Claude Code or Gemini CLI for you, for using them outside Orbital. Gemini CLI is new in that list.
+
 ## 3.16.0 (2026-12-27)
 
 - **More in the anonymous statistics**: they now also count which pages and features are used, crashes, your system's version, language and theme. They are on by default, and Orbital no longer asks about them when it starts. If you turned them off, they stay off. Settings → Privacy lists what is sent and turns them off. Server names, addresses, files, commands and anything you type are never sent.

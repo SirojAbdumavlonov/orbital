@@ -1,3 +1,5 @@
+import { SafeUpdate, UpdateStage } from "../components/SafeUpdate";
+import { lastOf } from "../lib/safeUpdate";
 import { startContainer } from "../lib/afterStart";
 import { DockerPrune } from "../components/DockerPrune";
 import { Why } from "../components/Why";
@@ -10,7 +12,7 @@ import { DockerImages } from "./DockerImages";
 import { ContainerLimitsDialog } from "../components/ContainerLimitsDialog";
 import { confirm, StateDot, DrawerClose, Skeleton } from "../components/ui";
 import { Modal } from "../components/ui";
-import { api, asApiError, ImageUpdate, ComposeAction, ComposeTarget, Container, ContainerAction, ContainerStats, ExecOutput } from "../lib/api";
+import { api, asApiError, ImageUpdate, SafeUpdate as SafeUpdateInfo, ComposeAction, ComposeTarget, Container, ContainerAction, ContainerStats, ExecOutput } from "../lib/api";
 import { crashFacts, explain } from "../lib/containerCrash";
 import { publishedPorts } from "../lib/ports";
 import { forward } from "./TunnelsView";
@@ -147,6 +149,12 @@ function ContainersView({ s, modeSwitch }: { s: SessionState; modeSwitch: ReactN
   const [updates, setUpdates] = useKept<ImageUpdate[] | null>(`${s.info.id}:docker:updates`, null);
   const [checking, setChecking] = useState(false);
   const [updating, setUpdating] = useState(false);
+  // Kept while the container is recreated under another id.
+  const [updateOpen, setUpdateOpen] = useState<{ project: string; service: string; outdated: boolean } | null>(null);
+  const [safeUpdates, setSafeUpdates] = useKept<SafeUpdateInfo[] | null>(`${s.info.id}:docker:safe-updates`, null);
+  // Their folder is readable by root only, so without sudo there is nothing to show.
+  const loadSafeUpdates = () => void api.safeUpdates(sid).then(setSafeUpdates).catch(() => {});
+  useEffect(loadSafeUpdates, [sid]);
   const toast = useStore((x) => x.toast);
   async function checkUpdates(quiet = false) {
     setChecking(true);
@@ -236,7 +244,19 @@ function ContainersView({ s, modeSwitch }: { s: SessionState; modeSwitch: ReactN
   const counts = { running: list.filter((c) => c.state === "running").length, stopped: list.filter(isStopped).length, paused: list.filter((c) => c.state === "paused").length };
 
   const curUpdate = cur ? updateOf(cur, updates) : null;
-  /** Download the newer image and recreate this service with it. */
+  const target = composeOf(inspect);
+  const lastUpdate = lastOf(safeUpdates, cur?.composeProject);
+  const openUpdate = () => target?.service && setUpdateOpen({ project: target.project, service: target.service, outdated: isOutdated(curUpdate) });
+  /** Recreated under a new id: find it again by name. */
+  async function refound() {
+    if (!cur) return;
+    const now = await api.listContainers(sid);
+    setList(now);
+    setSel(now.find((c) => c.names === cur.names)?.id ?? null);
+    void checkUpdates(true);
+    loadSafeUpdates();
+  }
+  /** Download the newer image and recreate this service with it, without a copy of its data. */
   async function updateService() {
     const target = composeOf(inspect);
     if (!cur || !target?.service) return;
@@ -259,11 +279,7 @@ function ContainersView({ s, modeSwitch }: { s: SessionState; modeSwitch: ReactN
         });
         if (o.exitCode !== 0) return;
       }
-      // Recreated under a new id: find it again by name.
-      const now = await api.listContainers(sid);
-      setList(now);
-      setSel(now.find((c) => c.names === cur.names)?.id ?? null);
-      void checkUpdates(true);
+      await refound();
     } catch {
       // The job reports the error.
     } finally {
@@ -393,8 +409,14 @@ function ContainersView({ s, modeSwitch }: { s: SessionState; modeSwitch: ReactN
                         : "The registry has a newer image for this tag."
                   }</span>
                   {isOutdated(curUpdate) && (cur.composeProject
-                    ? <button className="btn" disabled={busy || updating || !composeOf(inspect)?.service} onClick={() => void updateService()}><CircleArrowUp size={13} /> Update…</button>
+                    ? <button className="btn" disabled={busy || updating || !composeOf(inspect)?.service} onClick={() => openUpdate()}><CircleArrowUp size={13} /> Update…</button>
                     : <span className="faint">It wasn't started with Compose, so recreate it with the command it was started with.</span>)}
+                </div>
+              )}
+              {lastUpdate && (
+                <div className={`upd-line${["stuck", "interrupted"].includes(lastUpdate.stage) ? " bad" : ""}`}>
+                  <UpdateStage u={lastUpdate} />
+                  <button className="link" onClick={() => openUpdate()}>Details…</button>
                 </div>
               )}
               {cur.state === "running" && publishedPorts(cur.ports).length > 0 && (
@@ -432,6 +454,15 @@ function ContainersView({ s, modeSwitch }: { s: SessionState; modeSwitch: ReactN
           )}
         </aside>
       </div>
+      {updateOpen && (
+        <SafeUpdate
+          s={s}
+          {...updateOpen}
+          onPlain={() => void updateService()}
+          onChange={() => void refound()}
+          onClose={() => setUpdateOpen(null)}
+        />
+      )}
       {moving && <MoveContainerDialog s={s} c={moving} onClose={() => setMovingId(null)} />}
       {limitsFor && <ContainerLimitsDialog s={s} id={limitsFor.id} name={limitsFor.names} onClose={() => { setLimitsFor(null); load(); }} />}
     </div>

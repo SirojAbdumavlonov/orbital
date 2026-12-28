@@ -18,14 +18,14 @@ export const FEATURE_OF: Record<string, string> = {
   find_files: "find_files", search_text: "search_text", compress: "archives", extract_archive: "archives",
   create_website: "new_website", website_test: "website_test", diagnose_site: "diagnose_site",
   certbot_issue: "certificate", certbot_issue_dns: "certificate", certbot_renew: "certificate",
-  container_action: "container_action", compose_action: "compose_action", image_action: "image_action", move_container: "move_container",
+  container_action: "container_action", compose_action: "compose_action", safe_update: "safe_update", safe_update_back: "safe_update", image_action: "image_action", move_container: "move_container",
   service_action: "service_action", create_service: "new_service",
   install_software: "install_software", install_updates: "install_updates", package_change: "package_change",
   run_deploy: "deploy", create_stack: "stack_action", stack_action: "stack_action",
   backup_database: "backup", run_backup: "backup", save_backup_job: "backup_schedule", restore_backup: "restore", restore_scheduled_backup: "restore",
   cron_change: "cron_change", ufw_add: "firewall_rule", ufw_delete: "firewall_rule", firewalld_add: "firewall_rule", firewalld_remove: "firewall_rule",
   fail2ban_ban: "ban_address", block_address: "ban_address", harden_ssh: "harden_ssh", security_audit: "security_audit",
-  run_snippet: "snippet", open_tunnel: "tunnel", open_socks_proxy: "tunnel", explain: "ai_explain", agent_install: "ai_agent",
+  run_snippet: "snippet", open_tunnel: "tunnel", open_socks_proxy: "tunnel", explain: "ai_explain", open_ai_program: "ai_program", agent_install: "ai_agent",
   watch_install: "server_alerts", save_uptime_check: "uptime_check", status_page_save: "status_page", sql_query: "sql_query",
   cleanup_run: "cleanup", compare_servers: "compare_servers", generate_ssh_key: "ssh_key", generate_security_key: "ssh_key",
   create_user: "user_change", change_user: "user_change", terminal_record: "recording",
@@ -33,7 +33,7 @@ export const FEATURE_OF: Record<string, string> = {
   add_domain: "add_domain", reboot_server: "reboot", send_feedback: "feedback",
 };
 /** Features that aren't one of the engine's commands. */
-export const OTHER_FEATURES = ["app_update"] as const;
+export const OTHER_FEATURES = ["app_update", "ai_copy"] as const;
 
 /** Parts of the window with a crash guard of their own, by the guard's name. */
 export const PART_OF: Record<string, string> = {

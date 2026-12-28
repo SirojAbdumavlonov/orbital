@@ -353,6 +353,7 @@ pub fn run() {
             start_uptime(app.handle().clone(), &engine);
             start_agent_access(app.handle().clone(), &engine);
             app.manage(engine);
+            app.manage(commands::AiFolder(dir.join("ai")));
             lock::start_watch(app.handle().clone());
             #[cfg(target_os = "macos")]
             lock::watch_screen_lock(app.handle().clone());
@@ -381,6 +382,9 @@ pub fn run() {
             commands::delete_credential,
             commands::credential_links,
             commands::use_credential,
+            commands::ai_programs,
+            commands::open_ai_program,
+            commands::connect_ai_program,
             commands::agent_access_watch,
             commands::agent_access_state,
             commands::set_agent_access,
@@ -712,6 +716,13 @@ pub fn run() {
             commands::compress,
             commands::chown,
             commands::image_updates,
+            commands::safe_update_look,
+            commands::safe_update_download,
+            commands::update_notes,
+            commands::safe_update,
+            commands::safe_updates,
+            commands::safe_update_back,
+            commands::safe_update_forget,
             commands::download_folder,
             commands::cleanup_run,
             commands::stop_process,

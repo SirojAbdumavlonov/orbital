@@ -58,6 +58,7 @@ pub enum SubjectKind {
     Service,
     Container,
     Log,
+    Error,
 }
 
 impl SubjectKind {
@@ -66,6 +67,7 @@ impl SubjectKind {
             Self::Service => "systemd service",
             Self::Container => "Docker container",
             Self::Log => "log",
+            Self::Error => "message from the server tool,",
         }
     }
 }

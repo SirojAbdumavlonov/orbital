@@ -15,6 +15,7 @@ describe("agent usage guide", () => {
   it("builds the connect command for each agent", () => {
     const st = { port: 47391, token: "orb_x" };
     expect(connectText("claude-code", st)).toContain("claude mcp add --transport http orbital http://127.0.0.1:47391/mcp/claude-code");
+    expect(connectText("gemini", st)).toContain("gemini mcp add --scope user --transport http orbital http://127.0.0.1:47391/mcp/gemini");
     expect(connectText("codex", st)).toContain("[mcp_servers.orbital]");
     expect(connectText("cursor", st)).toContain("mcpServers");
   });

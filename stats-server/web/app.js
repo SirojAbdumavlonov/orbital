@@ -52,7 +52,7 @@ const NAMES = {
   connect: "Connect to a server", terminal: "Terminal", safe_save: "Safe save", save_file: "Save a file", copy_between_servers: "Copy between servers",
   search_text: "Search in files", website_test: "Test a website", diagnose_site: "Diagnose a site", certificate: "Get a certificate",
   service_action: "Start or stop a service", container_action: "Start or stop a container", ban_address: "Ban an address", harden_ssh: "Harden SSH",
-  ai_explain: "Explain with AI", ai_agent: "Install the AI agent", sql_query: "SQL query", ssh_key: "Create an SSH key", user_change: "Add or change a user",
+  ai_explain: "Explain with AI", ai_program: "Open an AI program", ai_copy: "Copy for AI", safe_update: "Update an app safely", ai_agent: "Install the AI agent", sql_query: "SQL query", ssh_key: "Create an SSH key", user_change: "Add or change a user",
   add_server: "Add a server", import_servers: "Import servers", add_domain: "Add a domain", app_update: "Update Orbital", snippet: "Run a snippet",
   tunnel: "Open a tunnel", cron_change: "Change a cron job", firewall_rule: "Change a firewall rule", stack_action: "Run a stack action", compose_action: "Compose action",
   // settings

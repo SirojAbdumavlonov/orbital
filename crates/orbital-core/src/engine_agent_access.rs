@@ -145,6 +145,10 @@ fn lines_arg(args: &Value) -> u32 {
     args.get("lines").and_then(Value::as_u64).unwrap_or(100).clamp(1, 500) as u32
 }
 
+fn hours_arg(args: &Value, most: u32) -> u32 {
+    args.get("hours").and_then(Value::as_u64).unwrap_or(24).clamp(1, most.into()) as u32
+}
+
 /// What goes back to the agent: likely secrets hidden, the newest part if it's long.
 fn for_agent(text: &str) -> String {
     let (clean, _) = crate::explain::clean(text);
@@ -605,6 +609,61 @@ impl Engine {
                 let real = self.agent_config_path(sid, text_arg(args, "path")?).await?;
                 Ok(for_agent(&self.read_file(sid, &real).await?.content))
             }
+            "search_logs" => {
+                let source = match args.get("where").and_then(Value::as_str).unwrap_or("journal") {
+                    "journal" => crate::logsearch::LogSource::Journal,
+                    "files" => crate::logsearch::LogSource::Files,
+                    _ => return Err(Error::InvalidInput("where is journal or files".into())),
+                };
+                let found = self
+                    .search_logs(sid, text_arg(args, "text")?, hours_arg(args, 24 * 14), source)
+                    .await?;
+                let lines: Vec<String> = found
+                    .hits
+                    .iter()
+                    .map(|h| format!("{}{}{}", h.file, if h.file.is_empty() { "" } else { ": " }, h.line))
+                    .collect();
+                Ok(for_agent(&format!(
+                    "{} lines match; the newest {} are:\n{}",
+                    found.total,
+                    lines.len(),
+                    lines.join("\n")
+                )))
+            }
+            "recent_changes" => {
+                let hours = hours_arg(args, crate::timeline::MAX_HOURS);
+                let since = (chrono::Utc::now() - chrono::Duration::hours(hours.into())).to_rfc3339();
+                let profile = self.session(sid).await?.profile.id.clone();
+                let mine = self.audit_query(&crate::audit::AuditFilter {
+                    profile_id: Some(profile),
+                    since: Some(since),
+                    limit: Some(100),
+                    hide_routine: true,
+                    ..Default::default()
+                })?;
+                // Never the commands themselves: they may hold more than they show.
+                let mine: Vec<Value> = mine
+                    .iter()
+                    .map(|e| json!({ "at": e.ts, "by": e.actor, "action": e.action, "target": e.target, "outcome": e.outcome }))
+                    .collect();
+                let mut server = self.server_events(sid, hours).await?;
+                server.events.truncate(150);
+                Ok(pretty(
+                    &json!({ "doneThroughOrbital": mine, "onTheServer": server.events, "serverRecordsIncomplete": server.partial }),
+                ))
+            }
+            "top_processes" => {
+                let mut r = self.process_usage(sid).await?;
+                r.processes.truncate(25);
+                r.by_program.truncate(15);
+                r.by_service.truncate(15);
+                Ok(pretty(&r))
+            }
+            "open_ports" => Ok(pretty(&self.listening_ports(sid).await?)),
+            "list_certificates" => Ok(pretty(&self.certbot_status(sid).await?)),
+            "list_cron_jobs" => Ok(pretty(&self.cron_report(sid).await?)),
+            "pending_updates" => Ok(pretty(&self.updates(sid).await?)),
+            "security_audit" => Ok(pretty(&self.security_audit(sid).await?)),
             _ => unreachable!("every Look tool is handled"),
         }
     }

@@ -1,13 +1,3 @@
-import { create } from "zustand";
-import type { ExplainSubject } from "./api";
-
-/** "Explain this": what's being asked about, while its window is open. */
-export const useExplain = create<{ subject: ExplainSubject | null; open: (s: ExplainSubject) => void; close: () => void }>((set) => ({
-  subject: null,
-  open: (subject) => set({ subject }),
-  close: () => set({ subject: null }),
-}));
-
 export type Block = { kind: "text" | "item" | "heading"; text: string } | { kind: "code"; text: string };
 
 /**

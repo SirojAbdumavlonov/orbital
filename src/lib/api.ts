@@ -224,12 +224,14 @@ export interface ApiError {
 
 export interface AiSettings { provider: AiProvider | "local"; model: string; /** Of a model of your own. */ address: string | null }
 export interface ExplainSubject {
-  kind: "service" | "container" | "log";
+  kind: "service" | "container" | "log" | "error";
   name: string;
   /** State, exit code and the like. Never environment variables. */
   facts: [string, string][];
   log: string;
 }
+/** An AI program on this computer that Orbital can open: the user's own, with its own sign-in. */
+export interface AiProgram { id: "claude-code" | "codex" | "gemini"; name: string; path: string }
 /** The text to review; `hidden` counts the private-looking values taken out. */
 export interface ExplainPrepared { text: string; hidden: number; linesLeftOut: number; instructions: string }
 export interface ExplainAnswer { answer: string; model: string; cutShort: boolean; sent: string }
@@ -1519,6 +1521,29 @@ export interface TextReport {
   timedOut: boolean;
 }
 
+/** What an image is: its version, build date and where it says its code is. */
+export interface ImageFacts { id: string; version: string | null; created: string | null; source: string | null }
+export interface UpdateData { path: string; label: string; bytes: number | null; problem: string | null; sharedWith: string[] }
+/** What updating a Compose service would touch. `next` is the downloaded new version. */
+export interface UpdateLook {
+  project: string; service: string; services: string[]; image: string;
+  now: ImageFacts; next: ImageFacts | null;
+  data: UpdateData[]; free: number;
+  blocked: string | null; needsExport: boolean; warnings: string[];
+}
+export interface UpdateNotes {
+  page: string | null;
+  notes: { version: string; date: string | null; text: string }[];
+  breaking: string[]; major: boolean; problem: string | null;
+}
+export interface SafeUpdate {
+  id: string; project: string; service: string; image: string;
+  from: string | null; to: string | null; at: number; skipped: string[];
+  stage: "running" | "done" | "undone" | "unchanged" | "stuck" | "interrupted";
+  events: { at: number; phase: string; detail: string }[];
+  log: string; bytes: number;
+}
+
 export interface ImageUpdate {
   /** The container's full id. */
   container: string;
@@ -1619,6 +1644,18 @@ export const api = {
   /** Fails with PreflightFailed when it could cost the user their access. */
   chown: (sessionId: string, path: string, owner: string | null, group: string | null, recursive: boolean, force: boolean) =>
     invoke<void>("chown", { sessionId, path, owner, group, recursive, force }),
+  safeUpdateLook: (sessionId: string, project: string, service: string) => invoke<UpdateLook>("safe_update_look", { sessionId, project, service }),
+  /** Downloads the new image beside the one in use; a job. The app isn't touched. */
+  safeUpdateDownload: (sessionId: string, project: string, service: string, onProgress?: OnProgress) =>
+    invoke<UpdateLook>("safe_update_download", { sessionId, project, service, progress: progressChannel(onProgress) }),
+  updateNotes: (image: string, from: ImageFacts, to: ImageFacts) => invoke<UpdateNotes>("update_notes", { image, from, to }),
+  /** Copies the data, updates, watches, and undoes it when the new version fails; a job that goes on without the app. */
+  safeUpdate: (sessionId: string, project: string, service: string, skip: string[], onProgress?: OnProgress) =>
+    invoke<SafeUpdate>("safe_update", { sessionId, project, service, skip, progress: progressChannel(onProgress) }),
+  safeUpdates: (sessionId: string) => invoke<SafeUpdate[]>("safe_updates", { sessionId }),
+  safeUpdateBack: (sessionId: string, id: string, onProgress?: OnProgress) =>
+    invoke<SafeUpdate>("safe_update_back", { sessionId, id, progress: progressChannel(onProgress) }),
+  safeUpdateForget: (sessionId: string, id: string) => invoke<void>("safe_update_forget", { sessionId, id }),
   /** Asks each image's registry whether its tag moved on; downloads nothing. */
   imageUpdates: (sessionId: string) => invoke<ImageUpdate[]>("image_updates", { sessionId }),
   /** A folder as one .tar.gz, streamed into `localPath`; a job (progress, stoppable). */
@@ -1707,6 +1744,15 @@ export const api = {
     ch.onmessage = onEvent;
     return invoke<void>("agent_access_watch", { onEvent: ch });
   },
+  aiPrograms: () => invoke<AiProgram[]>("ai_programs"),
+  /** Opens it connected to Orbital; then written to, resized and closed like a terminal. */
+  openAiProgram: (id: string, question: string, cols: number, rows: number, onEvent: (m: TermMessage) => void) => {
+    const ch = new Channel<TermMessage>();
+    ch.onmessage = onEvent;
+    return invoke<string>("open_ai_program", { id, question, cols, rows, onEvent: ch });
+  },
+  /** Adds Orbital to the program's own settings, for using it outside Orbital. */
+  connectAiProgram: (id: string) => invoke<void>("connect_ai_program", { id }),
   agentAccessState: () => invoke<AgentAccessState>("agent_access_state"),
   setAgentAccess: (enabled: boolean) => invoke<AgentAccessState>("set_agent_access", { enabled }),
   setAgentLevel: (profileId: string, level: AgentLevel) => invoke<AgentAccessState>("set_agent_level", { profileId, level }),

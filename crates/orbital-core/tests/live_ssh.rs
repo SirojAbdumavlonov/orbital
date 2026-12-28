@@ -6659,3 +6659,387 @@ async fn mosh_terminals_outlive_the_ssh_connection() {
         .unwrap_err();
     assert!(err.to_string().contains("isn't installed"), "{err}");
 }
+
+/// What an AI agent can read, asked the way an agent asks (over HTTP, with the key):
+/// every tool answers about a real server, and a server that is closed to agents stays closed.
+#[tokio::test]
+async fn ai_agent_tools_read_a_real_server() {
+    use orbital_core::agent_access::Level;
+    use serde_json::{json, Value};
+    let Some(e) = env() else { return };
+    if std::env::var("ORBITAL_IT_USERS").is_err() {
+        return; // needs systemd
+    }
+    let engine = Arc::new(engine());
+    let s = sudo_session(&engine, &e).await;
+    engine.set_agent_access_port(0);
+    let st = engine.set_agent_access(true).await.unwrap();
+    let url = format!("http://127.0.0.1:{}/mcp/gemini", st.port);
+    let http = reqwest::Client::new();
+    let name = "it"; // profile()'s
+    let call = |tool: &'static str, mut args: Value| {
+        args["server"] = json!(name);
+        let req = http
+            .post(&url)
+            .bearer_auth(st.token.clone().unwrap())
+            .body(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": tool, "arguments": args } }).to_string());
+        async move {
+            let v: Value = serde_json::from_str(&req.send().await.unwrap().text().await.unwrap()).unwrap();
+            let text = v["result"]["content"][0]["text"].as_str().unwrap_or_default().to_string();
+            (v["result"]["isError"] == json!(true), text)
+        }
+    };
+    let (refused, _) = call("open_ports", json!({})).await;
+    assert!(refused, "closed until the user opens it");
+    engine.set_agent_level(&s.profile_id, Level::Look).unwrap();
+
+    engine.run_command(&s.id, "logger orbital-agent-needle", false).await.unwrap();
+    for (tool, args, want) in [
+        (
+            "search_logs",
+            json!({ "text": "orbital-agent-needle", "hours": 1 }),
+            "orbital-agent-needle",
+        ),
+        ("recent_changes", json!({}), "command.run"),
+        ("top_processes", json!({}), "byProgram"),
+        ("open_ports", json!({}), "sshd"),
+        ("list_certificates", json!({}), "certificates"),
+        ("list_cron_jobs", json!({}), "timers"),
+        ("pending_updates", json!({}), "rebootRequired"),
+        ("security_audit", json!({}), "findings"),
+    ] {
+        let (failed, text) = call(tool, args).await;
+        assert!(!failed && text.contains(want), "{tool}: {text}");
+        println!("{tool}: {} characters", text.len());
+    }
+    let (failed, text) = call("search_logs", json!({ "text": "x", "where": "elsewhere" })).await;
+    assert!(failed && text.contains("journal or files"), "{text}");
+    let (failed, text) = call("restart_service", json!({ "unit": "cron", "reason": "a test" })).await;
+    assert!(failed, "looking doesn't allow changing: {text}");
+    engine.set_agent_access(false).await.unwrap();
+}
+
+/// Safe updates (`safeupdate`): a good new version stays and can be undone with its data;
+/// a broken one undoes itself, data included; one that is stopped halfway goes back too.
+#[tokio::test]
+async fn safe_update_keeps_good_versions_and_undoes_bad_ones() {
+    use orbital_core::safeupdate::{Patience, UpdateStage};
+    let Some(e) = env() else { return };
+    if std::env::var("ORBITAL_IT_USERS").is_err() || std::env::var("ORBITAL_IT_NO_PASSWORD").is_ok() {
+        eprintln!("skipped: set ORBITAL_IT_USERS=1 on a disposable machine with Docker");
+        return;
+    }
+    let engine = engine();
+    let s = sudo_session(&engine, &e).await;
+    let sid = s.id.as_str();
+    let sh = |cmd: String| {
+        let engine = &engine;
+        async move { engine.run_command(sid, &cmd, true).await.unwrap() }
+    };
+    if !sh("docker compose version >/dev/null 2>&1 && echo yes".into())
+        .await
+        .stdout
+        .contains("yes")
+    {
+        eprintln!("skipped: no docker compose here");
+        return;
+    }
+    let p = format!("orbital-upd-{}", std::process::id());
+    let dir = format!("/srv/{p} dir");
+    // A registry on the server itself, so that a tag can move. Each version adds a line to
+    // its data when it starts; version 3 does too, then fails.
+    let r = "127.0.0.1:5055/app";
+    let build = |v: &str, cmd: &str| {
+        format!(
+            "printf 'FROM busybox:1.36\\nLABEL org.opencontainers.image.version={v}.0\\nCMD [\"sh\",\"-c\",\"%s\"]\\n' '{cmd}' | docker build -q -t {r}:latest - && docker push -q {r}:latest"
+        )
+    };
+    let web = "echo V >> /data/log; mkdir -p /w; echo V > /w/index.html; exec httpd -f -p 80 -h /w";
+    let o = sh(format!(
+        "set -e; docker rm -f {p}-reg >/dev/null 2>&1 || true; docker run -d --name {p}-reg -p 127.0.0.1:5055:5000 registry:2 >/dev/null; sleep 2; {}; mkdir -p '{dir}/up'; echo mine > '{dir}/up/file'; printf 'services:\\n  web:\\n    image: {r}:latest\\n    restart: unless-stopped\\n    init: true\\n    ports: [\"127.0.0.1:18099:80\"]\\n    volumes: [\"data:/data\", \"./up:/up\"]\\n  side:\\n    image: busybox:1.36\\n    command: [\"sleep\", \"9999\"]\\n    init: true\\n    network_mode: service:web\\nvolumes:\\n  data:\\n' > '{dir}/compose.yml'; cd '{dir}'; docker compose -p {p} up -d 2>&1",
+        build("1", &web.replace('V', "one"))
+    ))
+    .await;
+    assert!(o.ok(), "{}", o.combined());
+    let data = || {
+        sh(format!("docker exec {p}-web-1 cat /data/log; cat '{dir}/up/file'; curl -s http://127.0.0.1:18099/; docker inspect -f '{{{{.State.Status}}}}' {p}-side-1"))
+    };
+    let quick = Patience { settle: 5, limit: 40 };
+
+    let look = engine.safe_update_look(sid, &p, "web").await.unwrap();
+    assert_eq!(look.blocked, None);
+    assert_eq!(look.services, ["web", "side"], "side uses web's network");
+    assert_eq!(look.now.version.as_deref(), Some("1.0"));
+    assert_eq!(look.data.len(), 2, "{:?}", look.data);
+    assert!(
+        look.data.iter().all(|d| d.bytes.is_some() && d.problem.is_none()),
+        "{:?}",
+        look.data
+    );
+    assert!(
+        engine.safe_update_with(sid, &p, "web", &[], quick).await.is_err(),
+        "nothing downloaded yet"
+    );
+
+    // BuildKit drops an image whose tag it builds over, which a pull never does: hold the first one.
+    let o = sh(format!("docker tag {r}:latest {p}-first")).await;
+    assert!(o.ok(), "{}", o.combined());
+    // Version 2 works.
+    assert!(sh(build("2", &web.replace('V', "two"))).await.ok());
+    // The build moved the local tag; put it back to what a server that only pulls has.
+    let o = sh(format!("docker tag $(docker inspect -f '{{{{.Image}}}}' {p}-web-1) {r}:latest")).await;
+    assert!(o.ok(), "{}", o.combined());
+    let look = engine.safe_update_download(sid, &p, "web").await.unwrap();
+    assert_eq!(look.next.as_ref().and_then(|n| n.version.as_deref()), Some("2.0"));
+    let tag = sh(format!(
+        "docker image inspect -f '{{{{index .Config.Labels \"org.opencontainers.image.version\"}}}}' {r}:latest"
+    ))
+    .await;
+    assert_eq!(
+        tag.stdout.trim(),
+        "1.0",
+        "downloading doesn't move the tag: {} {look:?}",
+        tag.combined()
+    );
+    let good = engine.safe_update_with(sid, &p, "web", &[], quick).await.unwrap();
+    assert_eq!(good.stage, UpdateStage::Done, "{:?}\n{}", good.events, good.log);
+    assert_eq!(
+        data().await.stdout.split_whitespace().collect::<Vec<_>>(),
+        ["one", "two", "mine", "two", "running"]
+    );
+
+    // Going back by hand brings version 1 and the data from before.
+    sh(format!("echo changed > '{dir}/up/file'; touch '{dir}/up/new'")).await;
+    let back = engine.safe_update_back(sid, &good.meta.id).await.unwrap();
+    assert_eq!(back.stage, UpdateStage::Undone, "{:?}", back.events);
+    assert_eq!(
+        data().await.stdout.split_whitespace().collect::<Vec<_>>(),
+        ["one", "one", "mine", "one", "running"]
+    );
+    assert!(!sh(format!("test -e '{dir}/up/new'")).await.ok());
+    assert!(engine.safe_update_back(sid, &good.meta.id).await.is_err(), "only once");
+
+    // Version 3 writes to the data, then stops: it undoes itself.
+    assert!(sh(build("3", "echo three >> /data/log; echo no such column >&2; sleep 1; exit 7"))
+        .await
+        .ok());
+    let o = sh(format!("docker tag $(docker inspect -f '{{{{.Image}}}}' {p}-web-1) {r}:latest")).await;
+    assert!(o.ok(), "{}", o.combined());
+    engine.safe_update_download(sid, &p, "web").await.unwrap();
+    let bad = engine.safe_update_with(sid, &p, "web", &[], quick).await.unwrap();
+    assert_eq!(bad.stage, UpdateStage::Undone, "{:?}", bad.events);
+    assert!(bad.log.contains("no such column"), "{}", bad.log);
+    assert!(bad.events.last().unwrap().detail.contains(&p), "{:?}", bad.events);
+    let d = data().await.stdout;
+    assert!(!d.contains("three") && d.trim_end().ends_with("mine\none\nrunning"), "{d}");
+
+    // Killed halfway (as by a restart of the server), then put back by hand.
+    let id = {
+        let started = engine.safe_update_with(sid, &p, "web", &[], Patience { settle: 30, limit: 60 });
+        let kill = async {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                let l = engine.safe_updates(sid).await.unwrap();
+                if let Some(u) = l.iter().find(|u| u.events.last().is_some_and(|e| e.phase == "watch")) {
+                    let id = u.meta.id.clone();
+                    sh(format!("kill -9 $(cat /var/lib/orbital-updates/{id}/pid)")).await;
+                    return id;
+                }
+            }
+        };
+        let (r, id) = tokio::join!(started, kill);
+        assert_eq!(r.unwrap().stage, UpdateStage::Interrupted);
+        id
+    };
+    let back = engine.safe_update_back(sid, &id).await.unwrap();
+    assert_eq!(back.stage, UpdateStage::Undone, "{:?}", back.events);
+    assert!(!data().await.stdout.contains("three"));
+    let mode = sh("stat -c %a /var/lib/orbital-updates; ls /etc/cron.d/orbital-updates; sh /var/lib/orbital-updates/clean.sh; ls /var/lib/orbital-updates | wc -l".into()).await;
+    assert!(
+        mode.stdout.starts_with("700\n/etc/cron.d/orbital-updates\n") && mode.ok(),
+        "{}",
+        mode.combined()
+    );
+    for u in engine.safe_updates(sid).await.unwrap() {
+        engine.safe_update_forget(sid, &u.meta.id).await.unwrap();
+    }
+    assert!(engine.safe_updates(sid).await.unwrap().is_empty());
+    sh(format!("cd '{dir}' && docker compose -p {p} down -v; docker rm -f {p}-reg; rm -rf '{dir}'; sh /var/lib/orbital-updates/clean.sh; docker rmi orbital-new:{p}_web {r}:latest {p}-first")).await;
+    assert!(
+        !sh("test -e /etc/cron.d/orbital-updates".into()).await.ok(),
+        "nothing is left behind"
+    );
+}
+
+/// A safe update goes on when Orbital's connection is gone, and one the user stops goes back.
+#[tokio::test]
+async fn safe_update_survives_a_lost_connection_and_can_be_stopped() {
+    use orbital_core::safeupdate::{Patience, UpdateStage};
+    let Some(e) = env() else { return };
+    if std::env::var("ORBITAL_IT_USERS").is_err() || std::env::var("ORBITAL_IT_NO_PASSWORD").is_ok() {
+        eprintln!("skipped: set ORBITAL_IT_USERS=1 on a disposable machine with Docker");
+        return;
+    }
+    let engine = engine();
+    let s = sudo_session(&engine, &e).await;
+    let compose = engine.run_command(&s.id, "docker compose version", true).await.unwrap();
+    if !compose.ok() {
+        eprintln!("skipped: no docker compose here");
+        return;
+    }
+    let p = format!("orbital-cut-{}", std::process::id());
+    let (img, dir) = (format!("{p}:latest"), format!("/srv/{p}"));
+    let build = |v: u8, tag: &str| {
+        format!("printf 'FROM busybox:1.36\\nLABEL v={v}\\nCMD [\"sleep\",\"9999\"]\\n' | docker build -q -t {tag} - >/dev/null")
+    };
+    // The new version is made here instead of downloaded.
+    let o = engine
+        .run_command(
+            &s.id,
+            &format!("set -e; {}; {}; mkdir -p {dir}/data; echo kept > {dir}/data/f; printf 'services:\\n  app:\\n    image: {img}\\n    init: true\\n    volumes: [\"./data:/data\"]\\n' > {dir}/compose.yml; docker compose -p {p} -f {dir}/compose.yml up -d 2>&1", build(1, &img), build(2, &format!("orbital-new:{p}_app"))),
+            true,
+        )
+        .await
+        .unwrap();
+    assert!(o.ok(), "{}", o.combined());
+    let label = format!("docker inspect -f '{{{{.Config.Labels.v}}}} {{{{.State.Status}}}}' {p}-app-1; cat {dir}/data/f");
+    let phase = |want: &'static str| {
+        let (engine, sid, p) = (&engine, s.id.as_str(), p.as_str());
+        async move {
+            for _ in 0..100 {
+                tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+                let l = engine.safe_updates(sid).await.unwrap();
+                if l.iter().any(|u| u.meta.project == p && u.events.iter().any(|e| e.phase == want)) {
+                    return;
+                }
+            }
+            panic!("never got to {want}");
+        }
+    };
+
+    let mine = |l: Vec<orbital_core::safeupdate::SafeUpdate>| l.into_iter().filter(|u| u.meta.project == p).collect::<Vec<_>>();
+
+    // Stopped by the user while the new version is being watched.
+    let job = orbital_core::progress::run_job(
+        77_001,
+        None,
+        engine.safe_update_with(&s.id, &p, "app", &[], Patience { settle: 20, limit: 60 }),
+    );
+    let stop = async {
+        phase("watch").await;
+        assert!(orbital_core::progress::cancel(77_001));
+    };
+    let (r, _) = tokio::join!(job, stop);
+    assert!(matches!(r, Err(Error::Cancelled)), "{r:?}");
+    phase("undone").await;
+    let o = engine.run_command(&s.id, &label, true).await.unwrap();
+    assert_eq!(o.stdout.trim(), "1 running\nkept");
+    let old = mine(engine.safe_updates(&s.id).await.unwrap());
+    assert!(
+        old[0].events.last().unwrap().detail.contains("you stopped the update"),
+        "{:?}",
+        old[0].events
+    );
+
+    // The connection goes while it runs.
+    {
+        let run = engine.safe_update_with(&s.id, &p, "app", &[], Patience { settle: 4, limit: 60 });
+        tokio::select! {
+            r = run => panic!("ended before the connection was cut: {r:?}"),
+            _ = async {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                    if mine(engine.safe_updates(&s.id).await.unwrap())[0].stage == UpdateStage::Running { break }
+                }
+            } => {}
+        }
+    }
+    engine.disconnect(&s.id).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    // As after starting Orbital again.
+    let engine = self::engine();
+    let s = sudo_session(&engine, &e).await;
+    let mut now = mine(engine.safe_updates(&s.id).await.unwrap());
+    for _ in 0..60 {
+        if now[0].stage != UpdateStage::Running {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        now = mine(engine.safe_updates(&s.id).await.unwrap());
+    }
+    assert_eq!(now[0].stage, UpdateStage::Done, "{:?}", now[0].events);
+    assert_eq!(now.len(), 1, "the earlier one's folder is gone");
+    let o = engine.run_command(&s.id, &label, true).await.unwrap();
+    assert_eq!(o.stdout.trim(), "2 running\nkept");
+    // A prune took the old image: going back is refused before anything is touched.
+    engine
+        .run_command(&s.id, &format!("docker rmi -f orbital-keep:{}", now[0].meta.id), true)
+        .await
+        .unwrap();
+    let e = engine.safe_update_back(&s.id, &now[0].meta.id).await.unwrap_err();
+    assert!(e.to_string().contains("was deleted"), "{e}");
+    assert_eq!(
+        engine.run_command(&s.id, &label, true).await.unwrap().stdout.trim(),
+        "2 running\nkept"
+    );
+    engine.safe_update_forget(&s.id, &now[0].meta.id).await.unwrap();
+    engine
+        .run_command(
+            &s.id,
+            &format!(
+                "docker compose -p {p} -f {dir}/compose.yml down; rm -rf {dir}; docker rmi {img}; sh /var/lib/orbital-updates/clean.sh"
+            ),
+            true,
+        )
+        .await
+        .unwrap();
+}
+
+/// A safe update never starts without room for its copies, and one whose disk fills up
+/// halfway starts the app again as it was.
+#[tokio::test]
+async fn safe_update_copes_with_a_full_disk() {
+    use orbital_core::safeupdate::{Patience, UpdateStage};
+    let Some(e) = env() else { return };
+    if std::env::var("ORBITAL_IT_USERS").is_err() || std::env::var("ORBITAL_IT_NO_PASSWORD").is_ok() {
+        eprintln!("skipped: set ORBITAL_IT_USERS=1 on a disposable machine with Docker");
+        return;
+    }
+    let engine = engine();
+    let s = sudo_session(&engine, &e).await;
+    let p = format!("orbital-full-{}", std::process::id());
+    let base = "/var/lib/orbital-updates";
+    let ready = format!(
+        "docker compose version >/dev/null 2>&1 && mkdir -p {base} && mount -t tmpfs -o size=100m tmpfs {base} && mkdir -p /srv/{p}/data && head -c 30000000 /dev/zero > /srv/{p}/data/big && echo \"trap 'sleep 3; exit 0' TERM; while :; do sleep 0.2; done\" > /srv/{p}/data/run && printf 'FROM busybox:1.36\\nLABEL v=2\\nCMD [\"sleep\",\"9999\"]\\n' | docker build -q -t orbital-new:{p}_app - >/dev/null && printf 'services:\\n  app:\\n    image: busybox:1.36\\n    command: [\"sh\", \"/data/run\"]\\n    volumes: [\"./data:/data\"]\\n' > /srv/{p}/compose.yml && docker compose -p {p} -f /srv/{p}/compose.yml up -d 2>&1"
+    );
+    if !engine.run_command(&s.id, &ready, true).await.unwrap().ok() {
+        eprintln!("skipped: no docker compose, or this machine can't mount a small disk");
+        return;
+    }
+    let quick = Patience { settle: 4, limit: 40 };
+    let few = engine.safe_update_with(&s.id, &p, "app", &[], quick).await.unwrap_err();
+    assert!(few.to_string().contains("free some space"), "{few}");
+    assert!(engine.safe_updates(&s.id).await.unwrap().is_empty(), "nothing was started");
+
+    // Room at first, then something else takes it as soon as the update starts.
+    let fill = format!(
+        "mount -o remount,size=700m {base}; nohup sh -c 'n=0; while [ $n -lt 3000 ] && ! ls {base}/*/pid >/dev/null 2>&1; do n=$((n+1)); sleep 0.01; done; head -c 800000000 /dev/zero > {base}/filler' >/dev/null 2>&1 </dev/null &"
+    );
+    engine.run_command(&s.id, &fill, true).await.unwrap();
+    let u = engine.safe_update_with(&s.id, &p, "app", &[], quick).await.unwrap();
+    assert_eq!(u.stage, UpdateStage::Unchanged, "{:?}", u.events);
+    assert!(u.events.last().unwrap().detail.contains("couldn't be copied"), "{:?}", u.events);
+    let o = engine
+        .run_command(
+            &s.id,
+            &format!("docker inspect -f '{{{{.State.Status}}}} {{{{.Config.Image}}}}' {p}-app-1; stat -c %s /srv/{p}/data/big"),
+            true,
+        )
+        .await
+        .unwrap();
+    assert_eq!(o.stdout.trim(), "running busybox:1.36\n30000000");
+    engine
+        .run_command(&s.id, &format!("umount {base}; rmdir {base}; rm -f /etc/cron.d/orbital-updates; docker compose -p {p} -f /srv/{p}/compose.yml down; rm -rf /srv/{p}; docker rmi orbital-new:{p}_app"), true)
+        .await
+        .unwrap();
+}

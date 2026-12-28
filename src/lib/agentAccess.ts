@@ -15,6 +15,7 @@ export function useAgentRequestWatch() {
 export const AGENTS = [
   { id: "claude-code", name: "Claude Code", where: "Run this in a terminal:" },
   { id: "codex", name: "Codex", where: "Add this to ~/.codex/config.toml:" },
+  { id: "gemini", name: "Gemini CLI", where: "Run this in a terminal:" },
   { id: "cursor", name: "Cursor", where: "Add this to ~/.cursor/mcp.json (or Settings, MCP):" },
 ] as const;
 export type AgentId = (typeof AGENTS)[number]["id"];
@@ -24,6 +25,7 @@ export function connectText(agent: AgentId, st: Pick<AgentAccessState, "port" | 
   const url = `http://127.0.0.1:${st.port}/mcp/${agent}`;
   const auth = `Bearer ${st.token ?? ""}`;
   if (agent === "claude-code") return `claude mcp add --transport http orbital ${url} --header "Authorization: ${auth}"`;
+  if (agent === "gemini") return `gemini mcp add --scope user --transport http orbital ${url} --header "Authorization: ${auth}"`;
   if (agent === "codex") return `[mcp_servers.orbital]\nurl = "${url}"\nhttp_headers = { Authorization = "${auth}" }\ntool_timeout_sec = 180`;
   return JSON.stringify({ mcpServers: { orbital: { url, headers: { Authorization: auth } } } }, null, 2);
 }
@@ -65,6 +67,14 @@ export const AGENT_TOOLS: { name: string; what: string; asks: boolean }[] = [
   { name: "disk_space", what: "Disks, with space and inode use.", asks: false },
   { name: "diagnose_website", what: "Why a website isn't answering: DNS, nginx, the app behind it, ports.", asks: false },
   { name: "read_config", what: "A web server config file (keys and passwords hidden).", asks: false },
+  { name: "search_logs", what: "Find a word in all of the server's logs.", asks: false },
+  { name: "recent_changes", what: "What changed lately: restarts, failures, packages, sign-ins, edited files.", asks: false },
+  { name: "top_processes", what: "What uses the most CPU and memory.", asks: false },
+  { name: "open_ports", what: "Open ports, the program behind each, and the firewall.", asks: false },
+  { name: "list_certificates", what: "Certificates, when they expire, and whether they renew.", asks: false },
+  { name: "list_cron_jobs", what: "Scheduled jobs and timers, with failed runs.", asks: false },
+  { name: "pending_updates", what: "Waiting updates, security ones, and whether a restart is needed.", asks: false },
+  { name: "security_audit", what: "Weak spots in accounts, permissions, SSH and open ports.", asks: false },
   { name: "restart_service", what: "Restart or reload a service.", asks: true },
   { name: "restart_container", what: "Restart a container.", asks: true },
   { name: "edit_config", what: "Replace one piece of text in a web server config; Orbital keeps a backup, tests it and puts the old file back if the test fails.", asks: true },

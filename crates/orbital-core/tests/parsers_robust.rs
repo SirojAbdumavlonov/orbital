@@ -373,6 +373,36 @@ fn parsers_never_panic_on_odd_output() {
                 }
             }),
         ),
+        (
+            "safeupdate::parse_*",
+            Box::new(|s| {
+                drop(safeupdate::parse_list(s));
+                drop(safeupdate::parse_list(&format!("@@update\n{{\"id\":\"a\",\"project\":\"p\",\"service\":\"s\",\"image\":\"i\",\"from\":null,\"to\":null,\"at\":0,\"skipped\":[]}}\n@@e {s}")));
+                drop(safeupdate::facts(s, s));
+                drop(safeupdate::parse_look(&format!("@@uid 0\n{s}"), "p", "s"));
+                let mut look = safeupdate::Look {
+                    data: vec![safeupdate::DataDir {
+                        path: "/a".into(),
+                        label: "a".into(),
+                        bytes: None,
+                        problem: None,
+                        shared_with: vec![],
+                    }],
+                    ..Default::default()
+                };
+                safeupdate::apply_sizes(&mut look, &format!("@@size 0 {s}\n@@old\n{s}"));
+                let facts = safeupdate::ImageFacts {
+                    version: Some(s.into()),
+                    created: Some(s.into()),
+                    source: Some(s.into()),
+                    ..Default::default()
+                };
+                drop(releasenotes::origin(s, &facts));
+                drop(releasenotes::page(s, None));
+                let release = [serde_json::json!({ "tag_name": s, "body": s, "published_at": s })];
+                drop(releasenotes::between(&release, s, &facts, &facts));
+            }),
+        ),
     ];
     let all = inputs();
     let prev = std::panic::take_hook();

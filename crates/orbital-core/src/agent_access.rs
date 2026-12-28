@@ -32,6 +32,7 @@ pub fn client_name(slug: &str) -> &'static str {
         "claude-code" => "Claude Code",
         "codex" => "Codex",
         "cursor" => "Cursor",
+        "gemini" => "Gemini CLI",
         _ => "AI agent",
     }
 }
@@ -40,7 +41,8 @@ pub fn client_name(slug: &str) -> &'static str {
 pub fn needs(tool: &str) -> Option<Level> {
     Some(match tool {
         "server_status" | "list_services" | "service_logs" | "list_containers" | "container_logs" | "disk_space" | "diagnose_website"
-        | "read_config" => Level::Look,
+        | "read_config" | "search_logs" | "recent_changes" | "top_processes" | "open_ports" | "list_certificates" | "list_cron_jobs"
+        | "pending_updates" | "security_audit" => Level::Look,
         "restart_service" | "restart_container" | "edit_config" | "run_command" => Level::Propose,
         _ => return None,
     })
@@ -57,6 +59,7 @@ fn tool(name: &str, description: &str, params: &[(&str, &str, &str, bool)]) -> V
         }
     }
     json!({ "name": name, "description": description,
+            "annotations": { "readOnlyHint": needs(name) == Some(Level::Look) },
             "inputSchema": { "type": "object", "properties": props, "required": required } })
 }
 
@@ -70,6 +73,7 @@ pub fn tools() -> Value {
     json!([
         { "name": "list_servers",
           "description": "The servers the user has opened up to you in Orbital, whether each is connected, and whether you can propose changes there. Start here.",
+          "annotations": { "readOnlyHint": true },
           "inputSchema": { "type": "object", "properties": {} } },
         tool("server_status", "CPU, memory, load, uptime and OS of a server.", &[]),
         tool("list_services", "systemd services and their state. Failed ones come first.", &[
@@ -91,6 +95,20 @@ pub fn tools() -> Value {
         tool("read_config", "Reads a web server config file under /etc/nginx, /etc/apache2, /etc/httpd, /etc/caddy or /etc/haproxy. Likely secrets are hidden.", &[
             ("path", "string", "Absolute path of the file", true),
         ]),
+        tool("search_logs", "Finds a word or phrase in all of the server's logs, ignoring case. Newest lines last.", &[
+            ("text", "string", "What to look for, as plain text (not a pattern)", true),
+            ("hours", "integer", "How far back, up to 336 (default 24)", false),
+            ("where", "string", "journal (default) or files (/var/log)", false),
+        ]),
+        tool("recent_changes", "What changed on the server lately: restarts, failures, installed packages, sign-ins, edited files, and what was done through Orbital. Good for \"it worked yesterday\".", &[
+            ("hours", "integer", "How far back, up to 168 (default 24)", false),
+        ]),
+        tool("top_processes", "The processes, programs and services using the most CPU and memory right now.", &[]),
+        tool("open_ports", "Ports the server listens on, the program behind each, and whether the firewall lets the internet in.", &[]),
+        tool("list_certificates", "Let's Encrypt certificates: names, expiry, and whether they renew by themselves.", &[]),
+        tool("list_cron_jobs", "Scheduled jobs (cron and systemd timers), with failed runs where they are known.", &[]),
+        tool("pending_updates", "Software updates waiting, which are security fixes, and whether a restart is needed.", &[]),
+        tool("security_audit", "Checks accounts, permissions, SSH settings and exposed ports for weak spots.", &[]),
         tool("restart_service", "Restarts or reloads a systemd service. The user is asked first and may refuse.", &[
             ("unit", "string", "Unit name, e.g. nginx.service", true),
             ("action", "string", "restart (default) or reload", false),

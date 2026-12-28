@@ -89,6 +89,11 @@ pub async fn cancelled() {
     }
 }
 
+/// Runs `work` even though the current job was stopped, for telling the server about it.
+pub async fn after_stop<T>(work: impl Future<Output = T>) -> T {
+    CANCEL.scope(CancellationToken::new(), work).await
+}
+
 /// `Err(Cancelled)` once the current job was stopped (for loops between chunks).
 pub fn check() -> Result<()> {
     match CANCEL.try_with(|t| t.is_cancelled()) {

@@ -1,5 +1,6 @@
 import { serviceAction } from "../lib/afterStart";
 import { isShortcut, shellKey } from "../lib/keymap";
+import { askAbout } from "../lib/askAbout";
 import { OPEN_COMMANDS } from "../lib/commands";
 import { Command } from "cmdk";
 import { useOfferSshImport } from "../lib/sshImportable";
@@ -116,6 +117,9 @@ export function CommandMenu() {
             })}
             {s.tools?.some((t) => t.id === "nginx") && (
               <Command.Item value="new website site domain nginx https" onSelect={run(() => { st.setActive(s.info.id); st.openTool(s.info.id, "nginx"); st.setNewWebsite(s.info.id); })}><Globe size={14} /> New website…<span className="cmdk-hint">nginx</span></Command.Item>
+            )}
+            {s.info.protocol === "sftp" && (
+              <Command.Item value="ask ai question claude codex gemini agent help why" onSelect={run(() => askAbout(s.info.id, null))}><Sparkles size={14} /> Ask AI about this server…</Command.Item>
             )}
             {s.info.protocol === "sftp" && (
               <Command.Item value="port forwarding forward tunnel localhost container" onSelect={run(() => { st.setActive(s.info.id); st.openTool(s.info.id, "tunnels"); })}><Cable size={14} /> Forward a port…</Command.Item>

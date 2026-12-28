@@ -768,6 +768,18 @@ let demoVolumes: any[] = [
   { name: "4c7e1f0a9b2d", driver: "local", mountpoint: "/var/lib/docker/volumes/4c7e1f0a9b2d/_data", created: "2026-06-01T10:00:00Z", size: 4096, usedBy: [], project: null },
 ];
 let demoBuildCache = 1_480_000_000;
+let demoUpdates: any[] = [];
+let demoDownloaded = false;
+const demoLook = (a: any) => ({
+  project: a.project, service: a.service, services: [a.service], image: "nginx:1.27-alpine",
+  now: { id: "sha256:a", version: demoUpdates.some((u) => u.stage === "done") ? "1.27.5" : "1.27.3", created: "2026-09-01T00:00:00Z", source: null },
+  next: demoDownloaded ? { id: "sha256:b", version: "1.27.5", created: "2026-11-20T00:00:00Z", source: null } : null,
+  data: [
+    { path: "/var/lib/docker/volumes/shop_cache/_data", label: "shop_cache", bytes: 12_400_000, problem: null, sharedWith: [] },
+    { path: "/home/deploy/apps/shop/uploads", label: "/home/deploy/apps/shop/uploads", bytes: 201_600_000, problem: null, sharedWith: [] },
+  ],
+  free: 38_000_000_000, blocked: null, needsExport: false, warnings: [],
+});
 let demoNetworks: any[] = [
   { id: "n1", name: "bridge", driver: "bridge", scope: "local", project: null, usedBy: ["migrate-once"], builtin: true },
   { id: "n2", name: "host", driver: "host", scope: "local", project: null, usedBy: [], builtin: true },
@@ -1080,6 +1092,23 @@ export function install() {
         return null;
       }
       case "agent_access_state": return agentState();
+      // orbital.demoNoAi=1: a computer without an AI program.
+      case "ai_programs": return localStorage.getItem("orbital.demoNoAi") ? [] : [
+        { id: "claude-code", name: "Claude Code", path: "/Users/me/.local/bin/claude" },
+        { id: "codex", name: "Codex", path: "/opt/homebrew/bin/codex" },
+      ];
+      case "connect_ai_program": await new Promise((r) => setTimeout(r, 600)); return null;
+      case "open_ai_program": {
+        const say = (t: string) => args.onEvent.onmessage({ type: "data", data: btoa(String.fromCharCode(...new TextEncoder().encode(t.replace(/\n/g, "\r\n")))) });
+        const lines = [
+          `\u001b[1m> ${args.question}\u001b[0m\n\n`,
+          "\u001b[2mThis is sample text: the demo doesn't open an AI program.\u001b[0m\n\n",
+          "\u001b[32m●\u001b[0m orbital - service_logs (nginx.service)\n\n",
+          "\u001b[32m●\u001b[0m nginx runs, but the app behind it on port 3000 stopped at 09:12\n  because it couldn't reach its database.\n\n  Safest first step: check the database service.\n\n> ",
+        ];
+        lines.forEach((l, i) => setTimeout(() => say(l), 150 + i * 500));
+        return "ai-demo";
+      }
       case "set_agent_access": agentOn = args.enabled; return agentState();
       case "set_agent_level": if (args.level === "off") delete agentLevels[args.profileId]; else agentLevels[args.profileId] = args.level; return agentState();
       case "answer_agent_request": {
@@ -1707,6 +1736,45 @@ export function install() {
         owners[args.path] = { ...owners[args.path], ...(args.owner && { owner: args.owner }), ...(args.group && { group: args.group }) };
         return null;
       }
+      case "safe_updates": return demoUpdates;
+      case "safe_update_look": await new Promise((r) => setTimeout(r, 500)); return demoLook(args);
+      case "safe_update_download":
+        await progress(args.progress, [[0, "step", "Downloading nginx:1.27-alpine …"], [700, "line", "4f4fb700ef54: Pull complete"], [1600, "line", "Status: Downloaded newer image"]]);
+        demoDownloaded = true;
+        return demoLook(args);
+      case "update_notes":
+        await new Promise((r) => setTimeout(r, 700));
+        return {
+          page: "https://nginx.org/en/CHANGES", major: false, problem: null,
+          breaking: ["1.27.5: Breaking: the \"http2\" parameter of \"listen\" is no longer supported, use the \"http2\" directive"],
+          notes: [
+            { version: "1.27.5", date: "2026-11-20", text: "## Changes\n- **Breaking**: the \"http2\" parameter of \"listen\" is no longer supported, use the \"http2\" directive\n- CUBIC congestion control in QUIC connections\n\n```\nhttp2 on;\n```" },
+            { version: "1.27.4", date: "2026-10-02", text: "- Fixed a rare crash while reloading\n- Faster start with many certificates" },
+          ],
+        };
+      case "safe_update": {
+        // Leaving everything out shows how a failed update looks.
+        const fails = args.skip.length === 2;
+        await progress(args.progress, [[0, "step", "Checking the app …"], [700, "step", "Stopping the app …"], [900, "step", "Copying /home/deploy/apps/shop/uploads …"], [1200, "step", "Starting the new version …"], [900, "step", "Watching the new version …"], ...(fails ? [[2200, "step", "Putting the old version back: shop-web-1 keeps stopping (exit 1)"] as [number, "step", string], [1500, "step", "Watching the old version …"] as [number, "step", string]] : [[2600, "step", "Watching the new version …"] as [number, "step", string]])]);
+        const at = Math.floor(Date.now() / 1000);
+        const u = {
+          id: `demo-${at}`, project: args.project, service: args.service, image: "nginx:1.27-alpine", from: "1.27.3", to: "1.27.5", at, skipped: args.skip,
+          stage: fails ? "undone" : "done",
+          events: fails ? [{ at, phase: "back", detail: "shop-web-1 keeps stopping (exit 1)" }, { at, phase: "undone", detail: "" }] : [{ at, phase: "ok", detail: "" }],
+          log: fails ? "[emerg] 1#1: invalid parameter \"http2\" in /etc/nginx/conf.d/shop.conf:4\nnginx: configuration file /etc/nginx/nginx.conf test failed" : "",
+          bytes: 214_000_000,
+        };
+        demoUpdates = [u, ...demoUpdates.filter((x) => x.project !== args.project)];
+        if (!fails) { demoDownloaded = false; containers = containers.map((c: any) => (c.composeService === args.service || c.image.startsWith("nginx") ? { ...c, updated: true } : c)); }
+        return u;
+      }
+      case "safe_update_back": {
+        await progress(args.progress, [[0, "step", "Putting the old version back …"], [900, "step", "Putting the data back …"], [1200, "step", "Watching the old version …"], [1500, "step", "Watching the old version …"]]);
+        demoUpdates = demoUpdates.map((u) => (u.id === args.id ? { ...u, stage: "undone", bytes: 0, events: [...u.events, { at: u.at, phase: "undone", detail: "" }] } : u));
+        containers = containers.map((c: any) => ({ ...c, updated: false }));
+        return demoUpdates.find((u) => u.id === args.id);
+      }
+      case "safe_update_forget": demoUpdates = demoUpdates.filter((u) => u.id !== args.id); return null;
       case "image_updates":
         await new Promise((r) => setTimeout(r, 1200));
         return containers.map((c: any) => ({ container: c.id, image: c.image, state: c.image.startsWith("nginx") && !c.updated ? "newer" : c.image.startsWith("registry.") ? "unknown" : c.names === "migrate-once" ? "newer" : "current", detail: c.image.startsWith("registry.") ? "unauthorized: authentication required" : null }));
@@ -2354,6 +2422,7 @@ export function install() {
         return { includesDropins: true, enabled: demoSftp.length > 0, users: [...demoSftp], passwordLogin: true };
       }
       case "terminal_write": {
+        if (args.terminalId === "ai-demo") return null;
         // A far-away server: the echo comes back 250 ms later (local echo hides it).
         const d: string = args.data;
         const lag = Number(localStorage.getItem("orbital.demoLag") ?? 250) || 0;

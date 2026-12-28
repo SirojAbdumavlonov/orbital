@@ -170,7 +170,7 @@ export function SettingsView() {
     try { setAi(await api.setAiModel(model)); } catch (e) { aiFailed(e); }
   }
   async function removeAi() {
-    if (!(await confirm({ title: ai?.provider === "local" ? "Stop using your own model?" : "Remove the AI key?", body: ai?.provider === "local" ? "The Explain buttons will ask you to set it up again. The model itself stays on your computer." : "It's deleted from this computer. The Explain buttons will ask you to set it up again. To stop the key working anywhere, delete it at the provider too.", confirmLabel: ai?.provider === "local" ? "Stop using it" : "Remove key", danger: true }))) return;
+    if (!(await confirm({ title: ai?.provider === "local" ? "Stop using your own model?" : "Remove the AI key?", body: ai?.provider === "local" ? "Ask AI will offer to set it up again. The model itself stays on your computer." : "It's deleted from this computer. Ask AI will offer to set it up again. To stop the key working anywhere, delete it at the provider too.", confirmLabel: ai?.provider === "local" ? "Stop using it" : "Remove key", danger: true }))) return;
     try {
       await api.removeAiKey();
       setAi(null);
@@ -446,7 +446,7 @@ export function SettingsView() {
           </Row>
 
           <h3 className="settings-title">AI explanations</h3>
-          <Row title="AI provider" hint={ai?.provider === "local" ? "The Explain buttons use a model of your own. You see what will be sent each time, before anything is sent." : ai ? "The Explain buttons use your own API key. You see what will be sent each time, before anything is sent." : "Have Claude, ChatGPT or a model on this computer explain failed services, crashed containers and log errors. You see what will be sent each time."}>
+          <Row title="AI provider" hint={ai?.provider === "local" ? "Ask AI can use a model of your own. You see what will be sent each time, before anything is sent." : ai ? "Ask AI can use your own API key. You see what will be sent each time, before anything is sent." : "Optional. Ask AI already works with your own AI program or any chat. Set this up to get answers inside Orbital instead, with an API key or a model on this computer."}>
             {ai ? <><span>{AI_NAMES[ai.provider]}</span>{ai.address && <span className="mono faint">{ai.address}</span>}<button className="btn" onClick={() => setAiSetup(true)}>Change</button><button className="btn danger" onClick={() => void removeAi()}>Remove</button></> : <button className="btn" onClick={() => setAiSetup(true)}>Set up</button>}
           </Row>
           {ai && (
@@ -462,7 +462,7 @@ export function SettingsView() {
 
           <h3 className="settings-title">AI agents</h3>
           {ag.st && (
-            <Row title="Let AI agents use my servers" hint="Claude Code, Codex and Cursor can look at the servers you choose below. Anything that changes a server waits for your Approve. Off until you turn it on.">
+            <Row title="Let AI agents use my servers" hint="Claude Code, Codex, Gemini CLI and Cursor can look at the servers you choose below. Anything that changes a server waits for your Approve. Off until you turn it on.">
               <input type="checkbox" className="switch" role="switch" aria-label="Let AI agents use my servers" checked={ag.st.enabled} onChange={(e) => void ag.turn(e.target.checked)} />
             </Row>
           )}

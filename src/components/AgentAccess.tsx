@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { AgentAccessState, AgentLevel } from "../lib/api";
+import { useEffect, useState } from "react";
+import { AgentAccessState, AgentLevel, AiProgram, api, asApiError } from "../lib/api";
 import { AGENTS, AgentId, connectText, LEVEL_TEXT } from "../lib/agentAccess";
 import { useStore } from "../store";
 import { AgentUsage } from "./AgentUsage";
@@ -13,15 +13,37 @@ export function AgentConnect({ st, agent, level, Row }: {
   const profiles = useStore((s) => s.profiles).filter((p) => (p.protocol ?? "sftp") === "sftp");
   const toast = useStore((s) => s.toast);
   const text = connectText(agent, st);
+  const [programs, setPrograms] = useState<AiProgram[]>([]);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { api.aiPrograms().then(setPrograms, () => {}); }, []);
+  // The ones with a command of their own for this; the others are connected by hand.
+  const program = programs.find((p) => p.id === agent && p.id !== "codex");
+  async function connect(p: AiProgram) {
+    setBusy(true);
+    try {
+      await api.connectAiProgram(p.id);
+      toast({ kind: "success", title: `${p.name} is connected`, body: "Start it again if it is open. Choose below which servers it may use." });
+    } catch (e) {
+      toast({ kind: "error", title: `Couldn't connect ${p.name}`, body: asApiError(e).message });
+    } finally {
+      setBusy(false);
+    }
+  }
   const info = AGENTS.find((a) => a.id === agent)!;
   return (
     <>
       <div className="agent-connect">
-        <small>{info.where}</small>
+        {program && (
+          <div className="agent-connect-one">
+            <span>{program.name} is on this computer. Orbital can add itself to its settings.</span>
+            <button className="btn primary" disabled={busy} onClick={() => void connect(program)}>{busy ? "Connecting…" : `Connect ${program.name}`}</button>
+          </div>
+        )}
+        <small>{program ? <>Or do it yourself. </> : null}{info.where}</small>
         <pre className="route-diff mono">{shown ? text : text.replace(st.token ?? "", "•".repeat(12))}</pre>
         <div className="agent-connect-foot">
           <button className="btn" onClick={() => setShown(!shown)}>{shown ? "Hide the key" : "Show the key"}</button>
-          <button className="btn primary" onClick={() => { void navigator.clipboard?.writeText(text); toast({ kind: "success", title: "Copied" }); }}>Copy</button>
+          <button className={`btn ${program ? "" : "primary"}`} onClick={() => { void navigator.clipboard?.writeText(text); toast({ kind: "success", title: "Copied" }); }}>Copy</button>
         </div>
       </div>
       <h4 className="settings-sub">Servers an agent can use</h4>

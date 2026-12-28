@@ -35,6 +35,8 @@ enum Line {
         gate: Arc<tokio::sync::Mutex<InputGate>>,
     },
     Mosh(tokio::sync::mpsc::UnboundedSender<crate::mosh::Ask>),
+    /// A program on this computer.
+    Local(crate::localpty::LocalPty),
 }
 
 pub struct Terminal {
@@ -47,6 +49,16 @@ pub struct Terminal {
 }
 
 impl Terminal {
+    pub(crate) fn local(pty: crate::localpty::LocalPty, done: tokio::sync::oneshot::Receiver<()>) -> Self {
+        Self {
+            id: uuid::Uuid::new_v4().to_string(),
+            cwd: None,
+            root: false,
+            line: Line::Local(pty),
+            reader_task: tokio::spawn(async move { drop(done.await) }),
+        }
+    }
+
     /// It has its own way to the server, so it goes on without the SSH connection
     /// (and takes none of its channels).
     pub fn independent(&self) -> bool {
@@ -69,6 +81,7 @@ impl Terminal {
             }
             // It fails only when the shell has ended.
             Line::Mosh(ask) => drop(ask.send(crate::mosh::Ask::Keys(data.to_vec()))),
+            Line::Local(pty) => pty.write(data),
         }
         Ok(())
     }
@@ -77,6 +90,7 @@ impl Terminal {
         match &self.line {
             Line::Ssh { writer, .. } => writer.window_change(cols.max(1), rows.max(1), 0, 0).await?,
             Line::Mosh(ask) => drop(ask.send(crate::mosh::Ask::Size(cols, rows))),
+            Line::Local(pty) => pty.resize(cols, rows),
         }
         Ok(())
     }
@@ -90,6 +104,7 @@ impl Terminal {
             }
             // Its task says goodbye to the server and then ends by itself.
             Line::Mosh(ask) => drop(ask.send(crate::mosh::Ask::Close)),
+            Line::Local(pty) => pty.kill(),
         }
     }
 }

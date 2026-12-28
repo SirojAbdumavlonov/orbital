@@ -554,8 +554,14 @@ export const useStore = create<State>((set, get) => ({
       onAutoClose: () => left(kept),
     };
     const title = tr(t.title);
+    const ask = t.kind === "error" && t.body && !t.action
+      ? { cancel: { label: tr("Ask AI"), onClick: () => {
+        seen(kept);
+        void import("./lib/askAbout").then((m) => m.askAbout(get().active, { kind: "error", name: t.title, facts: [], log: t.body! }));
+      } } }
+      : {};
     if (t.kind === "success") sonner.success(title, opts);
-    else if (t.kind === "error") sonner.error(title, opts);
+    else if (t.kind === "error") sonner.error(title, { ...opts, ...ask });
     else sonner(title, opts);
   },
 

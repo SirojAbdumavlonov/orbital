@@ -58,7 +58,7 @@ import { useCloseGuard } from "./lib/closeGuard";
 import { useAppLock } from "./lib/appLock";
 import { AppLock } from "./components/AppLock";
 import { SecurityKeyTouch } from "./components/SecurityKeyTouch";
-import { useExplain } from "./lib/explain";
+import { useAiPanel, useAskAi } from "./lib/askAi";
 import { lazyView } from "./lib/lazyView";
 import { ToolHint } from "./components/ToolHint";
 import { TourOverlay } from "./components/TourOverlay";
@@ -68,6 +68,7 @@ import { useGuideTracking } from "./lib/guide";
 
 // Pages load the first time they're shown. Import a page here only like this:
 // one static import anywhere puts it back into what every launch loads.
+const AiPanel = lazyView(() => import("./components/AiPanel").then((m) => m.AiPanel), <aside className="ai-panel" />);
 const WorkspaceView = lazyView(() => import("./views/WorkspaceView").then((m) => m.WorkspaceView));
 const SudoView = lazyView(() => import("./views/SudoView").then((m) => m.SudoView));
 const LogsTool = lazyView(() => import("./views/LogsTool").then((m) => m.LogsTool));
@@ -91,7 +92,7 @@ const DisksView = lazyView(() => import("./views/DisksView").then((m) => m.Disks
 const DockerView = lazyView(() => import("./views/DockerView").then((m) => m.DockerView));
 const DomainsView = lazyView(() => import("./views/DomainsView").then((m) => m.DomainsView));
 const Fail2banView = lazyView(() => import("./views/Fail2banView").then((m) => m.Fail2banView));
-const ExplainDialog = lazyView(() => import("./components/ExplainDialog").then((m) => m.ExplainDialog), null);
+const AskAiDialog = lazyView(() => import("./components/AskAiDialog").then((m) => m.AskAiDialog), null);
 const FeedbackView = lazyView(() => import("./views/FeedbackView").then((m) => m.FeedbackView));
 const FirewallView = lazyView(() => import("./views/FirewallView").then((m) => m.FirewallView));
 const HaproxyView = lazyView(() => import("./views/WebServerViews").then((m) => m.HaproxyView));
@@ -406,13 +407,14 @@ export default function App() {
 
   useEffect(() => { const key = globalView ? `page:${globalView}` : null; return () => { if (key) usePanes.getState().hide(key); }; }, [globalView]);
   const pagePaneHidden = usePanes((p) => !!globalView && paneHidden(p, `page:${globalView}`));
-  const explaining = useExplain((x) => !!x.subject);
+  const asking = useAskAi((x) => !!x.subject);
+  const aiOpen = useAiPanel((x) => !!x.run);
   const wsShown = useStore((x) => x.wsShown);
   const openedWs = useWorkspaces((x) => x.opened);
   const showWorkspace = !globalView && !wsShown && active;
   return (
     <>
-    <div className={`app ${sidebarHidden ? "no-sidebar" : ""} ${termFull ? "term-full" : ""}`} data-tauri-drag-region>
+    <div className={`app ${aiOpen ? "with-ai" : ""} ${sidebarHidden ? "no-sidebar" : ""} ${termFull ? "term-full" : ""}`} data-tauri-drag-region>
       <CrashGuard name="Sidebar" wrap={(m) => <aside className="sidebar crashed-side">{m}</aside>}><Sidebar /></CrashGuard>
       <CrashGuard name="Back and forward buttons" layer><NavButtons /></CrashGuard>
       <CrashGuard name="Security key note" layer><SecurityKeyTouch /></CrashGuard>
@@ -453,7 +455,8 @@ export default function App() {
       <CrashGuard name="SSH config import" layer><SshImportDialog /></CrashGuard>
       <CrashGuard name="Sign-in questions" layer><Prompts /></CrashGuard>
       <CrashGuard name="Reconnect question" layer><ReconnectPrompt /></CrashGuard>
-      {explaining && <CrashGuard name="Explain this" layer onDismiss={() => useExplain.getState().close()}><ExplainDialog /></CrashGuard>}
+      {aiOpen && <CrashGuard name="AI panel" wrap={(m) => <aside className="ai-panel">{m}</aside>}><AiPanel /></CrashGuard>}
+      {asking && <CrashGuard name="Ask AI" layer onDismiss={() => useAskAi.getState().close()}><AskAiDialog /></CrashGuard>}
       <CrashGuard name="Confirmations" layer><ConfirmHost /></CrashGuard>
       {newWebsite && sessions[newWebsite] && <CrashGuard name="New website" layer onDismiss={() => useStore.getState().setNewWebsite(null)}><NewWebsiteDialog sid={newWebsite} /></CrashGuard>}
     </div>

@@ -1,0 +1,2 @@
+# Scripts run on Linux servers, also when Orbital is built on Windows.
+*.sh text eol=lf

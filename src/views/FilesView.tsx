@@ -19,7 +19,7 @@ import { enqueue, keepGoing, movedBy } from "../lib/transfers";
 import { dragged, startFileDrag } from "../lib/fileDrag";
 import { JobProgress } from "../components/JobProgress";
 import { GoToFolder } from "../components/GoToFolder";
-import { baseName, breadcrumbs, bytes, joinPath, octal, parentPath, relativeTime } from "../lib/format";
+import { baseName, breadcrumbs, bytes, fileDate, joinPath, octal, parentPath, relativeTime } from "../lib/format";
 import { languageFor } from "../lib/language";
 import { codeFont, useResolvedTheme, useSettings } from "../lib/settings";
 import { isSsh, OpenFile, SessionState, useStore, useStoreKeys } from "../store";
@@ -404,9 +404,10 @@ function Browser({ s }: { s: SessionState }) {
             {e.kind === "dir" ? <Folder size={15} color="var(--amber)" /> : e.kind === "symlink" ? <Link2 size={15} className="faint" /> : <FileText size={15} className="faint" />}
             <span className="n">{e.name}</span>
             <span className="s">{e.kind === "dir" ? "" : bytes(e.size)}</span>
+            <span className="t" title={e.mtime ? `Last changed ${new Date(e.mtime * 1000).toLocaleString()}` : undefined}>{fileDate(e.mtime)}</span>
             {/* Permissions, then this item's actions; the click doesn't select or open the row. */}
             <span className="entry-side" onClick={(ev) => ev.stopPropagation()} onDoubleClick={(ev) => ev.stopPropagation()}>
-              <span className="mode mono">{ssh ? e.mode : relativeTime(e.mtime)}</span>
+              {ssh && <span className="mode mono">{e.mode}</span>}
               <button className="row-btn" title="Rename" aria-label={`Rename ${e.name}`} onClick={() => setRename(e)}><Pencil size={13} /></button>
               {ssh && e.kind === "dir" && <button className="row-btn" title="Compare with a folder on a server" aria-label={`Compare ${e.name}`} onClick={() => setCompareDir(e)}><GitCompare size={13} /></button>}
               {ssh && <button className="row-btn" title="Permissions and owner" aria-label={`Permissions of ${e.name}`} onClick={() => setChmodOf(e)}><Lock size={13} /></button>}

@@ -157,7 +157,7 @@ pub const FEATURES: &[&str] = &[
     "cron_change", "firewall_rule", "ban_address", "harden_ssh", "security_audit", "snippet", "tunnel",
     "ai_explain", "ai_agent", "server_alerts", "uptime_check", "status_page", "sql_query", "cleanup",
     "compare_servers", "ssh_key", "user_change", "recording", "add_server", "import_servers", "export_data",
-    "import_data", "add_domain", "reboot", "feedback", "app_update",
+    "import_data", "add_domain", "reboot", "feedback", "app_update", "ai_program", "ai_copy", "safe_update",
 ];
 
 /// Parts of the window outside the pages, for crash counts.

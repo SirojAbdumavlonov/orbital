@@ -3,6 +3,16 @@
 What each release was checked with, and what was not verified at the time.
 Old entries are records, not the current state.
 
+## Status (safe updates, dates in Files; unreleased, 2026-12-29)
+- Safe updates: engine, server script, window, demo, translations. Live on Ubuntu 24.04 with Docker 29 and Compose 2.40: a good update and going back with its data, a version that fails and undoes itself, the script killed halfway and then put back by hand, the Stop button, a lost connection, too little room, a disk that fills up during the copy, a pruned old image.
+- **Not yet verified**: an update in the built app against a real app, a real database image, a server without systemd, Podman, SELinux labels, a restart of the whole server during an update (only the script was killed). Release notes were read from GitHub for Traefik, Grafana, Redis and Immich versions (`real_notes`, ignored by default).
+
+## Status (Ask AI without an API key; unreleased, 2026-12-28)
+- 550 vitest tests, typecheck, build (0.95 MB at startup), Rust unit tests, clippy. Live SSH: 91 passed on Ubuntu 24.04, among them `ai_agent_tools_read_a_real_server` (all eight new tools over HTTP with the key); the firewalld and Mosh servers weren't started, so those two tests did nothing.
+- Claude Code 2.1.358 for real: starts through the engine in a terminal (`opens_the_real_program`), takes the key from the environment (checked with a small stand-in MCP server, which got it), keeps its own settings unchanged, and `claude mcp add` works with the arguments of one-click connect (in a separate settings folder).
+- Demo: the window's three ways, the panel in both themes, a question from ⌘K, an error message, no AI program found, Settings.
+- **Not verified**: a whole conversation with a real server in the built app; Codex and Gemini CLI (not installed here: their options come from their source code and docs); Windows and Linux. Copilot CLI isn't offered, because its docs don't say whether it takes the key from the environment.
+
 ## Status (review of everything since 3.14.0; services after a start, faster Changes; 3.15.0, 2026-12-25)
 - The first 3.15.0 build (2026-12-24) was never published; this one replaces it under the same number. 539 vitest tests, typecheck, build. Live SSH: 88 of 90 in one run; the other 2 failed because the temporary folder's cleaner had taken a test key's public half, and passed after `it-docker.sh`/`it-sshd.sh` learned to make both halves again. Clippy 1.101 clean. `serviceView` checked against `systemctl show` of real services: one that exits, two that keep restarting, a oneshot, a healthy one. No page in the demo holds the main thread for 50 ms (Changes did, for 190).
 - **Not verified**: frame rate on a real screen (the demo pane was throttled); a real Telegram message about a cron job.

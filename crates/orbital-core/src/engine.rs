@@ -66,10 +66,14 @@ mod engine_domains;
 mod engine_files;
 #[path = "engine_firewalld.rs"]
 mod engine_firewalld;
+#[path = "engine_local_ai.rs"]
+mod local_ai_calls;
 #[path = "engine_more.rs"]
 mod more;
 #[path = "engine_notify.rs"]
 mod notify_calls;
+#[path = "engine_safe_update.rs"]
+mod safe_update_calls;
 #[path = "engine_watch.rs"]
 mod watch_calls;
 pub use agent_access_calls::{AgentAccessState, AgentRequest};

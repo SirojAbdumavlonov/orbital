@@ -111,6 +111,7 @@ FEATURES = (
     "snippet", "tunnel", "ai_explain", "ai_agent", "server_alerts", "uptime_check", "status_page", "sql_query",
     "cleanup", "compare_servers", "ssh_key", "user_change", "recording", "add_server", "import_servers",
     "export_data", "import_data", "add_domain", "reboot", "feedback", "app_update",
+    "ai_program", "ai_copy", "safe_update",
 )
 PARTS = (
     "sidebar", "server_header", "editor", "folder_panel", "new_website", "server_settings", "search",

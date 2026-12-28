@@ -1324,6 +1324,49 @@ pub enum TermMessage {
     },
 }
 
+/// What a terminal says, as messages for the window. Fast output (a build, `cat` of a
+/// big file) reaches it as a few large messages, not thousands.
+fn term_sink(on_event: Channel<TermMessage>) -> impl Fn(TermEvent) + Send + Sync + 'static {
+    orbital_core::termbatch::batched(move |ev| {
+        let msg = match ev {
+            TermEvent::Data(d) => TermMessage::Data {
+                data: base64::engine::general_purpose::STANDARD.encode(d),
+            },
+            TermEvent::Exit(code) => TermMessage::Exit { code },
+            TermEvent::Quiet(on) => TermMessage::Quiet { on },
+        };
+        let _ = on_event.send(msg);
+    })
+}
+
+/// Where AI programs run: a folder of their own, inside Orbital's data folder.
+pub struct AiFolder(pub std::path::PathBuf);
+
+#[tauri::command]
+pub async fn ai_programs(engine: Eng<'_>) -> R<Vec<orbital_core::localai::Found>> {
+    Ok(engine.ai_programs().await)
+}
+
+#[tauri::command]
+pub async fn open_ai_program(
+    engine: Eng<'_>,
+    folder: State<'_, AiFolder>,
+    id: String,
+    question: String,
+    cols: u32,
+    rows: u32,
+    on_event: Channel<TermMessage>,
+) -> R<String> {
+    engine
+        .open_ai_program(&id, &question, &folder.0, (cols, rows), term_sink(on_event))
+        .await
+}
+
+#[tauri::command]
+pub async fn connect_ai_program(engine: Eng<'_>, id: String) -> R<()> {
+    engine.connect_ai_program(&id).await
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn open_terminal(
@@ -1337,18 +1380,7 @@ pub async fn open_terminal(
     record: Option<bool>,
     on_event: Channel<TermMessage>,
 ) -> R<String> {
-    let sink = move |ev| {
-        let msg = match ev {
-            TermEvent::Data(d) => TermMessage::Data {
-                data: base64::engine::general_purpose::STANDARD.encode(d),
-            },
-            TermEvent::Exit(code) => TermMessage::Exit { code },
-            TermEvent::Quiet(on) => TermMessage::Quiet { on },
-        };
-        let _ = on_event.send(msg);
-    };
-    // Fast output (a build, `cat` of a big file) reaches the window as a few large messages, not thousands.
-    let sink = orbital_core::termbatch::batched(sink);
+    let sink = term_sink(on_event);
     let launch = launch.unwrap_or_default();
     if record.unwrap_or(false) {
         engine
@@ -2512,6 +2544,74 @@ pub async fn image_action(
     progress: Channel<ProgressEvent>,
 ) -> R<orbital_core::engine::ImageResult> {
     progress::run_job(progress.id(), sink(progress), engine.image_action(&session_id, &action)).await
+}
+
+#[tauri::command]
+pub async fn safe_update_look(engine: Eng<'_>, session_id: String, project: String, service: String) -> R<orbital_core::safeupdate::Look> {
+    engine.safe_update_look(&session_id, &project, &service).await
+}
+
+#[tauri::command]
+pub async fn safe_update_download(
+    engine: Eng<'_>,
+    session_id: String,
+    project: String,
+    service: String,
+    progress: Channel<ProgressEvent>,
+) -> R<orbital_core::safeupdate::Look> {
+    progress::run_job(
+        progress.id(),
+        sink(progress),
+        engine.safe_update_download(&session_id, &project, &service),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn update_notes(
+    engine: Eng<'_>,
+    image: String,
+    from: orbital_core::safeupdate::ImageFacts,
+    to: orbital_core::safeupdate::ImageFacts,
+) -> R<orbital_core::releasenotes::Notes> {
+    Ok(engine.update_notes(&image, &from, &to).await)
+}
+
+#[tauri::command]
+pub async fn safe_update(
+    engine: Eng<'_>,
+    session_id: String,
+    project: String,
+    service: String,
+    skip: Vec<String>,
+    progress: Channel<ProgressEvent>,
+) -> R<orbital_core::safeupdate::SafeUpdate> {
+    progress::run_job(
+        progress.id(),
+        sink(progress),
+        engine.safe_update(&session_id, &project, &service, &skip),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn safe_updates(engine: Eng<'_>, session_id: String) -> R<Vec<orbital_core::safeupdate::SafeUpdate>> {
+    engine.safe_updates(&session_id).await
+}
+
+#[tauri::command]
+pub async fn safe_update_back(
+    engine: Eng<'_>,
+    session_id: String,
+    id: String,
+    progress: Channel<ProgressEvent>,
+) -> R<orbital_core::safeupdate::SafeUpdate> {
+    progress::run_job(progress.id(), sink(progress), engine.safe_update_back(&session_id, &id)).await
+}
+
+#[tauri::command]
+pub async fn safe_update_forget(engine: Eng<'_>, session_id: String, id: String) -> R<()> {
+    engine.safe_update_forget(&session_id, &id).await
 }
 
 #[tauri::command]

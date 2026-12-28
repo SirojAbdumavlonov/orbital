@@ -37,6 +37,16 @@ export function relativeTime(unixSecs: number | null | undefined, now = Date.now
   return new Date(unixSecs * 1000).toLocaleDateString();
 }
 
+/** When a file was last changed, short enough for a list: the time for this year, the year for older ones (like `ls -l`). */
+export function fileDate(unixSecs: number | null | undefined, now = new Date()): string {
+  if (!unixSecs) return "";
+  const d = new Date(unixSecs * 1000);
+  const day = { day: "numeric", month: "short" } as const;
+  return d.getFullYear() === now.getFullYear()
+    ? `${d.toLocaleDateString(undefined, day)}, ${d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`
+    : d.toLocaleDateString(undefined, { ...day, year: "numeric" });
+}
+
 export function joinPath(dir: string, name: string): string {
   return dir.endsWith("/") ? dir + name : `${dir}/${name}`;
 }

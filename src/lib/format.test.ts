@@ -1,8 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { breadcrumbs, bytes, duration, parentPath, joinPath, relativeTime, octal } from "./format";
+import { breadcrumbs, bytes, duration, fileDate, parentPath, joinPath, relativeTime, octal } from "./format";
 import { languageFor } from "./language";
 
 describe("format", () => {
+  it("a file's date has the time this year and the year before that", () => {
+    const now = new Date(2026, 11, 28);
+    const at = (d: Date) => fileDate(d.getTime() / 1000, now);
+    expect(at(new Date(2026, 2, 5, 14, 7))).toMatch(/07/);
+    expect(at(new Date(2026, 2, 5, 14, 7))).not.toContain("2026");
+    expect(at(new Date(2024, 2, 5, 14, 7))).toContain("2024");
+    expect(fileDate(null)).toBe("");
+  });
   it("bytes", () => {
     expect(bytes(0)).toBe("0 B");
     expect(bytes(1536)).toBe("1.5 KB");
