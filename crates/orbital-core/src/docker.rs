@@ -17,6 +17,7 @@ pub struct Container {
     pub ports: String,
     pub created_at: String,
     pub compose_project: Option<String>,
+    pub compose_service: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -171,10 +172,14 @@ pub fn parse_ps(out: &str) -> Vec<Container> {
         .filter(|l| l.trim_start().starts_with('{'))
         .filter_map(|l| serde_json::from_str::<PsLine>(l).ok())
         .map(|p| {
-            let compose_project = p.labels.as_deref().and_then(|ls| {
-                ls.split(',')
-                    .find_map(|kv| kv.strip_prefix("com.docker.compose.project=").map(String::from))
-            });
+            let label = |key: &str| {
+                p.labels.as_deref().and_then(|ls| {
+                    ls.split(',')
+                        .find_map(|kv| kv.strip_prefix(key)?.strip_prefix('=').map(String::from))
+                })
+            };
+            let compose_project = label("com.docker.compose.project");
+            let compose_service = label("com.docker.compose.service");
             Container {
                 state: p.state.filter(|s| !s.is_empty()).unwrap_or_else(|| infer_state(&p.status)),
                 id: p.id,
@@ -184,6 +189,7 @@ pub fn parse_ps(out: &str) -> Vec<Container> {
                 ports: p.ports,
                 created_at: p.created_at,
                 compose_project,
+                compose_service,
             }
         })
         .collect()

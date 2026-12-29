@@ -1290,12 +1290,15 @@ impl Engine {
             }
         };
         profiles::touch(&self.db, &profile.id)?;
-        let home = match profile.initial_path.clone().filter(|p| p.starts_with('/')) {
-            Some(p) => p,
-            None => session.home_dir().await.unwrap_or_else(|_| "/".into()),
+        // Side by side: each is a round trip or more, and the user waits for all of them.
+        let home = async {
+            match profile.initial_path.clone().filter(|p| p.starts_with('/')) {
+                Some(p) => p,
+                None => session.home_dir().await.unwrap_or_else(|_| "/".into()),
+            }
         };
-        let has_systemd = session.has_systemd().await;
-        let docker_version = session.docker_available().await.ok().flatten();
+        let (home, has_systemd, docker) = tokio::join!(home, session.has_systemd(), session.docker_available());
+        let docker_version = docker.ok().flatten();
         let info = SessionInfo {
             id: session.id.clone(),
             profile_id: profile.id.clone(),

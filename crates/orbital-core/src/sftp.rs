@@ -3,9 +3,11 @@
 use crate::error::{Error, Result};
 use crate::shell::{join, quote, validate_path};
 use crate::ssh::SshSession;
+use futures_util::StreamExt;
 use russh_sftp::client::SftpSession;
 use russh_sftp::protocol::{FileAttributes, OpenFlags};
 use serde::Serialize;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
@@ -107,6 +109,9 @@ pub(crate) fn denied(e: &Error) -> bool {
 }
 
 /// One folder's entries as root: type, target type, mode, size, mtime, uid, gid, owner, group, name.
+/// Symlinks looked up at the same time while listing a folder.
+const LINKS_AT_ONCE: usize = 32;
+
 pub fn list_command(path: &str) -> String {
     format!(
         "find {} -mindepth 1 -maxdepth 1 -printf '%y\\t%Y\\t%m\\t%s\\t%T@\\t%U\\t%G\\t%u\\t%g\\t%f\\0'",
@@ -292,6 +297,23 @@ impl SshSession {
                 return Err(e);
             }
         };
+        let entries: Vec<_> = entries.collect();
+        // Resolve symlinks to directories so they can be browsed into. Asked together: a
+        // folder like /usr/lib has hundreds, and one after another each costs a round trip.
+        let links: Vec<String> = entries
+            .iter()
+            .filter(|e| kind_of(&e.metadata()) == EntryKind::Symlink)
+            .map(|e| join(path, &e.file_name()))
+            .collect();
+        let mut folders: HashMap<String, FileAttributes> = futures_util::stream::iter(links)
+            .map(|full| {
+                let sftp = &sftp;
+                async move { sftp.metadata(full.clone()).await.ok().filter(|t| t.is_dir()).map(|t| (full, t)) }
+            })
+            .buffer_unordered(LINKS_AT_ONCE)
+            .filter_map(|t| async move { t })
+            .collect()
+            .await;
         for e in entries {
             let name = e.file_name();
             if name == "." || name == ".." {
@@ -300,14 +322,9 @@ impl SshSession {
             let mut a = e.metadata();
             let mut kind = kind_of(&a);
             let full = join(path, &name);
-            // Resolve symlinks to directories so they can be browsed into.
-            if kind == EntryKind::Symlink {
-                if let Ok(t) = sftp.metadata(full.clone()).await {
-                    if t.is_dir() {
-                        a = t;
-                        kind = EntryKind::Dir;
-                    }
-                }
+            if let Some(t) = folders.remove(&full) {
+                a = t;
+                kind = EntryKind::Dir;
             }
             let perm = a.permissions.unwrap_or(0) & 0o7777;
             out.push(FileEntry {
@@ -372,7 +389,11 @@ impl SshSession {
                 size / 1_048_576
             )));
         }
-        let bytes = match sftp.read(path).await {
+        // Asked while the file is on its way, so it doesn't add to the wait.
+        let test = format!("test -w {}", quote(path));
+        let (read, writable) = tokio::join!(sftp.read(path), self.exec(&test));
+        let writable = writable.map(|o| o.ok()).unwrap_or(false);
+        let bytes = match read {
             Ok(b) => b,
             Err(e) => {
                 let err: Error = e.into();
@@ -390,11 +411,6 @@ impl SshSession {
         if looks_binary(&bytes) {
             return Err(Error::InvalidInput("binary file — download it instead".into()));
         }
-        let writable = self
-            .exec(&format!("test -w {}", quote(path)))
-            .await
-            .map(|o| o.ok())
-            .unwrap_or(false);
         Ok(FileContent {
             path: path.to_string(),
             content: String::from_utf8_lossy(&bytes).into_owned(),

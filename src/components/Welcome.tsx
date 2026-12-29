@@ -1,6 +1,6 @@
 import { useLastMetrics } from "../lib/liveMetrics";
 import { ServerAvatar } from "./ServerAvatar";
-import { Bell, BellOff, FileInput, FolderPlus, Loader2, NotebookPen, Plus, FileText, Wallet } from "lucide-react";
+import { Bell, BellOff, FileInput, FolderPlus, Loader2, NotebookPen, Plus, FileText, Sparkles, Wallet } from "lucide-react";
 import { useEffect, useState } from "react";
 import { isSsh, SessionState, useStore, useStoreKeys } from "../store";
 import { Profile } from "../lib/api";
@@ -28,6 +28,7 @@ import { useSettings } from "../lib/settings";
 import { duration, relativeTime } from "../lib/format";
 // Bundled with the code (not fetched from /logo.svg), so it shows however the page is served.
 import logo from "../assets/logo.svg";
+import { useAskAi } from "../lib/askAi";
 import { useOfferSshImport } from "../lib/sshImportable";
 import logoLight from "../assets/logo-light.svg";
 import { WhatsNewCard } from "./WhatsNew";
@@ -106,6 +107,7 @@ function Overview() {
             <button className={byGroup ? "on" : ""} title="Servers under their group names, as in the sidebar" onClick={() => setPref({ homeByGroup: true })}>Groups</button>
           </div>
         )}
+        <button className="btn ghost" title="Ask your own AI program about all the servers open to it. No API key needed." onClick={() => useAskAi.getState().open({ server: null, explain: null })}><Sparkles size={13} /> Ask AI</button>
         <button className="btn ghost" title="What each server costs a month, and which ones you hardly use" onClick={() => setCosts(true)}><Wallet size={13} /> Costs…</button>
         <button className="btn ghost" title="All servers in one table, to save as CSV or Markdown" onClick={() => setReport(true)}><FileText size={13} /> Report…</button>
         <span className="overview-range"><RangePicker /><HomeCardsButton /></span>

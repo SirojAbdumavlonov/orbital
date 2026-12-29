@@ -18,7 +18,7 @@ import { useRemote } from "../lib/remote";
 import { searchableTerminal } from "../lib/termFind";
 import { APP_TERM_BG, termColors } from "../lib/termThemes";
 import { InputHighlighter } from "../lib/inputHighlight";
-import { codeFont, useAccentColor, useResolvedTheme, useSettings } from "../lib/settings";
+import { codeFont, useAccentColor, useResolvedTheme, useSettings, useTermBase } from "../lib/settings";
 import { SessionState, TermTab, useStore, useStoreKeys } from "../store";
 import { LineTracker, suggest } from "../lib/suggest";
 import { keySender, Typeahead } from "../lib/typeahead";
@@ -32,6 +32,8 @@ import { dock, Edge, edgeAt, keysOf, Layout, place, previewRect, prune, Rect, se
 import { useTermFull } from "../lib/termFull";
 import { isShortcut } from "../lib/keymap";
 import { KEYS } from "../lib/platform";
+import { askAbout } from "../lib/askAbout";
+import { openPath, pathLinks } from "../lib/termPaths";
 import { CommandMarks, programOf, took, type Ran } from "../lib/commandMarks";
 import { TermCommands } from "../components/TermCommands";
 import { broadcastFrom, registerTerminal, unregisterTerminal, useBroadcast, useLiveTerminals } from "../lib/broadcast";
@@ -527,7 +529,7 @@ export const TerminalPane = memo(function TerminalPane({ sid, tab, visible, labe
   const generalScheme = useSettings((x) => x.terminalTheme);
   const scheme = useTerminalScheme(useStore((x) => x.sessions[sid]?.profile.id), generalScheme);
   const textColor = useSettings((x) => x.terminalText);
-  const darkStyle = useSettings((x) => x.darkStyle);
+  const darkStyle = useTermBase();
   const background = useSettings((x) => x.terminalBackground);
   const highlight = useSettings((x) => x.terminalHighlight);
   // The cursor and selection follow the accent colour.
@@ -703,6 +705,8 @@ export const TerminalPane = memo(function TerminalPane({ sid, tab, visible, labe
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.loadAddon(new WebLinksAddon());
+    // ⌘-click (Ctrl) on a path opens it in Files; a plain click stays the terminal's.
+    const pathsOff = term.registerLinkProvider(pathLinks(term, () => useStore.getState().sessions[sidRef.current]?.info.home ?? "/", (h) => void openPath(sidRef.current, h)));
     // Settings → Terminal → Copy on select: a finished selection goes to the clipboard.
     const copySel = term.onSelectionChange(() => {
       const text = term.getSelection();
@@ -912,6 +916,7 @@ export const TerminalPane = memo(function TerminalPane({ sid, tab, visible, labe
       gpu.dispose();
       copySel.dispose();
       unsearch();
+      pathsOff.dispose();
       term.dispose();
     };
   }, []);
@@ -979,6 +984,11 @@ export const TerminalPane = memo(function TerminalPane({ sid, tab, visible, labe
             const text = marks.current?.outputOf(id) ?? "";
             if (!text) return toast({ kind: "info", title: "That command printed nothing" });
             void copyText(text).then((ok) => ok && toast({ kind: "success", title: "Output copied" }));
+          }}
+          onAsk={(c) => {
+            setCommands(null);
+            const facts: [string, string][] = [...(c.code === null ? [] : [["Exit code", String(c.code)] as [string, string]]), ["Took", c.ended ? took(c.ended - c.started) : "still running"]];
+            askAbout(sid, { kind: "command", name: c.text, facts, log: marks.current?.outputOf(c.id) ?? "" });
           }}
           onType={(text) => {
             setCommands(null);

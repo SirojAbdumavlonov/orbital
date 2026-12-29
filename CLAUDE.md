@@ -15,7 +15,7 @@ Orbital (working name) is a macOS desktop app for managing Linux servers over SS
 - New page: import it only through `lazyView` (top of App.tsx), give it its own `CrashGuard` with a fixed name. Monaco only through `components/CodeEditor.tsx`. Startup stays under 1.2 MB (`npm run build` checks).
 - State a page needs on return lives in the store or `useKept`; hidden server pages are unmounted after 45 s. Never call hooks inside an `&&` chain.
 - A new setting: a `Row` in SettingsView and an entry in `lib/settingsSearch.ts`; fixed choices also need a `CHOICES` entry (lib/settings.ts).
-- Colours are CSS variables, redefined for the light theme; never hard-code one. Accent as text is `--accent-text`.
+- Colours are CSS variables, redefined for the light theme; never hard-code one. `styles.css` holds the base and the Orbital look; the default look, Mono (`data-look="mono"`, `src/mono.css`), redefines them: check new UI in both. Accent as text is `--accent-text`.
 - Motion: tokens `--ease-out`, `--dur-fast`, `--dur`, `--dur-slow` (never hard-code a duration; only transform and opacity); `lib/glide.ts`, `lib/exitFade.ts` (a new popover's class goes into `MENUS`), `lib/makeRoom.ts` (messages that push content down), `lib/closing.ts`, `Rows`/`Animated` in components/ui.tsx. Everything respects Settings → Motion and `prefers-reduced-motion` (`reducedMotion()`).
 - Long operations use `lib/jobs.ts` `runJob`; data loading uses `useRemote` with `<Skeleton />`; a `PreflightFailed` override goes through `withSafetyOverride`.
 - A clickable row only needs class `click` (keyboard support). A side `.drawer` starts with `<PaneClose />`.
@@ -43,7 +43,7 @@ Orbital (working name) is a macOS desktop app for managing Linux servers over SS
 - Users' crontabs change only through `crontab -u USER -` (it validates), and only after `cron::apply` found the exact line being changed. "Run now" runs only commands that are in a crontab. System cron files are edited in the editor.
 - Secrets for the server (new user passwords) go over stdin via `exec_privileged_with`, never into a script or argv; scripts are what gets audited.
 - New engine features need unit tests. Anything that touches a server needs a case in `crates/orbital-core/tests/live_ssh.rs`.
-- The UI style is slate-blue graphite with a single amber accent (`--amber`), used only for primary actions, selection and live signal. IBM Plex Sans for the UI; JetBrains Mono only for paths, commands, code and the terminal.
+- The default UI style is Mono: black, white and grey, hierarchy from size, weight and grey level, colour only for state (`--ok`, `--warn`, `--bad`), the system font. The earlier look, Orbital (slate-blue graphite, IBM Plex Sans), stays as a choice. The accent (`--amber`: ink in Mono, amber in Orbital, or the user's pick) is only for primary actions, selection and live signal. JetBrains Mono only for paths, commands, code and the terminal.
 
 ## Commands
 - `npm install`, `npm run tauri dev` (the app), `npm run demo` (UI with mock data at :1430)

@@ -7,7 +7,7 @@ import { api, asApiError, ConfigFile, ConfigHistory } from "../lib/api";
 import { bytes, relativeTime } from "../lib/format";
 import { languageFor } from "../lib/language";
 import { useRemote } from "../lib/remote";
-import { codeFont, useResolvedTheme } from "../lib/settings";
+import { codeFont, useEditorTheme } from "../lib/settings";
 import { SessionState, useStore } from "../store";
 
 /** "20261117093000" (UTC) → a Date. */
@@ -26,7 +26,7 @@ const baseName = (p: string) => p.split("/").pop() || p;
 export function ConfigHistoryView({ s }: { s: SessionState }) {
   const sid = s.info.id;
   const toast = useStore((x) => x.toast);
-  const monacoTheme = useResolvedTheme() === "light" ? "orbital-light" : "orbital-dark";
+  const monacoTheme = useEditorTheme();
   const { data, error, loading, reload } = useRemote<ConfigHistory>(() => api.configHistory(sid), [sid]);
   const [q, setQ] = useKept(`${sid}:confighistory:q`, "");
   const [file, setFile] = useKept<string | null>(`${sid}:confighistory:file`, null);

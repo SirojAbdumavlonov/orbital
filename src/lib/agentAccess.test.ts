@@ -10,7 +10,7 @@ describe("agent usage guide", () => {
   });
   it("marks the tools that change a server as asking first", () => {
     const asks = AGENT_TOOLS.filter((t) => t.asks).map((t) => t.name).sort();
-    expect(asks).toEqual(["edit_config", "restart_container", "restart_service", "run_command"]);
+    expect(asks).toEqual(["edit_config", "restart_container", "restart_service", "run_command", "update_app"]);
   });
   it("builds the connect command for each agent", () => {
     const st = { port: 47391, token: "orb_x" };

@@ -48,10 +48,8 @@ monaco.languages.setMonarchTokensProvider("nginx", {
   },
 } as any);
 
-monaco.editor.defineTheme("orbital-dark", {
-  base: "vs-dark",
-  inherit: true,
-  rules: [
+const RULES = {
+  "orbital-dark": [
     { token: "comment", foreground: "6E7A91", fontStyle: "italic" },
     { token: "keyword", foreground: "8FB4FF" },
     { token: "keyword.block", foreground: "F2B544", fontStyle: "bold" },
@@ -60,6 +58,21 @@ monaco.editor.defineTheme("orbital-dark", {
     { token: "string", foreground: "B5D88A" },
     { token: "number", foreground: "F29E6D" },
   ],
+  "orbital-light": [
+    { token: "comment", foreground: "7A859A", fontStyle: "italic" },
+    { token: "keyword", foreground: "2F5FB3" },
+    { token: "keyword.block", foreground: "A8700A", fontStyle: "bold" },
+    { token: "keyword.constant", foreground: "8A4FC7" },
+    { token: "variable", foreground: "1B8A7A" },
+    { token: "string", foreground: "3F7F1F" },
+    { token: "number", foreground: "C0562B" },
+  ],
+};
+
+monaco.editor.defineTheme("orbital-dark", {
+  base: "vs-dark",
+  inherit: true,
+  rules: RULES["orbital-dark"],
   colors: {
     "editor.background": "#1D2534",
     "editor.lineHighlightBackground": "#242E40",
@@ -77,15 +90,7 @@ monaco.editor.defineTheme("orbital-dark", {
 monaco.editor.defineTheme("orbital-light", {
   base: "vs",
   inherit: true,
-  rules: [
-    { token: "comment", foreground: "7A859A", fontStyle: "italic" },
-    { token: "keyword", foreground: "2F5FB3" },
-    { token: "keyword.block", foreground: "A8700A", fontStyle: "bold" },
-    { token: "keyword.constant", foreground: "8A4FC7" },
-    { token: "variable", foreground: "1B8A7A" },
-    { token: "string", foreground: "3F7F1F" },
-    { token: "number", foreground: "C0562B" },
-  ],
+  rules: RULES["orbital-light"],
   colors: {
     "editor.background": "#FFFFFF",
     "editor.lineHighlightBackground": "#F3F5F8",
@@ -102,3 +107,19 @@ monaco.editor.defineTheme("orbital-light", {
 
 loader.config({ monaco });
 export { monaco };
+
+/** Mono: the same syntax colours on neutral greys. */
+for (const [name, base, from, to] of [
+  ["mono-dark", "vs-dark", "orbital-dark", { bg: "#1A1A1A", line: "#222222", num: "#5C5C5C", on: "#C8C8C8", sel: "#FFFFFF24", cur: "#EFEFEF", guide: "#2A2A2A", box: "#242424" }],
+  ["mono-light", "vs", "orbital-light", { bg: "#FFFFFF", line: "#F6F6F6", num: "#A3A3A3", on: "#444444", sel: "#00000018", cur: "#1A1A1A", guide: "#EAEAEA", box: "#F6F6F6" }],
+] as const) {
+  monaco.editor.defineTheme(name, {
+    base, inherit: true, rules: RULES[from],
+    colors: {
+      "editor.background": to.bg, "editor.lineHighlightBackground": to.line, "editorLineNumber.foreground": to.num, "editorLineNumber.activeForeground": to.on,
+      "editor.selectionBackground": to.sel, "editorCursor.foreground": to.cur, "editorIndentGuide.background1": to.guide, "editorWidget.background": to.box,
+      focusBorder: "#00000000",
+      "diffEditor.insertedTextBackground": "#3F9B4A24", "diffEditor.removedTextBackground": "#D1453B22",
+    },
+  });
+}

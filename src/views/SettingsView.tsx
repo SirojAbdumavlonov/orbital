@@ -217,10 +217,17 @@ export function SettingsView() {
               ))}
             </div>
           </Row>
+          <Row title="Interface style" hint="Mono is black, white and grey, in your computer's own font, with colour only where something needs you. Orbital is the earlier look: slate and amber.">
+            <div className="segmented">
+              {([["mono", "Mono"], ["orbital", "Orbital"]] as const).map(([id, label]) => (
+                <button key={id} className={st.look === id ? "on" : ""} onClick={() => st.set({ look: id })}>{label}</button>
+              ))}
+            </div>
+          </Row>
           <Row title="Dark style" hint="Colours of the dark theme. Midnight, Graphite and Nord are on trial: tell us in Feedback which you'd keep.">
             <div className="segmented">
               {([["orbital", "Orbital"], ["midnight", "Midnight"], ["graphite", "Graphite"], ["nord", "Nord"]] as const).map(([id, label]) => (
-                <button key={id} className={st.darkStyle === id ? "on" : ""} onClick={() => st.set({ darkStyle: id })}>{label}</button>
+                <button key={id} disabled={st.look === "mono"} title={st.look === "mono" ? "Mono has its own dark colours" : undefined} className={st.darkStyle === id ? "on" : ""} onClick={() => st.set({ darkStyle: id })}>{label}</button>
               ))}
             </div>
           </Row>
@@ -252,8 +259,8 @@ export function SettingsView() {
           </Row>
           <Row title="Interface font" hint={`IBM Plex Sans comes with Orbital; System uses ${isMac ? "San Francisco, like other Mac apps" : isWindows ? "Segoe UI, like other Windows apps" : "your desktop's font"}.`}>
             <div className="segmented">
-              <button className={st.uiFont !== "system" ? "on" : ""} style={{ fontFamily: '"IBM Plex Sans"' }} onClick={() => st.set({ uiFont: "plex" })}>IBM Plex Sans</button>
-              <button className={st.uiFont === "system" ? "on" : ""} style={{ fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" }} onClick={() => st.set({ uiFont: "system" })}>System</button>
+              <button disabled={st.look === "mono"} title={st.look === "mono" ? "Mono uses your system's font" : undefined} className={st.uiFont !== "system" && st.look !== "mono" ? "on" : ""} style={{ fontFamily: '"IBM Plex Sans"' }} onClick={() => st.set({ uiFont: "plex" })}>IBM Plex Sans</button>
+              <button className={st.uiFont === "system" || st.look === "mono" ? "on" : ""} style={{ fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" }} onClick={() => st.set({ uiFont: "system" })}>System</button>
             </div>
           </Row>
           <Row title="Code font" hint="For terminals, the editor, paths and commands. JetBrains Mono comes with Orbital; System uses your computer's monospace font.">
@@ -264,7 +271,7 @@ export function SettingsView() {
           </Row>
           <Row title="Accent colour" hint="The one highlight colour: primary buttons, the selected row, live charts and running jobs.">
             <div className="accent-swatches" role="radiogroup" aria-label="Accent colour">
-              {ACCENTS.map((a) => (
+              {(st.look === "mono" ? [{ id: ACCENTS[0].id, name: "None", dark: "#efefef", light: "#1a1a1a" }, ...ACCENTS.slice(1)] : ACCENTS).map((a) => (
                 <button key={a.id} role="radio" aria-checked={st.accent === a.id} aria-label={a.name} title={a.name} className={`swatch ${st.accent === a.id ? "on" : ""}`} style={{ background: resolved === "light" ? a.light : a.dark }} onClick={() => st.set({ accent: a.id })} />
               ))}
               {st.accent === "custom" && (

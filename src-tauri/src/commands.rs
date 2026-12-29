@@ -1865,6 +1865,17 @@ pub fn open_window(
 #[cfg(test)]
 mod window_tests {
     #[test]
+    fn downloads_never_get_a_taken_name() {
+        let dir = std::env::temp_dir().join(format!("orbital-names-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "mine").unwrap();
+        let names = ["a.txt", "a.txt", ".env", "../x", ".."].map(String::from).to_vec();
+        let got = super::free_local_paths(dir.to_string_lossy().into_owned(), names);
+        let _ = std::fs::remove_dir_all(&dir);
+        let want = ["a 2.txt", "a 3.txt", ".env", ".._x", "file"].map(|n| dir.join(n).to_string_lossy().into_owned());
+        assert_eq!(got, want);
+    }
+    #[test]
     fn window_query_takes_only_ids_and_tab_names() {
         assert_eq!(
             super::window_query(Some("a1b2-c3"), None, Some("tool:docker"), None).unwrap(),
@@ -2129,6 +2140,79 @@ pub async fn search_text(
     match_case: bool,
 ) -> R<orbital_core::fileops::TextReport> {
     engine.search_text(&session_id, &dir, &text, match_case).await
+}
+
+#[tauri::command]
+pub async fn folder_sizes(engine: Eng<'_>, session_id: String, dir: String) -> R<orbital_core::fileops::SizeReport> {
+    engine.folder_sizes(&session_id, &dir).await
+}
+
+#[tauri::command]
+pub async fn peek_file(engine: Eng<'_>, session_id: String, path: String) -> R<orbital_core::fileops::Peek> {
+    engine.peek_file(&session_id, &path).await
+}
+
+/// Where to save files of these names in a folder on this computer without replacing any.
+#[tauri::command]
+pub fn free_local_paths(dir: String, names: Vec<String>) -> Vec<String> {
+    let dir = std::path::Path::new(&dir);
+    let mut taken = std::collections::HashSet::new();
+    names
+        .iter()
+        .map(|name| {
+            // A server's file name can hold what has another meaning here.
+            let name: String = name
+                .chars()
+                .map(|c| {
+                    if matches!(c, '/' | '\\') || c.is_control() || (cfg!(windows) && "<>:\"|?*".contains(c)) {
+                        '_'
+                    } else {
+                        c
+                    }
+                })
+                .collect();
+            let name = if matches!(name.as_str(), "" | "." | "..") {
+                "file".to_string()
+            } else {
+                name
+            };
+            let (base, ext) = match name.rfind('.') {
+                Some(i) if i > 0 => name.split_at(i),
+                _ => (name.as_str(), ""),
+            };
+            (1..)
+                .map(|n| dir.join(if n == 1 { name.clone() } else { format!("{base} {n}{ext}") }))
+                // Names that differ only in case are one file on most Macs and on Windows.
+                .find(|p| p.symlink_metadata().is_err() && taken.insert(p.to_string_lossy().to_lowercase()))
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub async fn move_within(engine: Eng<'_>, session_id: String, from: String, to: String, progress: Channel<ProgressEvent>) -> R<()> {
+    progress::run_job(progress.id(), sink(progress), engine.move_within(&session_id, &from, &to)).await
+}
+
+#[tauri::command]
+pub async fn trash(engine: Eng<'_>, session_id: String, path: String) -> R<orbital_core::trash::TrashRef> {
+    engine.trash(&session_id, &path).await
+}
+
+#[tauri::command]
+pub async fn trash_list(engine: Eng<'_>, session_id: String) -> R<Vec<orbital_core::trash::TrashItem>> {
+    engine.trash_list(&session_id).await
+}
+
+#[tauri::command]
+pub async fn trash_restore(engine: Eng<'_>, session_id: String, item: orbital_core::trash::TrashRef, path: String) -> R<()> {
+    engine.trash_restore(&session_id, &item, &path).await
+}
+
+#[tauri::command]
+pub async fn trash_empty(engine: Eng<'_>, session_id: String, items: Vec<orbital_core::trash::TrashRef>) -> R<()> {
+    engine.trash_empty(&session_id, &items).await
 }
 
 #[tauri::command]

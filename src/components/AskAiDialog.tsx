@@ -1,14 +1,25 @@
 import { Copy, Loader2, Send, ShieldCheck, Square, SquareTerminal } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { AgentAccessState, AgentLevel, AiProgram, AiSettings, api, asApiError, ExplainAnswer, ExplainPrepared, OnProgress } from "../lib/api";
 import { LEVEL_TEXT } from "../lib/agentAccess";
-import { chatText, firstQuestion, keepWay, lastWay, pickWay, sentQuestion, useAiPanel, useAskAi, Way } from "../lib/askAi";
+import { ABOUT_SERVER, chatText, firstQuestion, keepWay, lastWay, pickWay, READY, READY_ALL, sentQuestion, useAiPanel, useAskAi, Way, waysFor } from "../lib/askAi";
 import { answerBlocks } from "../lib/explain";
+import { serverSummary } from "../lib/serverSummary";
 import { useSettings } from "../lib/settings";
 import { countUse } from "../lib/usageCounts";
 import { useStore } from "../store";
 import { AI_NAMES, AiSetup } from "./AiSetup";
 import { Modal, Skeleton } from "./ui";
+
+function OwnQuestion(p: { question: string; onChange(q: string): void; hint: ReactNode }) {
+  return (
+    <label className="field">
+      <span>Your question</span>
+      <textarea className="input ask-question" autoFocus maxLength={3500} value={p.question} placeholder="Why is this server slow today?" onChange={(e) => p.onChange(e.target.value)} />
+      <span className="hint">{p.hint}</span>
+    </label>
+  );
+}
 
 const WAYS: [Way, string][] = [["program", "Your AI program"], ["chat", "Any chat"], ["key", "API key or own model"]];
 
@@ -49,11 +60,20 @@ export function AskAiDialog() {
       if (gone) return;
       setPrograms(found);
       setProgram(found[0] ?? null);
-      setWay(pickWay(lastWay(), { program: found.length > 0 && !!subject.server, chat: !!subject.explain }));
+      setWay(pickWay(lastWay(), { program: found.length > 0 && (!!subject.server || !subject.explain) && waysFor(subject).includes("program"), chat: waysFor(subject).includes("chat") }));
     });
     if (subject.explain) {
       api.aiSettings().then((s) => !gone && setAi(s)).catch(fail);
       api.explainPreview(subject.explain).then((p) => { if (!gone) { setPrepared(p); setText(p.text); } }).catch(fail);
+    }
+    // A question of your own: a chat can't look at the server, so it gets a summary.
+    const own = !subject.explain && subject.server;
+    const s = own ? Object.values(useStore.getState().sessions).find((x) => x.profile.id === own.profileId && !x.lost) : undefined;
+    if (own && !s) setError("Connect to this server first, so that Orbital can describe it for a chat.");
+    if (own && s) {
+      serverSummary(s.info.id, { systemd: s.info.hasSystemd, docker: !!s.info.dockerVersion })
+        .then((log) => api.explainPreview({ kind: "server", name: own.name, facts: [], log }))
+        .then((p) => { if (!gone) { setPrepared({ ...p, instructions: ABOUT_SERVER }); setText(p.text); } }).catch(fail);
     }
     // Closing the window stops a question that's still waiting for its answer.
     return () => { gone = true; stop(); };
@@ -79,14 +99,18 @@ export function AskAiDialog() {
   /** Servers opened to agents earlier, which turning the access back on opens again. */
   const again = server && access && !access.enabled
     ? profiles.filter((p) => p.id !== server.profileId && (access.levels[p.id] ?? "off") !== "off").map((p) => p.name) : [];
+  /** Asking about all of them: the ones open to agents. */
+  const all = !server && !subject.explain;
+  const open = all && access ? profiles.filter((p) => (access.levels[p.id] ?? "off") !== "off").map((p) => p.name) : [];
+  const canAsk = !!server || open.length > 0;
   const allowed = server && access?.enabled ? access.levels[server.profileId] ?? "off" : "off";
 
   async function openProgram() {
-    if (!program || !server || opening) return;
+    if (!program || !canAsk || opening) return;
     setOpening(true);
     setError(null);
     try {
-      if (allowed === "off") {
+      if (server && allowed === "off") {
         // Pressing the button is the yes: the text above it says what it lets the program do.
         await api.setAgentLevel(server.profileId, level);
       }
@@ -96,7 +120,7 @@ export function AskAiDialog() {
         if (!now.running) throw new Error(now.error ?? "Orbital couldn't open its connection for AI agents.");
       }
       keepWay("program");
-      useAiPanel.getState().start({ program, server: server.name, question: sentQuestion(subject!, question) });
+      useAiPanel.getState().start({ program, server: server?.name ?? "All servers", question: sentQuestion(subject!, question) });
       close();
     } catch (e) {
       setError(e instanceof Error ? e.message : asApiError(e).message);
@@ -129,7 +153,7 @@ export function AskAiDialog() {
       () => { setError("Orbital couldn't use the clipboard. Select the text and copy it yourself."); return false; },
     );
   async function copyForChat() {
-    if (!prepared || !(await copy(chatText(prepared.instructions, text), "Text"))) return;
+    if (!prepared || !(await copy(chatText(subject!.explain ? prepared.instructions : `${question.trim()}\n\n${prepared.instructions}`, text), "Text"))) return;
     countUse("features", "ai_copy");
     keepWay("chat");
     close();
@@ -168,7 +192,7 @@ export function AskAiDialog() {
       wide
       keepOnOutsideClick
       title={answer ? "What's going on" : "Ask AI"}
-      subtitle={<span className="mono">{subject.explain?.name ?? server?.name}</span>}
+      subtitle={<span className="mono">{subject.explain?.name ?? server?.name ?? "All servers"}</span>}
       onClose={close}
       footer={answer ? (
         <>
@@ -180,17 +204,17 @@ export function AskAiDialog() {
         <>
           {way === "key" && ai && <span className="faint left">{who} · {ai.model}</span>}
           <button className="btn" onClick={close}>Cancel</button>
-          {way === "program" && <button className="btn primary" disabled={!program || !server || !access || !question.trim() || opening} onClick={() => void openProgram()}><SquareTerminal size={13} /> {program ? `Open ${program.name}` : "Open"}</button>}
-          {way === "chat" && <button className="btn primary" disabled={!prepared || !text.trim()} onClick={() => void copyForChat()}><Copy size={13} /> Copy for AI</button>}
+          {way === "program" && <button className="btn primary" disabled={!program || !canAsk || !access || !question.trim() || opening} onClick={() => void openProgram()}><SquareTerminal size={13} /> {program ? `Open ${program.name}` : "Open"}</button>}
+          {way === "chat" && <button className="btn primary" disabled={!prepared || !text.trim() || (!subject.explain && !question.trim())} onClick={() => void copyForChat()}><Copy size={13} /> Copy for AI</button>}
           {way === "key" && (asking
             ? <button className="btn" onClick={stop}><Square size={12} /> Stop</button>
             : <button className="btn primary" disabled={!ai || !prepared || !text.trim()} onClick={() => void ask()}><Send size={13} /> Send{who && !local ? ` to ${who}` : ""}</button>)}
         </>
       )}
     >
-      {!answer && subject.explain && way && (
+      {!answer && waysFor(subject).length > 1 && way && (
         <div className="segmented ask-ways" role="group" aria-label="How to ask">
-          {WAYS.map(([id, label]) => <button key={id} className={way === id ? "on" : ""} aria-pressed={way === id} disabled={asking || opening} onClick={() => choose(id)}>{label}</button>)}
+          {WAYS.filter(([id]) => waysFor(subject).includes(id)).map(([id, label]) => <button key={id} className={way === id ? "on" : ""} aria-pressed={way === id} disabled={asking || opening} onClick={() => choose(id)}>{label}</button>)}
         </div>
       )}
       {error && <div className="alert" role="alert">{error}</div>}
@@ -212,13 +236,18 @@ export function AskAiDialog() {
           </details>
         </>
       ) : !way ? <Skeleton rows={7} />
-        : way === "chat" ? review
+        : way === "chat" ? <>{!subject.explain && <OwnQuestion question={question} onChange={setQuestion} hint="Copied together with the summary below." />}{review}</>
         : way === "key" ? (ai === undefined ? (!error && <Skeleton rows={7} />) : ai === null ? <AiSetup onSaved={setAi} onCancel={close} /> : review)
-        : !server ? <p className="note">An AI program can only look at a server that is open over SSH. Use Any chat for this one.</p>
+        : !server && !all ? <p className="note">An AI program can only look at a server that is open over SSH. Use Any chat for this one.</p>
         : !program ? (
           <div className="ask-none">
-            <p>Orbital can open Claude Code, Codex or Gemini CLI beside your server, already connected to it. It uses the account you signed in to there, so Orbital needs no API key.</p>
+            <p>Orbital can open Claude Code, Codex or Gemini CLI beside the page, already connected to Orbital. It uses the account you signed in to there, so Orbital needs no API key.</p>
             <p>None of them was found on this computer. Install one, sign in to it once in a terminal, then come back here.</p>
+          </div>
+        ) : all && access && !open.length ? (
+          <div className="ask-none">
+            <p>None of your servers is open to AI programs yet.</p>
+            <p>Open a server and use Ask AI there, or choose the servers in Settings, AI agents. Then come back here to ask about all of them at once.</p>
           </div>
         ) : (
           <>
@@ -227,12 +256,14 @@ export function AskAiDialog() {
                 {programs.map((p) => <button key={p.id} className={program.id === p.id ? "on" : ""} aria-pressed={program.id === p.id} onClick={() => setProgram(p)}>{p.name}</button>)}
               </div>
             )}
-            <label className="field">
-              <span>Your question</span>
-              <textarea className="input ask-question" autoFocus maxLength={3500} value={question} placeholder="Why is this server slow today?" onChange={(e) => setQuestion(e.target.value)} />
-              <span className="hint">{program.name} opens on the right with this question, using your own account there. No API key.</span>
-            </label>
-            {access && (allowed === "off" ? (
+            {!subject.explain && (
+              <div className="ask-ready" role="group" aria-label="Ready questions">
+                {(all ? READY_ALL : READY).map((r) => <button key={r.label} className={`chip ${question === r.text ? "on" : ""}`} onClick={() => setQuestion(r.text)}>{r.label}</button>)}
+              </div>
+            )}
+            <OwnQuestion question={question} onChange={setQuestion} hint={<>{program.name} opens on the right with this question, using your own account there. No API key.</>} />
+            {all && <p className="note">{program.name} can look at the servers that are open to it: <b>{open.join(", ")}</b>. It connects to them through Orbital when it needs to.{!access?.enabled && " This turns AI agent access back on."}</p>}
+            {server && access && (allowed === "off" ? (
               <div className="ask-allow">
                 <p><b>{program.name} can't use {server.name} yet.</b> Opening it lets AI programs connected to Orbital read this server's state, logs and web server configs. What they read goes to the company behind the program. Likely secrets are hidden first, but Orbital can miss some.</p>
                 <div className="segmented" role="group" aria-label="What it may do">

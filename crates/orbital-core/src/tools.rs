@@ -607,6 +607,7 @@ garbage line\n";
             ports: String::new(),
             created_at: String::new(),
             compose_project: None,
+            compose_service: None,
         };
         add_containers(
             &mut tools,

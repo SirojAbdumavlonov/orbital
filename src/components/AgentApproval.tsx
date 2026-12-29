@@ -55,7 +55,15 @@ export function AgentApproval() {
             {first.newText!.split("\n").map((l, i) => <div key={`n${i}`} className="add">+ {l}</div>)}
           </pre>
         )}
+        {first.kind === "updateApp" && (
+          <div className="agent-ask-why">
+            <small>Copied before the update</small>
+            <span className="mono">{first.copied.length ? first.copied.join(", ") : "No data outside the container"}</span>
+            {first.notCopied.length > 0 && <><small>Not copied, so going back won't undo changes to it</small><span className="mono">{first.notCopied.join(", ")}</span></>}
+          </div>
+        )}
         <small className="hint">
+          {first.kind === "updateApp" && "The app is offline while its data is copied. If the new version doesn't work, the old one and its data come back. "}
           {first.kind === "editConfig" && "Orbital keeps a backup, tests the config, and puts the old file back if the test fails. "}
           {first.kind === "runCommand" && "This runs exactly as shown, with nothing checked beforehand. "}
           {first.kind === "restartService" && "The service is down for a moment. "}

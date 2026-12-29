@@ -224,7 +224,7 @@ export interface ApiError {
 
 export interface AiSettings { provider: AiProvider | "local"; model: string; /** Of a model of your own. */ address: string | null }
 export interface ExplainSubject {
-  kind: "service" | "container" | "log" | "error";
+  kind: "service" | "container" | "log" | "error" | "command" | "health" | "file" | "change" | "server";
   name: string;
   /** State, exit code and the like. Never environment variables. */
   facts: [string, string][];
@@ -256,6 +256,13 @@ export interface FileEntry {
   gid: number | null;
   hidden: boolean;
 }
+
+/** What quick look shows of a file (fileops.rs `Peek`). */
+export interface FilePeek { kind: "text" | "picture" | "bigPicture" | "other"; size: number; mime: string | null; data: string | null; start: string; end: string | null }
+/** Something deleted in Files that can still be put back (trash.rs). `root`: it's in root's trash. */
+export interface TrashRef { id: string; root: boolean }
+export interface TrashItem extends TrashRef { path: string; dir: boolean; /** Unix seconds. */ deleted: number; bytes: number | null }
+export interface SizeReport { folders: { path: string; bytes: number }[]; total: number | null; timedOut: boolean }
 
 export interface FileContent {
   path: string;
@@ -390,6 +397,7 @@ export interface Container {
   ports: string;
   createdAt: string;
   composeProject: string | null;
+  composeService?: string | null;
 }
 
 export interface ContainerStats {
@@ -412,8 +420,10 @@ export interface AgentAccessState { enabled: boolean; running: boolean; error: s
 /** A change an AI agent wants to make and is waiting for an answer on. */
 export interface AgentRequest {
   id: string; agent: string; server: string;
-  kind: "restartService" | "reloadService" | "restartContainer" | "editConfig" | "runCommand";
+  kind: "restartService" | "reloadService" | "restartContainer" | "editConfig" | "updateApp" | "runCommand";
   target: string; reason: string; command: string | null; sudo: boolean; oldText: string | null; newText: string | null; expiresAt: number;
+  /** For an update: the data copied first, and what isn't. */
+  copied: string[]; notCopied: string[];
 }
 
 export interface CompareSection { id: string; title: string; same: number; rows: { name: string; left: string | null; right: string | null }[] }
@@ -1840,6 +1850,18 @@ export const api = {
   /** Turn nginx's default site off by its sites-enabled link (the file isn't touched); put back if nginx still fails. */
   disableDefaultSite: (sessionId: string, onProgress?: OnProgress) => invoke<string>("disable_default_site", { sessionId, progress: progressChannel(onProgress) }),
   /** Paste on the same server: copy a file or folder to another place there (cp, sudo when refused). */
+  peekFile: (sessionId: string, path: string) => invoke<FilePeek>("peek_file", { sessionId, path }),
+  folderSizes: (sessionId: string, dir: string) => invoke<SizeReport>("folder_sizes", { sessionId, dir }),
+  /** Never replaces anything at the new place. */
+  moveWithin: (sessionId: string, from: string, to: string, onProgress?: OnProgress) =>
+    invoke<void>("move_within", { sessionId, from, to, progress: progressChannel(onProgress) }),
+  /** Deletes to the server's trash, kept 30 days. PreflightFailed with check "trash" when it is on another disk. */
+  trash: (sessionId: string, path: string) => invoke<TrashRef>("trash", { sessionId, path }),
+  trashList: (sessionId: string) => invoke<TrashItem[]>("trash_list", { sessionId }),
+  /** Never replaces what is at `path` by now. */
+  trashRestore: (sessionId: string, item: TrashRef, path: string) => invoke<void>("trash_restore", { sessionId, item: { id: item.id, root: item.root }, path }),
+  trashEmpty: (sessionId: string, items: TrashRef[]) => invoke<void>("trash_empty", { sessionId, items: items.map(({ id, root }) => ({ id, root })) }),
+  freeLocalPaths: (dir: string, names: string[]) => invoke<string[]>("free_local_paths", { dir, names }),
   copyWithin: (sessionId: string, from: string, to: string, onProgress?: OnProgress) =>
     invoke<void>("copy_within", { sessionId, from, to, progress: progressChannel(onProgress) }),
   /** What this computer's clipboard holds: copied files, text, or an image saved as a temporary PNG. */

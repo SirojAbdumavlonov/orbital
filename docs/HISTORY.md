@@ -3,6 +3,26 @@
 What each release was checked with, and what was not verified at the time.
 Old entries are records, not the current state.
 
+## Status (Mono, faster opening and lists; unreleased, 2026-12-29)
+- 608 vitest tests, typecheck, build (0.99 MB at startup), 561 engine tests, clippy; live SSH tests on Ubuntu 24.04: 96 of 97 in one run, and the last (`updates_list_and_refresh`, the container could not reach the package server) passed when run again.
+- Measured over a link with 50 ms round trips (debug build, `how_long_opening_takes`): opening a server 0.90 s to 0.55 s, a file 385 ms to 275 ms.
+- Measured in the demo (development build): typing in Processes with 600 rows 17 ms to 3 ms a letter, moving its priority slider 13 ms to 2 ms, typing in Services with 400 rows 22 ms to 2 ms.
+- Mono: every text, state and accent colour in light and dark is in the contrast test. Looked at in the demo: Home, Files with the editor, Monitor, Docker, a terminal, Settings, Add server.
+- Mono became the default the same day. All 45 tool pages were measured in the demo in light and dark for text contrast and leftover colours; six were looked at. Preferences saved before Mono start in it; a picked dark style keeps the Orbital look (unit test).
+- **Not yet verified**: Mono in the built app and on Windows and Linux; dialogs other than Add server.
+
+## Status (trash, compare, rename, Ask AI about files; unreleased, 2026-12-29)
+- 591 vitest tests, typecheck, build (0.99 MB at startup), 561 engine tests, 11 app tests, clippy; all 96 live SSH tests on Ubuntu 24.04 (the firewalld and Mosh servers were not started, so those two did nothing).
+- Live on Ubuntu 24.04: delete to the trash and back, root's files, another disk refused with nothing touched, never over something new.
+- Demo: trash with Undo and its window, rename preview with a bad name, comparing and swapping two files, Ask AI from the editor and with a server summary, Ask AI from Home with no server open to agents, grouped lines in a service's log, a path opened from a terminal at its line, hidden values.
+- **Not yet verified**: any of it in the built app; the question for all servers inside a real AI program; the three new agent tools over MCP (the engine calls they use are covered live, their filtering by unit tests); a trash older than 30 days being emptied.
+
+## Status (files, Update all, more Ask AI; unreleased, 2026-12-29)
+- 574 vitest tests, typecheck, build (0.97 MB at startup), 556 engine tests, clippy; all 95 live SSH tests on Ubuntu 24.04 (the firewalld and Mosh servers were not started, so those two did nothing).
+- Live on Ubuntu 24.04: folder sizes, quick look (picture, both ends of a log, a root-only file), moving with sudo and never over something, 1,200 links listed in 65 ms.
+- Demo: sorting, picking several, quick look, duplicate, moving two files, deleting several (the question only), a folder of 5,000 files (39 rows drawn), Update all with one app left out, undo of a config and a rename, Ask AI from Checkup and from a command.
+- **Not yet verified**: any of it in the built app; Update all against real apps (each step is the safe update tested live before); the ready questions inside Claude Code, Codex or Gemini CLI; an agent's app update approved by hand in the app.
+
 ## Status (safe updates, dates in Files; unreleased, 2026-12-29)
 - Safe updates: engine, server script, window, demo, translations. Live on Ubuntu 24.04 with Docker 29 and Compose 2.40: a good update and going back with its data, a version that fails and undoes itself, the script killed halfway and then put back by hand, the Stop button, a lost connection, too little room, a disk that fills up during the copy, a pruned old image.
 - **Not yet verified**: an update in the built app against a real app, a real database image, a server without systemd, Podman, SELinux labels, a restart of the whole server during an update (only the script was killed). Release notes were read from GitHub for Traefik, Grafana, Redis and Immich versions (`real_notes`, ignored by default).

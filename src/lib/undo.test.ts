@@ -32,6 +32,22 @@ describe("undo", () => {
     expect(undoFor(ev("service.stop", ""), now)).toBeNull();
   });
 
+  it("puts a saved config back from its backup, and only from one", () => {
+    const e = (details: object | null) => undoFor({ action: "config.write", target: "/etc/nginx/a.conf", outcome: "success", ts: new Date().toISOString(), details } as never);
+    expect(e({ backup: "/etc/nginx/a.conf.orbital-bak-1", sha256: "x" })?.label).toBe("Put the earlier version back");
+    expect(e({ backup: null })).toBeNull();
+    expect(e(null)).toBeNull();
+  });
+  it("moves a renamed file back", () => {
+    const e = (target: string) => undoFor({ action: "file.rename", target, outcome: "success", ts: new Date().toISOString() });
+    expect(e("/srv/a → /srv/b")?.body).toBe("/srv/b becomes /srv/a again.");
+    expect(e("/srv/a → b → /srv/c")).toBeNull();
+  });
+  it("puts back what went to the trash", () => {
+    const e = (details: unknown) => undoFor(ev("file.trash", "/srv/a", { details }), now);
+    expect(e({ trash: "1700000000-5", root: true })?.label).toBe("Put it back");
+    expect(e({})).toBeNull();
+  });
   it("only offers recent changes", () => {
     expect(undoFor(ev("service.stop", "nginx", { ts: "2026-12-01T12:00:00Z" }), now)).toBeNull();
     expect(undoFor(ev("service.stop", "nginx", { ts: "2026-12-20T12:00:00Z" }), now)).toBeNull();

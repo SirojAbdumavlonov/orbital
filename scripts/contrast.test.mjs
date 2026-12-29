@@ -1,13 +1,13 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-const css = readFileSync("src/styles.css", "utf8");
+const css = readFileSync("src/styles.css", "utf8") + readFileSync("src/mono.css", "utf8");
 
 // Text must be readable in both themes with every accent: WCAG AA, 4.5:1.
 
 function block(selector) {
   const at = css.indexOf(`${selector} {`);
-  if (at < 0) throw new Error(`no ${selector} in styles.css`);
+  if (at < 0) throw new Error(`no ${selector} in the styles`);
   const body = css.slice(at, css.indexOf("}", at));
   return Object.fromEntries([...body.matchAll(/--([\w-]+):\s*(#[0-9a-f]{6}(?:[0-9a-f]{2})?|var\(--[\w-]+\))/gi)].map((m) => [m[1], m[2]]));
 }
@@ -44,6 +44,10 @@ describe("text contrast", () => {
     expect(over("#ffffff80", "#000000")).toBe("#808080");
   });
   const looks = ["midnight", "graphite", "nord"].map((n) => [n, { ...dark, ...block(`:root[data-dark="${n}"]:not([data-theme="light"])`) }]);
+  const MONO = ':root[data-look="mono"]';
+  const mono = { ...dark, ...block(MONO), ...block(`${MONO}[data-accent="amber"]`) };
+  const monoLight = { ...light, ...block(MONO), ...block(`${MONO}[data-theme="light"]`), ...block(`${MONO}[data-accent="amber"][data-theme="light"]`) };
+  looks.push(["mono", mono], ["mono light", monoLight]);
 
   for (const [theme, t] of [["dark", dark], ["light", light], ...looks]) {
     it(`${theme}: text, states and log colours on every panel`, () => {
@@ -58,7 +62,7 @@ describe("text contrast", () => {
     });
     for (const accent of ["amber", "blue", "teal", "green", "violet", "rose", "graphite"]) {
       it(`${theme}: the ${accent} accent as text and on buttons`, () => {
-        const base = theme === "light" ? ':root[data-theme="light"]' : ":root";
+        const base = theme.endsWith("light") ? ':root[data-theme="light"]' : ":root";
         const a = accent === "amber" ? t : { ...t, ...block(`${base}[data-accent="${accent}"]`) };
         const text = value(a, "accent-text");
         for (const p of PANELS) {
@@ -79,7 +83,7 @@ describe("terminal backgrounds", () => {
     const themes = readFileSync("src/lib/termThemes.ts", "utf8");
     const list = themes.match(/APP_TERM_BG = \{([^}]*)\}/)[1];
     for (const [, style, colour] of list.matchAll(/(\w+): "(#\w{6})"/g)) {
-      const selector = style === "orbital" ? ":root {" : `:root[data-dark="${style}"]`;
+      const selector = style === "orbital" ? ":root {" : style === "mono" ? ':root[data-look="mono"] {' : `:root[data-dark="${style}"]`;
       const at = css.indexOf(selector);
       expect(css.slice(at, css.indexOf("}", at)), style).toContain(`--term-bg: ${colour};`);
     }

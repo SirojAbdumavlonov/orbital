@@ -298,7 +298,203 @@ pub fn chown_command(path: &str, owner: Option<&str>, group: Option<&str>, recur
     ))
 }
 
+// ---------- moving ----------
+
+/// Move `from` to the new place `to`, also to another disk. Nothing is ever replaced.
+pub fn move_command(from: &str, to: &str) -> Result<String> {
+    crate::sftp::check_copy(from, to)?;
+    let t = quote(to);
+    Ok(format!(
+        "if [ -e {t} ] || [ -L {t} ]; then echo 'already exists' >&2; exit 1; fi; mv -- {} {t}",
+        quote(from)
+    ))
+}
+
+// ---------- folder sizes ----------
+
+/// Seconds before measuring stops with what it has.
+const SIZE_SECS: u32 = 60;
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderSize {
+    pub path: String,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SizeReport {
+    /// The folders directly in it, biggest first.
+    pub folders: Vec<FolderSize>,
+    /// Everything together, its own files included. `None` when it wasn't finished.
+    pub total: Option<u64>,
+    pub timed_out: bool,
+}
+
+/// How much each folder in `dir` takes on the disk, on the same filesystem.
+pub fn sizes_script(dir: &str) -> Result<String> {
+    validate_path(dir)?;
+    Ok(format!(
+        "T=; command -v timeout >/dev/null 2>&1 && T='timeout {SIZE_SECS}'\n$T du -H -x -k -d 1 {} 2>/dev/null; echo \"@@end $?\"",
+        quote(dir)
+    ))
+}
+
+pub fn parse_sizes(dir: &str, out: &str) -> SizeReport {
+    let mut r = SizeReport::default();
+    let own = dir.trim_end_matches('/');
+    for l in out.lines() {
+        if let Some(code) = l.strip_prefix("@@end ") {
+            r.timed_out = matches!(code.trim(), "124" | "143");
+            continue;
+        }
+        let Some((kb, path)) = l.split_once('\t') else { continue };
+        let Ok(kb) = kb.trim().parse::<u64>() else { continue };
+        let bytes = kb.saturating_mul(1024);
+        if path.trim_end_matches('/') == own {
+            r.total = Some(bytes);
+        } else if path.starts_with('/') {
+            r.folders.push(FolderSize {
+                path: path.to_string(),
+                bytes,
+            });
+        }
+    }
+    r.folders.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
+    r
+}
+
+// ---------- quick look ----------
+
+/// What quick look reads of a text from each end.
+const PEEK: usize = 64 * 1024;
+/// The biggest picture shown.
+pub const MAX_PICTURE: u64 = 10 * 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum PeekKind {
+    Text,
+    Picture,
+    /// A picture over [`MAX_PICTURE`].
+    BigPicture,
+    /// Neither: only its size is known.
+    Other,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Peek {
+    pub kind: PeekKind,
+    pub size: u64,
+    /// For a picture, such as `image/png`.
+    pub mime: Option<&'static str>,
+    /// A picture's bytes in base64.
+    pub data: Option<String>,
+    /// The whole text, or its beginning.
+    pub start: String,
+    /// The last part of a text too long to show whole.
+    pub end: Option<String>,
+}
+
+/// The size, and both ends of the file in base64 (bytes pass through a terminal's text otherwise).
+pub fn peek_script(path: &str) -> Result<String> {
+    validate_path(path)?;
+    Ok(format!(
+        "f={}; [ -f \"$f\" ] || {{ echo 'not a file' >&2; exit 1; }}\n\
+         s=$(wc -c < \"$f\") || exit 1; echo $s; head -c {PEEK} < \"$f\" | base64 | tr -d '\\n'; echo\n\
+         if [ \"$s\" -gt {PEEK} ]; then tail -c {PEEK} < \"$f\" | base64 | tr -d '\\n'; echo; fi",
+        quote(path)
+    ))
+}
+
+/// What the first bytes say it is; the name counts only for SVG, which is text.
+fn picture(path: &str, b: &[u8]) -> Option<&'static str> {
+    let at = |i: usize, m: &[u8]| b.get(i..i + m.len()) == Some(m);
+    Some(match () {
+        _ if at(0, b"\x89PNG\r\n\x1a\n") => "image/png",
+        _ if at(0, b"\xff\xd8\xff") => "image/jpeg",
+        _ if at(0, b"GIF8") => "image/gif",
+        _ if at(0, b"RIFF") && at(8, b"WEBP") => "image/webp",
+        _ if at(4, b"ftypavif") => "image/avif",
+        _ if at(0, b"\0\0\x01\0") => "image/x-icon",
+        _ if at(0, b"BM") && at(6, b"\0\0\0\0") => "image/bmp",
+        _ if path.to_ascii_lowercase().ends_with(".svg") && String::from_utf8_lossy(b).contains("<svg") => "image/svg+xml",
+        _ => return None,
+    })
+}
+
+/// Text without the half lines and half characters a cut leaves.
+fn text_of(b: &[u8], cut_start: bool, cut_end: bool) -> String {
+    let t = String::from_utf8_lossy(b);
+    let mut t = &t[..];
+    if cut_start {
+        t = t.split_once('\n').map_or(t, |x| x.1);
+    }
+    if cut_end {
+        t = t.rsplit_once('\n').map_or(t, |x| x.0);
+    }
+    t.trim_end_matches('\u{fffd}').to_string()
+}
+
+/// Everything but a picture's bytes, which are read separately.
+pub fn parse_peek(path: &str, out: &str) -> Option<Peek> {
+    use base64::Engine as _;
+    let read = |l: Option<&str>| {
+        base64::engine::general_purpose::STANDARD
+            .decode(l.unwrap_or_default().trim())
+            .unwrap_or_default()
+    };
+    let mut lines = out.lines();
+    let size: u64 = lines.next()?.trim().parse().ok()?;
+    let start = read(lines.next());
+    let end = read(lines.next());
+    let mut p = Peek {
+        kind: PeekKind::Other,
+        size,
+        mime: picture(path, &start),
+        data: None,
+        start: String::new(),
+        end: None,
+    };
+    if p.mime.is_some() {
+        p.kind = if size > MAX_PICTURE {
+            PeekKind::BigPicture
+        } else {
+            PeekKind::Picture
+        };
+    } else if !start.contains(&0) && !end.contains(&0) {
+        p.kind = PeekKind::Text;
+        p.start = text_of(&start, false, !end.is_empty());
+        p.end = (!end.is_empty()).then(|| text_of(&end, true, false));
+    }
+    Some(p)
+}
+
 impl SshSession {
+    pub async fn move_within(&self, command: &str) -> Result<()> {
+        self.script_or_root(command, LONG).await.map(|_| ())
+    }
+
+    pub async fn folder_sizes(&self, dir: &str) -> Result<SizeReport> {
+        let (out, _) = self.exec_inspect(&sizes_script(dir)?).await?;
+        Ok(parse_sizes(dir, &out.stdout))
+    }
+
+    pub async fn peek(&self, path: &str) -> Result<Peek> {
+        let (out, _) = self.exec_inspect(&peek_script(path)?).await?;
+        let out = out.check()?;
+        let mut p = parse_peek(path, &out.stdout).ok_or_else(|| Error::Other("the file couldn't be read".into()))?;
+        if p.kind == PeekKind::Picture {
+            let (o, _) = self
+                .exec_inspect(&format!("head -c {MAX_PICTURE} < {} | base64 | tr -d '\\n'", quote(path)))
+                .await?;
+            p.data = Some(o.check()?.stdout.trim().to_string());
+        }
+        Ok(p)
+    }
+
     /// Run a script as the login user, and with sudo when that is refused and
     /// the profile allows it.
     async fn script_or_root(&self, script: &str, limit: Duration) -> Result<ExecOutput> {
@@ -351,6 +547,49 @@ mod tests {
         assert!(parse_search("@@end 124\n").timed_out);
         let many = parse_search(&"/a:1:x\n".repeat(MAX_LINES + 1));
         assert!(many.truncated && many.matches.len() == MAX_LINES);
+    }
+
+    #[test]
+    fn folder_sizes_are_read_biggest_first() {
+        let r = parse_sizes("/srv", "8\t/srv/a b\n2048\t/srv/data\n2060\t/srv\n@@end 1\n");
+        assert_eq!(r.total, Some(2060 * 1024));
+        assert_eq!((r.folders[0].path.as_str(), r.folders[0].bytes), ("/srv/data", 2048 * 1024));
+        assert_eq!(r.folders[1].path, "/srv/a b");
+        let cut = parse_sizes("/", "4\t/bin\n@@end 124\n");
+        assert!(cut.timed_out && cut.total.is_none() && cut.folders.len() == 1);
+        assert_eq!(parse_sizes("/", "4\t/bin\n9\t/\n@@end 0\n").total, Some(9 * 1024));
+        assert!(sizes_script("srv").is_err());
+    }
+
+    #[test]
+    fn a_move_never_replaces_anything() {
+        let c = move_command("/srv/it's", "/tmp/x").unwrap();
+        assert!(
+            c.contains("already exists") && c.ends_with(r"mv -- '/srv/it'\''s' /tmp/x") || c.ends_with(r"mv -- '/srv/it'\''s' '/tmp/x'")
+        );
+        assert!(move_command("/srv/a", "/srv/a/b").is_err());
+        assert!(move_command("/srv/a", "/srv/a").is_err());
+    }
+
+    #[test]
+    fn quick_look_knows_pictures_text_and_the_rest() {
+        use base64::Engine as _;
+        let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+        let png = parse_peek("/a", &format!("40\n{}\n", b64(b"\x89PNG\r\n\x1a\n\0\0"))).unwrap();
+        assert_eq!((png.kind, png.mime), (PeekKind::Picture, Some("image/png")));
+        let big = parse_peek("/a", &format!("99999999\n{}\n{}\n", b64(b"GIF89a"), b64(b"x"))).unwrap();
+        assert_eq!(big.kind, PeekKind::BigPicture);
+        let text = parse_peek("/a.txt", &format!("6\n{}\n", b64("hé\nx".as_bytes()))).unwrap();
+        assert_eq!((text.kind, text.start.as_str(), text.end), (PeekKind::Text, "hé\nx", None));
+        // Cut in the middle of lines: only whole ones are shown.
+        let long = parse_peek("/a.log", &format!("900000\n{}\n{}\n", b64(b"one\ntw"), b64(b"st\nlast\n"))).unwrap();
+        assert_eq!((long.start.as_str(), long.end.as_deref()), ("one", Some("last\n")));
+        assert_eq!(parse_peek("/a", &format!("3\n{}\n", b64(b"a\0b"))).unwrap().kind, PeekKind::Other);
+        let svg = format!("9\n{}\n", b64(b"<svg/>"));
+        assert_eq!(parse_peek("/a.svg", &svg).unwrap().mime, Some("image/svg+xml"));
+        assert_eq!(parse_peek("/a.txt", &svg).unwrap().kind, PeekKind::Text);
+        assert_eq!(parse_peek("/empty", "0\n\n").unwrap().kind, PeekKind::Text);
+        assert!(parse_peek("/a", "").is_none());
     }
 
     #[test]

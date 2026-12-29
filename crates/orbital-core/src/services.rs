@@ -162,14 +162,12 @@ impl SshSession {
     pub async fn service_detail(&self, unit: &str, log_lines: u32) -> Result<ServiceDetail> {
         validate_unit(unit)?;
         let q = quote(unit);
-        let props = self
-            .exec(&format!(
+        let show = format!(
                 "systemctl show {q} --no-pager -p Id,Description,LoadState,ActiveState,SubState,UnitFileState,MainPID,\
                  ExecMainStartTimestamp,ActiveEnterTimestamp,MemoryCurrent,CPUUsageNSec,TasksCurrent,NRestarts,FragmentPath,User,Restart,Result,ExecMainStatus"
-            ))
-            .await?
-            .check()?;
-        let logs = self.unit_logs(unit, log_lines, None, None).await?;
+            );
+        let (props, logs) = tokio::join!(self.exec(&show), self.unit_logs(unit, log_lines, None, None));
+        let (props, logs) = (props?.check()?, logs?);
         Ok(ServiceDetail {
             unit: unit.to_string(),
             properties: parse_show(&props.stdout),

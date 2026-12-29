@@ -2,16 +2,16 @@ import { isShortcut } from "../lib/keymap";
 import { PaneClose } from "../components/PaneClose";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import {
-  Archive, PackageOpen,
+  Archive, ArrowDown, Copy, CopyPlus, FolderSymlink, PackageOpen, PieChart,
   ArrowRightLeft, ArrowUp, ChevronRight, Download, Eye, EyeOff, FilePlus, FileText, Folder, FolderSearch, FolderPlus, FolderUp, History, Link2, Lock, Pencil, RefreshCw, RotateCcw, Save,
-  ClipboardPaste, FolderInput, GitCompare, Search, ShieldCheck, SquareTerminal, Star, Trash2, Upload, X,
+  ClipboardPaste, FolderInput, GitCompare, Search, ShieldCheck, Sparkles, SquareTerminal, Star, Trash2, ArchiveRestore, Upload, X,
 } from "lucide-react";
 import { isMac, KEYS, mod } from "../lib/platform";
 import { CrashGuard } from "../components/CrashGuard";
 import { DiffEditor, DiffOnMount, Editor, OnMount } from "../components/CodeEditor";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { confirm, Modal, Skeleton } from "../components/ui";
-import { FindReport, TextReport, FolderDiff, api, asApiError, FileEntry, SafeWriteReport } from "../lib/api";
+import { FindReport, SizeReport, TextReport, FolderDiff, api, asApiError, FileEntry, SafeWriteReport } from "../lib/api";
 import { runJob, useRunningJob } from "../lib/jobs";
 import { archiveName, byFile, isArchive, splitMatch, unpackFolder } from "../lib/archives";
 import { withSafetyOverride } from "../lib/remote";
@@ -21,10 +21,19 @@ import { JobProgress } from "../components/JobProgress";
 import { GoToFolder } from "../components/GoToFolder";
 import { baseName, breadcrumbs, bytes, fileDate, joinPath, octal, parentPath, relativeTime } from "../lib/format";
 import { languageFor } from "../lib/language";
-import { codeFont, useResolvedTheme, useSettings } from "../lib/settings";
+import { codeFont, useEditorTheme, useSettings } from "../lib/settings";
 import { isSsh, OpenFile, SessionState, useStore, useStoreKeys } from "../store";
 import { useKept } from "../lib/kept";
-import { baseName as localName, freeName, pasteAction, typingIn, useCopied } from "../lib/paste";
+import { FolderCache, nextSort, pickOnClick, rowsInView, SortKey, sortFiles, stepTo, typedMatch } from "../lib/fileList";
+import { QuickLook } from "../components/QuickLook";
+import { TrashDialog } from "../components/TrashDialog";
+import { RenameMany } from "../components/RenameMany";
+import { CompareFiles, type Side } from "../components/CompareFiles";
+import { askAboutChange, askAboutFile } from "../lib/askAbout";
+import { copiedAll, copiedText, baseName as localName, freeName, pasteAction, typingIn, useCopied } from "../lib/paste";
+
+/** Folders seen in this window; each connection has its own id, so an old one is never shown for a new one. */
+const seen = new FolderCache();
 
 export function FilesView({ s }: { s: SessionState }) {
   return (
@@ -43,10 +52,21 @@ function Browser({ s }: { s: SessionState }) {
   const [entries, setEntries] = useState<FileEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [sel, setSel] = useKept<string | null>(`${s.info.id}:files:sel`, null);
+  const [picked, setPicked] = useKept<string[]>(`${s.info.id}:files:picked`, []);
+  /** Where a Shift-click starts from, and the row the arrow keys are on. */
+  const anchor = useRef<string | null>(null);
+  const at = useRef<string | null>(null);
+  const setSel = (path: string | null) => { anchor.current = at.current = path; setPicked(path ? [path] : []); };
+  const [sort, setSort] = useKept<{ key: SortKey; desc: boolean }>(`${s.info.id}:files:sort`, { key: "name", desc: false });
+  const [sizes, setSizes] = useState<{ dir: string; report: SizeReport } | null>(null);
+  const [measuring, setMeasuring] = useState(false);
+  const [looking, setLooking] = useState<string | null>(null);
   const [showHidden, setShowHidden] = useState(false);
   const [filter, setFilter] = useKept(`${s.info.id}:files:filter`, "");
   const [rename, setRename] = useState<FileEntry | null>(null);
+  const [renameAll, setRenameAll] = useState<FileEntry[] | null>(null);
+  const [trashOpen, setTrashOpen] = useState(false);
+  const [sides, setSides] = useState<[Side, Side] | null>(null);
   const [chmodOf, setChmodOf] = useState<FileEntry | null>(null);
   const [newItem, setNewItem] = useState<"file" | "folder" | null>(null);
   const [compareDir, setCompareDir] = useState<FileEntry | null>(null);
@@ -67,7 +87,7 @@ function Browser({ s }: { s: SessionState }) {
   const [inside, setInside] = useKept(`${sid}:files:inside`, false);
   const [matchCase, setMatchCase] = useKept(`${sid}:files:matchCase`, false);
   const [lines, setLines] = useState<{ report: TextReport; text: string; matchCase: boolean } | null>(null);
-  const [packing, setPacking] = useState<FileEntry | null>(null);
+  const [packing, setPacking] = useState<FileEntry[] | null>(null);
   async function findNow() {
     if (!query.trim()) return;
     setSearching(true);
@@ -103,22 +123,46 @@ function Browser({ s }: { s: SessionState }) {
   const uploadJob = useRunningJob(`upload:${sid}`);
   const copyJob = useRunningJob(`copy:${sid}`);
 
+  // Only the folder asked for last is shown, however late another one answers.
+  const asked = useRef(0);
   const load = useCallback(async (path = s.cwd) => {
+    const n = ++asked.current;
     setLoading(true);
     setError(null);
     try {
-      setEntries(await api.listDir(sid, path));
+      const list = await api.listDir(sid, path);
+      seen.set(sid, path, list);
+      if (n === asked.current) setEntries(list);
     } catch (e) {
+      if (n !== asked.current) return;
       setError(asApiError(e).message);
       setEntries([]);
     } finally {
-      setLoading(false);
+      if (n === asked.current) setLoading(false);
     }
   }, [sid, s.cwd]);
+  // A copy or upload that ends later reloads the folder that is open by then.
+  const loadNow = useRef(load);
+  loadNow.current = load;
+  const reload = useCallback(() => { void loadNow.current(); }, []);
+
+  async function measure() {
+    const dir = s.cwd;
+    setMeasuring(true);
+    try {
+      const report = await api.folderSizes(sid, dir);
+      setSizes({ dir, report });
+      setSort({ key: "size", desc: true });
+    } catch (e) {
+      toast({ kind: "error", title: "Couldn't measure the folders", body: asApiError(e).message });
+    } finally {
+      setMeasuring(false);
+    }
+  }
 
   // A search result being gone to: selected once its folder is listed.
   const reveal = useRef<string | null>(null);
-  useEffect(() => { load(s.cwd); setSel(reveal.current); setFilter(""); setFound(null); setLines(null); setFindErr(null); }, [s.cwd]);
+  useEffect(() => { setEntries(seen.get(sid, s.cwd) ?? []); load(s.cwd); setSel(reveal.current); setFilter(""); setFound(null); setLines(null); setFindErr(null); }, [s.cwd]);
   const go = (path: string) => patch(sid, { cwd: path });
   /** Closes the search, opens the folder a result is in and selects it there. */
   function goToLocation(path: string) {
@@ -130,35 +174,82 @@ function Browser({ s }: { s: SessionState }) {
     if (folder === s.cwd) setSel(path);
     else go(folder);
   }
-  useEffect(() => {
-    if (!reveal.current || sel !== reveal.current || !entries.some((e) => e.path === sel)) return;
-    reveal.current = null;
-    document.querySelector(".files .list .entry.sel")?.scrollIntoView({ block: "center" });
-  }, [entries, sel, finding]);
   const [goingTo, setGoingTo] = useState(false);
 
   async function openEntry(e: FileEntry) {
     if (e.kind === "dir") return go(e.path);
+    // Pictures, and what is too big for the editor, are looked at instead.
+    if (ssh && (/\.(png|jpe?g|gif|webp|ico|bmp|avif)$/i.test(e.name) || (e.kind === "file" && e.size > 10 * 1024 * 1024))) return setLooking(e.path);
     return openFile(sid, e.path);
   }
 
-  async function remove(e: FileEntry) {
-    const dir = e.kind === "dir";
+  /** To the trash, where it can be put back; `forGood` (⌥) or on another disk: deleted at once, after asking. */
+  async function remove(list: FileEntry[], forGood = false) {
+    if (!ssh || forGood) return removeForGood(list);
+    const folders = list.filter((e) => e.kind === "dir");
+    const what = list.length === 1 ? list[0].name : `${list.length} items`;
+    if (folders.length || list.length > 1) {
+      const ok = await confirm({
+        title: `Move ${what} to the trash?`,
+        body: <><span className="mono">{list.slice(0, 8).map((e) => e.name).join(", ")}</span>{list.length > 8 && <> and {list.length - 8} more</>}<br />Programs that use this stop finding it at once. You can put it back for 30 days.</>,
+        confirmLabel: "Move to trash",
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    const gone: { path: string; id: string; root: boolean }[] = [];
+    const elsewhere: FileEntry[] = [];
+    try {
+      for (const e of list) {
+        try {
+          gone.push({ path: e.path, ...(await api.trash(sid, e.path)) });
+        } catch (err) {
+          const x = asApiError(err);
+          if (x.kind !== "PreflightFailed" || x.data?.check !== "trash") throw err;
+          elsewhere.push(e);
+        }
+      }
+    } catch (err) {
+      toast({ kind: "error", title: `Couldn't delete ${list[gone.length + elsewhere.length].name}`, body: asApiError(err).message });
+    }
+    if (gone.length) toast({
+      kind: "success", title: gone.length === 1 ? `${baseName(gone[0].path)} is in the trash` : `${gone.length} items are in the trash`,
+      action: { label: "Undo", run: () => void putBack(gone) },
+    });
+    reload();
+    if (elsewhere.length) await removeForGood(elsewhere, "This is on another disk than the trash, so it can't be kept there.");
+  }
+  async function putBack(list: { path: string; id: string; root: boolean }[]) {
+    try {
+      for (const g of list) await api.trashRestore(sid, g, g.path);
+      toast({ kind: "success", title: list.length === 1 ? `${baseName(list[0].path)} is back` : `${list.length} items are back` });
+    } catch (err) {
+      toast({ kind: "error", title: "Couldn't put it back", body: asApiError(err).message });
+    }
+    reload();
+  }
+
+  async function removeForGood(list: FileEntry[], why?: string) {
+    const one = list.length === 1 ? list[0] : null;
+    const folders = list.filter((e) => e.kind === "dir").length;
     const ok = await confirm({
-      title: `Delete ${e.name}?`,
-      body: dir ? <>This deletes the folder <span className="mono">{e.path}</span> and everything inside it. This can't be undone.</> : <>This permanently deletes <span className="mono">{e.path}</span>.</>,
-      confirmLabel: dir ? "Delete folder" : "Delete file",
+      title: one ? `Delete ${one.name}?` : `Delete ${list.length} items?`,
+      body: <>{why && <p>{why}</p>}{one
+        ? one.kind === "dir" ? <>This deletes the folder <span className="mono">{one.path}</span> and everything inside it. This can't be undone.</> : <>This permanently deletes <span className="mono">{one.path}</span>.</>
+        : <><span className="mono">{list.slice(0, 8).map((e) => e.name).join(", ")}</span>{list.length > 8 && <> and {list.length - 8} more</>}<br />{folders ? "Folders are deleted with everything inside them. This can't be undone." : "They are deleted permanently."}</>}</>,
+      confirmLabel: one ? (one.kind === "dir" ? "Delete folder" : "Delete file") : `Delete ${list.length} items`,
       danger: true,
-      requireText: dir ? e.name : undefined,
+      requireText: one ? (one.kind === "dir" ? one.name : undefined) : folders ? String(list.length) : undefined,
     });
     if (!ok) return;
+    let gone = 0;
     try {
-      await api.remove(sid, e.path, dir);
-      toast({ kind: "success", title: `Deleted ${e.name}` });
-      load();
+      for (const e of list) { await api.remove(sid, e.path, e.kind === "dir"); gone++; }
+      toast({ kind: "success", title: one ? `Deleted ${one.name}` : `Deleted ${gone} items` });
     } catch (err) {
-      toast({ kind: "error", title: "Couldn't delete", body: asApiError(err).message });
+      toast({ kind: "error", title: one ? "Couldn't delete" : `Deleted ${gone} of ${list.length}, then stopped at ${list[gone].name}`, body: asApiError(err).message });
     }
+    reload();
   }
 
   async function unpack(e: FileEntry) {
@@ -171,14 +262,44 @@ function Browser({ s }: { s: SessionState }) {
     load();
   }
 
-  async function pack(e: FileEntry, name: string) {
+  async function pack(list: FileEntry[], name: string) {
     setPacking(null);
+    const dir = parentPath(list[0].path);
     try {
-      await runJob((p) => api.compress(sid, parentPath(e.path), [e.name], joinPath(parentPath(e.path), name), p), { key: `archive:${sid}`, title: `Packing ${e.name}`, sid, quietHere: false, done: () => `Packed as ${name}` });
+      await runJob((p) => api.compress(sid, dir, list.map((e) => e.name), joinPath(dir, name), p), { key: `archive:${sid}`, title: list.length === 1 ? `Packing ${list[0].name}` : `Packing ${list.length} items`, sid, quietHere: false, done: () => `Packed as ${name}` });
     } catch {
       // The job reports the error.
     }
-    load();
+    reload();
+  }
+
+  /** Several at once go into one folder on this computer, under names that are free there. */
+  async function downloadAll(list: FileEntry[]) {
+    if (list.length === 1) return list[0].kind === "dir" ? downloadFolder(list[0]) : download(list[0]);
+    const dir = await openDialog({ directory: true, multiple: false, title: `Save ${list.length} items in` });
+    if (typeof dir !== "string") return;
+    const what = list.filter((e) => ssh || e.kind !== "dir");
+    try {
+      const paths = await api.freeLocalPaths(dir, what.map((e) => (e.kind === "dir" ? `${e.name}.tar.gz` : e.name)));
+      what.forEach((e, i) => enqueue({ kind: e.kind === "dir" ? "folder" : "download", sid, name: e.name, remote: e.path, local: paths[i] }));
+    } catch (e) {
+      toast({ kind: "error", title: "Couldn't download", body: asApiError(e).message });
+    }
+  }
+
+  /** A copy beside the original, under a free name. */
+  async function duplicate(list: FileEntry[]) {
+    const taken = entries.map((e) => e.name);
+    try {
+      for (const e of list) {
+        const name = freeName(e.name, taken, e.kind === "dir");
+        taken.push(name);
+        await runJob((p) => api.copyWithin(sid, e.path, joinPath(s.cwd, name), p), { key: `copy:${sid}`, title: `Copying ${e.name}`, sid, quietHere: false, done: () => `Copied as ${name}` });
+      }
+    } catch {
+      // The job reports the error.
+    }
+    reload();
   }
 
   async function download(e: FileEntry) {
@@ -195,7 +316,7 @@ function Browser({ s }: { s: SessionState }) {
       taken.push(name);
       const to = joinPath(s.cwd, name);
       // Queued: they go two at a time, and keep going if the user leaves this folder.
-      enqueue({ kind: "upload", sid, name, remote: to, local: p, onDone: load });
+      enqueue({ kind: "upload", sid, name, remote: to, local: p, onDone: reload });
     }
   }
 
@@ -211,11 +332,31 @@ function Browser({ s }: { s: SessionState }) {
 
   // ---- copy and paste (⌘C / ⌘V; Ctrl+C / Ctrl+V on Windows and Linux) ----
   const copied = useCopied((c) => c.entry);
-  function copyEntry(e: FileEntry) {
-    useCopied.getState().set({ sid, path: e.path, name: e.name, dir: e.kind === "dir", server: s.profile.name });
-    // Its path goes on the system clipboard too: it pastes into a terminal, and a later copy elsewhere wins.
-    void navigator.clipboard?.writeText(e.path).catch(() => {});
-    toast({ kind: "info", title: `Copied ${e.name}`, body: `Paste it with ${KEYS.paste} in any folder, on this server or another one.` });
+  function copyEntries(list: FileEntry[]) {
+    const [e, ...rest] = list.map((x) => ({ path: x.path, name: x.name, dir: x.kind === "dir" }));
+    const c = { sid, ...e, server: s.profile.name, more: rest };
+    useCopied.getState().set(c);
+    // The paths go on the system clipboard too: they paste into a terminal, and a later copy elsewhere wins.
+    void navigator.clipboard?.writeText(copiedText(c)).catch(() => {});
+    toast({ kind: "info", title: rest.length ? `Copied ${list.length} items` : `Copied ${e.name}`, body: `Paste with ${KEYS.paste} in any folder, on this server or another one, or move here with ${KEYS.moveHere}.` });
+  }
+  /** Moves what was copied on this server into the open folder. */
+  async function moveHere() {
+    const c = useCopied.getState().entry;
+    if (!ssh || !c || c.sid !== sid) return toast({ kind: "info", title: "Nothing to move", body: `Copy a file or folder on this server with ${KEYS.copy} first, then open the folder it should go to.` });
+    const list = copiedAll(c).filter((x) => parentPath(x.path) !== s.cwd);
+    if (!list.length) return toast({ kind: "info", title: "It's in this folder already" });
+    const to = s.cwd;
+    try {
+      await runJob(async (p) => { for (const x of list) await api.moveWithin(sid, x.path, joinPath(to, x.name), p); }, {
+        key: `copy:${sid}`, title: list.length === 1 ? `Moving ${list[0].name}` : `Moving ${list.length} items`, sid, quietHere: false,
+        done: () => (list.length === 1 ? `Moved ${list[0].name} to ${to}` : `Moved ${list.length} items to ${to}`),
+      });
+      useCopied.getState().set(null);
+    } catch {
+      // The job reports the error.
+    }
+    reload();
   }
   async function paste() {
     let sys = { files: [] as string[], text: null as string | null, image: null as string | null, native: false };
@@ -231,33 +372,32 @@ function Browser({ s }: { s: SessionState }) {
     if (act.kind === "image") return uploadPaths([act.path], true);
     if (act.kind === "nothing") return toast({ kind: "info", title: "Nothing to paste", body: act.why });
     const from = act.from;
-    const to = joinPath(s.cwd, freeName(from.name, taken, from.dir));
     if (!ssh) return toast({ kind: "error", title: "Can't paste here", body: "Copying between folders works on servers connected over SSH; upload or download instead." });
-    if (act.kind === "copySame") {
-      if (to === from.path || s.cwd === from.path || s.cwd.startsWith(from.path + "/")) {
-        return toast({ kind: "error", title: "Can't paste here", body: "A folder can't be copied into itself." });
+    const other = act.kind === "copyOther" ? useStore.getState().sessions[from.sid] : null;
+    if (act.kind === "copyOther" && (!other || other.lost)) return toast({ kind: "error", title: `Reconnect ${from.server} first`, body: `${from.name} was copied from ${from.server}, which isn't connected now.` });
+    if (other && !isSsh(other)) return toast({ kind: "error", title: "Can't paste here", body: "Copying between servers works for servers connected over SSH." });
+    const into = s.cwd;
+    try {
+      for (const x of copiedAll(from)) {
+        const name = freeName(x.name, taken, x.dir);
+        const to = joinPath(into, name);
+        taken.push(name);
+        if (!other) {
+          if (into === x.path || into.startsWith(x.path + "/")) { toast({ kind: "error", title: "Can't paste here", body: "A folder can't be copied into itself." }); break; }
+          await runJob((p) => api.copyWithin(sid, x.path, to, p), { key: `copy:${sid}`, title: `Copying ${x.name}`, sid, quietHere: false, done: () => `Copied ${x.name} to ${into}` });
+        } else {
+          await runJob((p) => keepGoing(() => api.copyBetween({ srcSessionId: from.sid, srcPath: x.path, dstSessionId: sid, dstPath: to, overwrite: false }, p), () => movedBy(`copy:${sid}`)), {
+            key: `copy:${sid}`, title: `Copying ${x.name} from ${from.server}`, sid, quietHere: false, done: () => `Copied ${x.name} from ${from.server} to ${into}`,
+          });
+        }
       }
-      try {
-        await runJob((p) => api.copyWithin(sid, from.path, to, p), { key: `copy:${sid}`, title: `Copying ${from.name}`, sid, quietHere: false, done: () => `Copied ${from.name} to ${s.cwd}` });
-      } catch {
-        // The job reports the error.
-      }
-    } else {
-      const src = useStore.getState().sessions[from.sid];
-      if (!src || src.lost) return toast({ kind: "error", title: `Reconnect ${from.server} first`, body: `${from.name} was copied from ${from.server}, which isn't connected now.` });
-      if (!isSsh(src)) return toast({ kind: "error", title: "Can't paste here", body: "Copying between servers works for servers connected over SSH." });
-      try {
-        await runJob((p) => keepGoing(() => api.copyBetween({ srcSessionId: from.sid, srcPath: from.path, dstSessionId: sid, dstPath: to, overwrite: false }, p), () => movedBy(`copy:${sid}`)), {
-          key: `copy:${sid}`, title: `Copying ${from.name} from ${from.server}`, sid, quietHere: false, done: () => `Copied ${from.name} from ${from.server} to ${s.cwd}`,
-        });
-      } catch {
-        // The job reports the error.
-      }
+    } catch {
+      // The job reports the error.
     }
-    load();
+    reload();
   }
   // Latest versions for the key handler, which is set up once.
-  const keys = useRef({ copyEntry, paste, selected: null as FileEntry | null });
+  const keys = useRef({ copyEntries, paste, moveHere, duplicate, chosen: [] as FileEntry[] });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const st = useStore.getState();
@@ -268,17 +408,26 @@ function Browser({ s }: { s: SessionState }) {
         setGoingTo(true);
         return;
       }
+      // ⌥ changes what the key types, so this one goes by the key itself.
+      if (mod(e) && e.altKey && !e.shiftKey && e.code === "KeyV" && !typingIn(e.target) && !document.querySelector("[role=dialog]")) {
+        e.preventDefault();
+        void keys.current.moveHere();
+        return;
+      }
       if (!mod(e) || e.altKey || e.shiftKey) return;
       if (typingIn(e.target) || document.querySelector("[role=dialog]")) return;
       const k = e.key.toLowerCase();
       if (k === "c") {
         // Selected text on the page copies as text, as usual.
-        if (window.getSelection()?.toString() || !keys.current.selected) return;
+        if (window.getSelection()?.toString() || !keys.current.chosen.length) return;
         e.preventDefault();
-        keys.current.copyEntry(keys.current.selected);
+        keys.current.copyEntries(keys.current.chosen);
       } else if (k === "v") {
         e.preventDefault();
         void keys.current.paste();
+      } else if (k === "d" && isSsh(st.sessions[sid]) && keys.current.chosen.length) {
+        e.preventDefault();
+        void keys.current.duplicate(keys.current.chosen);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -306,15 +455,104 @@ function Browser({ s }: { s: SessionState }) {
     return () => unlisten?.();
   }, [sid, s.cwd]);
 
-  const visible = entries.filter((e) => (showHidden || !e.hidden) && (!filter || e.name.toLowerCase().includes(filter.toLowerCase())));
-  const selected = entries.find((e) => e.path === sel) ?? null;
-  keys.current = { copyEntry, paste, selected };
+  const report = sizes?.dir === s.cwd ? sizes.report : null;
+  const sizeOf = useMemo(() => new Map(report?.folders.map((f) => [f.path, f.bytes])), [report]);
+  const visible = useMemo(() => {
+    const f = filter.toLowerCase();
+    return sortFiles(entries.filter((e) => (showHidden || !e.hidden) && (!f || e.name.toLowerCase().includes(f))), sort.key, sort.desc, sizeOf);
+  }, [entries, showHidden, filter, sort, sizeOf]);
+  const order = useMemo(() => visible.map((e) => e.path), [visible]);
+  const chosen = useMemo(() => { const p = new Set(picked); return visible.filter((e) => p.has(e.path)); }, [visible, picked]);
+  const pickedSet = useMemo(() => new Set(picked), [picked]);
+  const selected = chosen.length === 1 ? chosen[0] : null;
+  const look = looking ? entries.find((e) => e.path === looking) ?? null : null;
+  keys.current = { copyEntries, paste, moveHere, duplicate, chosen };
+  const side = (e: FileEntry): Side => ({ sid, path: e.path, server: s.profile.name });
+  const sessionsNow = useStore((x) => x.sessions);
+
+  // A folder with thousands of files draws only the rows in view.
+  const list = useRef<HTMLDivElement>(null);
+  const rows = useRef<HTMLDivElement>(null);
+  const [rowHeight, setRowHeight] = useState(33);
+  const [view, setView] = useState({ top: 0, height: 0 });
+  const long = visible.length > 300;
+  const draw = rowsInView(visible.length, rowHeight, view.top, view.height);
+  useLayoutEffect(() => {
+    const row = rows.current?.querySelector<HTMLElement>(".entry");
+    // The drawn height, which a zoomed window makes a fraction.
+    if (row && long) setRowHeight(row.getBoundingClientRect().height || 33);
+  }, [long, visible.length > 0]);
+  const measureView = () => { const l = list.current; if (l && long) setView((v) => (Math.abs(v.top - l.scrollTop) < rowHeight * 4 && v.height === l.clientHeight ? v : { top: l.scrollTop, height: l.clientHeight })); };
+  useLayoutEffect(measureView, [long, rowHeight]);
+  useEffect(() => {
+    if (!list.current || !long) return;
+    const o = new ResizeObserver(measureView);
+    o.observe(list.current);
+    return () => o.disconnect();
+  }, [long, rowHeight]);
+  const showing = !(finding && (findErr || found || lines));
+  function scrollTo(path: string, center = false) {
+    const l = list.current, i = order.indexOf(path);
+    if (!l || i < 0) return;
+    if (!long) return rows.current?.children[i]?.scrollIntoView({ block: center ? "center" : "nearest" });
+    const y = i * rowHeight;
+    if (center) l.scrollTop = y - l.clientHeight / 2;
+    else if (y < l.scrollTop) l.scrollTop = y;
+    else if (y + rowHeight > l.scrollTop + l.clientHeight) l.scrollTop = y + rowHeight - l.clientHeight;
+  }
+  useEffect(() => {
+    if (!reveal.current || !order.includes(reveal.current)) return;
+    const path = reveal.current;
+    reveal.current = null;
+    scrollTo(path, true);
+  }, [order, finding]);
+  function goRow(path: string | null, extend = false) {
+    if (!path) return;
+    if (extend) setPicked(pickOnClick(order, picked, anchor.current, path, { add: false, range: true }));
+    else { anchor.current = path; setPicked([path]); }
+    at.current = path;
+    scrollTo(path);
+  }
+  const typed = useRef({ text: "", at: 0 });
+  function listKey(e: React.KeyboardEvent) {
+    // Keys of a button in a row are that button's.
+    if (e.target !== e.currentTarget || !showing) return;
+    const from = at.current && order.includes(at.current) ? at.current : picked[picked.length - 1] ?? null;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      if (mod(e)) { if (e.key === "ArrowUp" && s.cwd !== "/") { reveal.current = s.cwd; go(parentPath(s.cwd)); } else if (e.key === "ArrowDown" && selected) void openEntry(selected); }
+      else goRow(stepTo(order, from, e.key === "ArrowDown" ? 1 : -1), e.shiftKey);
+    } else if (e.key === "Home" || e.key === "End") goRow(e.key === "Home" ? order[0] ?? null : order[order.length - 1] ?? null, e.shiftKey);
+    else if (e.key === "Enter" && selected) void openEntry(selected);
+    else if (((e.key === "Backspace" && mod(e)) || (!isMac && e.key === "Delete")) && chosen.length) void remove(chosen, e.altKey);
+    else if (e.key === "Escape" && picked.length) setSel(null);
+    else if (e.key.toLowerCase() === "a" && mod(e)) setPicked(order);
+    else if (e.key === " " && selected && Date.now() - typed.current.at > 800) { if (ssh && selected.kind !== "dir") setLooking(selected.path); }
+    else if (e.key.length === 1 && !mod(e) && !e.altKey) {
+      const now = Date.now();
+      const t = now - typed.current.at > 800 ? e.key : typed.current.text + e.key;
+      typed.current = { text: t, at: now };
+      const hit = typedMatch(visible, from, t);
+      if (hit) goRow(hit);
+    } else return;
+    e.preventDefault();
+  }
+  /** The next file quick look can show, over folders. */
+  function lookNext(by: 1 | -1) {
+    for (let p = looking, q = stepTo(order, p, by); q && q !== p; p = q, q = stepTo(order, p, by)) {
+      if (visible.find((e) => e.path === q)?.kind !== "dir") { setLooking(q); goRow(q); return; }
+    }
+  }
+  const heading = (key: SortKey, label: string) => (
+    <button className={sort.key === key ? "on" : ""} aria-label={`Sort by ${label}`} aria-pressed={sort.key === key} onClick={() => setSort(nextSort(sort, key))}>
+      <span>{label}</span>{sort.key === key && (sort.desc ? <ArrowDown size={11} /> : <ArrowUp size={11} />)}
+    </button>
+  );
 
   return (
     <section className={`browser ${dropping ? "dropzone" : ""}`} aria-label="Remote files">
       {goingTo && <GoToFolder sid={sid} profileId={s.profile.id} cwd={s.cwd} home={s.info.home} onClose={() => setGoingTo(false)} onGo={(p) => { setGoingTo(false); go(p); }} onOpenFile={(p) => void openFile(sid, p)} />}
       <div className="toolbar">
-        <button className="icon-btn" aria-label="Up one folder" title="Up" disabled={s.cwd === "/"} onClick={() => go(parentPath(s.cwd))}><ArrowUp size={15} /></button>
+        <button className="icon-btn" aria-label="Up one folder" title="Up" disabled={s.cwd === "/"} onClick={() => { reveal.current = s.cwd; go(parentPath(s.cwd)); }}><ArrowUp size={15} /></button>
         <button className="icon-btn" aria-label="Go to folder" title={`Go to folder… (${KEYS.gotoFolder})`} onClick={() => setGoingTo(true)}><FolderInput size={15} /></button>
         <div className="crumbs mono">
           {breadcrumbs(s.cwd).map((b) => <button key={b.path} onClick={() => go(b.path)}>{b.name}</button>)}
@@ -345,8 +583,11 @@ function Browser({ s }: { s: SessionState }) {
           aria-label="Paste"
           onClick={() => void paste()}
         ><ClipboardPaste size={15} /></button>
+        {ssh && copied && copied.sid === sid && parentPath(copied.path) !== s.cwd && <button className="icon-btn" title={`Move ${copied.more?.length ? `${copied.more.length + 1} items` : copied.name} here (${KEYS.moveHere})`} aria-label="Move here" onClick={() => void moveHere()}><FolderSymlink size={15} /></button>}
+        {ssh && <button className="icon-btn" title="Measure how much space each folder here takes" aria-label="Folder sizes" disabled={measuring} onClick={() => void measure()}>{measuring ? <RefreshCw size={14} className="spin" /> : <PieChart size={15} />}</button>}
         {ssh && <button className="icon-btn" title="Open terminal in this folder" aria-label="Open terminal here" onClick={() => openTerminal(sid, s.cwd)}><SquareTerminal size={15} /></button>}
         {ssh && <button className="icon-btn" title="Send files or folders to another server" aria-label="Send to another server" onClick={() => setPickSend(true)}><ArrowRightLeft size={15} /></button>}
+        {ssh && <button className="icon-btn" title="Trash: put deleted files back" aria-label="Trash" onClick={() => setTrashOpen(true)}><ArchiveRestore size={15} /></button>}
         {ssh && <button className={`icon-btn ${finding ? "on" : ""}`} title="Find files, or text inside them, in this folder and below" aria-label="Find files" onClick={() => (finding ? closeFind() : setFinding(true))}><Search size={15} /></button>}
       </div>
       {finding && (
@@ -368,10 +609,15 @@ function Browser({ s }: { s: SessionState }) {
           {copyJob && !copyOf && <JobProgress job={copyJob} compact />}
         </div>
       )}
-      <div className="list" role="listbox" tabIndex={0} onKeyDown={(e) => {
-        if (e.key === "Enter" && selected) openEntry(selected);
-        if (((e.key === "Backspace" && mod(e)) || (!isMac && e.key === "Delete")) && selected) remove(selected);
-      }}>
+      {showing && !error && entries.length > 0 && (
+        <div className="file-heads">
+          {heading("name", "Name")}
+          {report && <span className="faint">{report.total !== null && <>{bytes(report.total)} in all</>}{report.timedOut && "Not all of it could be measured in a minute"}</span>}
+          {heading("size", "Size")}
+          {heading("date", "Changed")}
+        </div>
+      )}
+      <div className="list" ref={list} role="listbox" aria-multiselectable="true" aria-label="Files" tabIndex={0} onKeyDown={listKey} onScroll={long ? measureView : undefined}>
         {finding && (findErr || found || lines) && (
           <div className="find-results">
             {findErr && <div className="empty"><p>{findErr}</p></div>}
@@ -391,19 +637,27 @@ function Browser({ s }: { s: SessionState }) {
         )}
         {!(finding && (findErr || found || lines)) && error && <div className="empty"><div><h3>Can't read this folder</h3><p>{error}</p><button className="btn" onClick={() => go(s.info.home)}>Go to home folder</button></div></div>}
         {!(finding && (findErr || found || lines)) && !error && visible.length === 0 && !loading && <div className="empty"><p>{filter ? "No matches in this folder." : "This folder is empty. Drop files here to upload."}</p></div>}
-        {!(finding && (findErr || found || lines)) && visible.map((e) => (
+        {showing && <div ref={rows} style={long ? { paddingTop: draw.from * rowHeight, paddingBottom: (visible.length - draw.to) * rowHeight } : undefined}>{visible.slice(draw.from, draw.to).map((e, i) => (
           <div
             key={e.path}
             role="option"
-            aria-selected={sel === e.path}
-            className={`entry ${e.kind === "dir" ? "dir" : ""} ${e.hidden ? "hidden" : ""} ${sel === e.path ? "sel" : ""}`}
-            onClick={() => !dragged() && setSel(e.path)}
-            onDoubleClick={() => openEntry(e)}
-            onPointerDown={ssh ? (ev) => startFileDrag(ev, e.name, (pid) => { if (pid === s.profile.id) return; setCopyPid(pid); setCopyOf([e]); }) : undefined}
+            aria-selected={pickedSet.has(e.path)}
+            aria-setsize={long ? visible.length : undefined}
+            aria-posinset={long ? draw.from + i + 1 : undefined}
+            className={`entry ${e.kind === "dir" ? "dir" : ""} ${e.hidden ? "hidden" : ""} ${pickedSet.has(e.path) ? "sel" : ""}`}
+            onClick={(ev) => {
+              if (dragged()) return;
+              const range = ev.shiftKey, add = mod(ev);
+              setPicked(pickOnClick(order, picked, anchor.current, e.path, { add, range }));
+              if (!range) anchor.current = e.path;
+              at.current = e.path;
+            }}
+            onDoubleClick={(ev) => !ev.shiftKey && !mod(ev) && void openEntry(e)}
+            onPointerDown={ssh ? (ev) => !ev.shiftKey && !mod(ev) && startFileDrag(ev, pickedSet.has(e.path) && chosen.length > 1 ? `${chosen.length} items` : e.name, (pid) => { if (pid === s.profile.id) return; setCopyPid(pid); setCopyOf(pickedSet.has(e.path) ? chosen : [e]); }) : undefined}
           >
             {e.kind === "dir" ? <Folder size={15} color="var(--amber)" /> : e.kind === "symlink" ? <Link2 size={15} className="faint" /> : <FileText size={15} className="faint" />}
             <span className="n">{e.name}</span>
-            <span className="s">{e.kind === "dir" ? "" : bytes(e.size)}</span>
+            <span className="s">{e.kind === "dir" ? (sizeOf.has(e.path) ? bytes(sizeOf.get(e.path)) : "") : bytes(e.size)}</span>
             <span className="t" title={e.mtime ? `Last changed ${new Date(e.mtime * 1000).toLocaleString()}` : undefined}>{fileDate(e.mtime)}</span>
             {/* Permissions, then this item's actions; the click doesn't select or open the row. */}
             <span className="entry-side" onClick={(ev) => ev.stopPropagation()} onDoubleClick={(ev) => ev.stopPropagation()}>
@@ -411,21 +665,40 @@ function Browser({ s }: { s: SessionState }) {
               <button className="row-btn" title="Rename" aria-label={`Rename ${e.name}`} onClick={() => setRename(e)}><Pencil size={13} /></button>
               {ssh && e.kind === "dir" && <button className="row-btn" title="Compare with a folder on a server" aria-label={`Compare ${e.name}`} onClick={() => setCompareDir(e)}><GitCompare size={13} /></button>}
               {ssh && <button className="row-btn" title="Permissions and owner" aria-label={`Permissions of ${e.name}`} onClick={() => setChmodOf(e)}><Lock size={13} /></button>}
-              <button className="row-btn danger" title="Delete" aria-label={`Delete ${e.name}`} onClick={() => remove(e)}><Trash2 size={13} /></button>
+              <button className="row-btn danger" title={ssh ? (isMac ? "Move to the trash (hold ⌥ to delete for good)" : "Move to the trash (hold Alt to delete for good)") : "Delete"} aria-label={`Delete ${e.name}`} onClick={(ev) => void remove([e], ev.altKey)}><Trash2 size={13} /></button>
             </span>
           </div>
-        ))}
+        ))}</div>}
       </div>
+      {chosen.length > 1 && (
+        <div className="toolbar" style={{ borderTop: "1px solid var(--slate-4)", borderBottom: 0 }}>
+          <span className="faint">{chosen.length} selected · {bytes(chosen.reduce((n, e) => n + (e.kind === "dir" ? sizeOf.get(e.path) ?? 0 : e.size), 0))}{chosen.some((e) => e.kind === "dir" && !sizeOf.has(e.path)) && " without folders"}</span>
+          <span className="spacer" />
+          <button className="icon-btn" title={`Copy (${KEYS.copy})`} aria-label="Copy" onClick={() => copyEntries(chosen)}><Copy size={14} /></button>
+          <button className="icon-btn" title="Download" aria-label="Download" onClick={() => void downloadAll(chosen)}><Download size={14} /></button>
+          {ssh && <button className="icon-btn" title="Send to another server" aria-label="Send to another server" onClick={() => setCopyOf(chosen)}><ArrowRightLeft size={14} /></button>}
+          {ssh && <button className="icon-btn" title="Pack into one archive on the server" aria-label="Compress" disabled={!!archiveJob} onClick={() => setPacking(chosen)}><Archive size={14} /></button>}
+          {chosen.length === 2 && chosen.every((e) => e.kind !== "dir") && <button className="icon-btn" title="Compare these two files" aria-label="Compare" onClick={() => setSides([side(chosen[0]), side(chosen[1])])}><GitCompare size={14} /></button>}
+          <button className="icon-btn" title="Rename them all by a rule" aria-label="Rename" onClick={() => setRenameAll(chosen)}><Pencil size={14} /></button>
+          <button className="icon-btn" title={ssh ? "Move to the trash" : "Delete"} aria-label="Delete" onClick={(ev) => void remove(chosen, ev.altKey)}><Trash2 size={14} /></button>
+        </div>
+      )}
       {selected && (
         <div className="toolbar" style={{ borderTop: "1px solid var(--slate-4)", borderBottom: 0 }}>
           {ssh ? <span className="mono faint" title="Owner:group, last modified">{selected.owner ?? selected.uid}:{selected.group ?? selected.gid} · {relativeTime(selected.mtime)}</span> : <span className="mono faint">{selected.kind === "dir" ? "Folder" : bytes(selected.size)} · {relativeTime(selected.mtime)}</span>}
           <span className="spacer" />
+          {ssh && selected.kind !== "dir" && <button className="icon-btn" title="Quick look (Space)" aria-label="Quick look" onClick={() => setLooking(selected.path)}><Eye size={14} /></button>}
+          {selected.kind !== "dir" && copied && !copied.dir && !copied.more?.length && !(copied.sid === sid && copied.path === selected.path) && sessionsNow[copied.sid] && !sessionsNow[copied.sid].lost && <button className="icon-btn" title={`Compare with ${copied.name}, the file you copied${copied.sid === sid ? "" : ` on ${copied.server}`}`} aria-label="Compare with the copied file" onClick={() => setSides([{ sid: copied.sid, path: copied.path, server: copied.server }, side(selected)])}><GitCompare size={14} /></button>}
+          {ssh && <button className="icon-btn" title={`Duplicate (${KEYS.duplicate})`} aria-label="Duplicate" onClick={() => void duplicate([selected])}><CopyPlus size={14} /></button>}
           {ssh && selected.kind === "file" && isArchive(selected.name) && <button className="btn" style={{ height: 26 }} disabled={!!archiveJob} title="Unpack into a new folder here; nothing is overwritten" onClick={() => void unpack(selected)}><PackageOpen size={13} /> Unpack</button>}
-          {ssh && !isArchive(selected.name) && <button className="btn" style={{ height: 26 }} disabled={!!archiveJob} title="Pack into a .tar.gz or .zip on the server" onClick={() => setPacking(selected)}><Archive size={13} /> Compress…</button>}
+          {ssh && !isArchive(selected.name) && <button className="btn" style={{ height: 26 }} disabled={!!archiveJob} title="Pack into a .tar.gz or .zip on the server" onClick={() => setPacking([selected])}><Archive size={13} /> Compress…</button>}
           {selected.kind !== "dir" && <button className="icon-btn" title="Download" aria-label="Download" onClick={() => download(selected)}><Download size={14} /></button>}
           {selected.kind === "dir" && ssh && <button className="btn" style={{ height: 26 }} disabled={!!folderJob} title="Download this folder as one .tar.gz archive" onClick={() => downloadFolder(selected)}><Download size={13} /> Download folder</button>}
         </div>
       )}
+      {trashOpen && <CrashGuard name="Trash" layer onDismiss={() => setTrashOpen(false)}><TrashDialog sid={sid} onChanged={reload} onClose={() => setTrashOpen(false)} /></CrashGuard>}
+      {renameAll && <CrashGuard name="Rename files" layer onDismiss={() => setRenameAll(null)}><RenameMany sid={sid} entries={renameAll} taken={entries.map((e) => e.name)} onClose={() => setRenameAll(null)} onDone={() => { setRenameAll(null); setSel(null); reload(); }} /></CrashGuard>}
+      {sides && <CrashGuard name="Compare files" layer onDismiss={() => setSides(null)}><CompareFiles sides={sides} onClose={() => setSides(null)} /></CrashGuard>}
       {rename && (
         <NameDialog
           title={`Rename ${rename.name}`}
@@ -458,8 +731,9 @@ function Browser({ s }: { s: SessionState }) {
       {compareDir && <CrashGuard name="Compare folders" layer onDismiss={() => setCompareDir(null)}><FolderCompareDialog s={s} dir={compareDir} onClose={() => setCompareDir(null)} /></CrashGuard>}
       {copyOf && <CopyDialog s={s} entries={copyOf} initialPid={copyPid} onClose={() => { setCopyOf(null); setCopyPid(null); }} />}
       {pickSend && <PickSourceDialog s={s} initial={selected} onClose={() => setPickSend(false)} onPick={(es) => { setPickSend(false); setCopyOf(es); }} />}
-      {packing && <CompressDialog entry={packing} taken={entries.map((e) => e.name)} onClose={() => setPacking(null)} onSubmit={(name) => void pack(packing, name)} />}
+      {packing && <CompressDialog name={packing.length === 1 ? packing[0].name : baseName(s.cwd) || "files"} title={packing.length === 1 ? packing[0].name : `${packing.length} items`} taken={entries.map((e) => e.name)} onClose={() => setPacking(null)} onSubmit={(name) => void pack(packing, name)} />}
       {chmodOf && <PermissionsDialog sid={sid} entry={chmodOf} onClose={() => setChmodOf(null)} onDone={() => { setChmodOf(null); load(); }} />}
+      {look && <CrashGuard name="Quick look" layer onDismiss={() => setLooking(null)}><QuickLook sid={sid} entry={look} onStep={lookNext} onOpen={() => { setLooking(null); void openFile(sid, look.path); }} onDownload={() => void download(look)} onClose={() => { setLooking(null); list.current?.focus(); }} /></CrashGuard>}
     </section>
   );
 }
@@ -726,19 +1000,19 @@ function TextResults(p: { base: string; report: TextReport; text: string; matchC
   );
 }
 
-function CompressDialog(p: { entry: FileEntry; taken: string[]; onClose: () => void; onSubmit: (name: string) => void }) {
+function CompressDialog(p: { name: string; title: string; taken: string[]; onClose: () => void; onSubmit: (name: string) => void }) {
   const [ending, setEnding] = useState<".tar.gz" | ".zip">(".tar.gz");
-  const [name, setName] = useState(() => archiveName(p.entry.name, ".tar.gz", p.taken));
+  const [name, setName] = useState(() => archiveName(p.name, ".tar.gz", p.taken));
   const pick = (e: ".tar.gz" | ".zip") => {
     // A name the user typed keeps its words; only the ending follows.
-    setName(name === archiveName(p.entry.name, ending, p.taken) ? archiveName(p.entry.name, e, p.taken) : (name.endsWith(ending) ? name.slice(0, -ending.length) : name) + e);
+    setName(name === archiveName(p.name, ending, p.taken) ? archiveName(p.name, e, p.taken) : (name.endsWith(ending) ? name.slice(0, -ending.length) : name) + e);
     setEnding(e);
   };
   const n = name.trim();
   const full = n.endsWith(ending) ? n : n + ending;
   const bad = !n || n === ending ? "Give it a name." : n.includes("/") ? "A name can't contain /." : p.taken.includes(full) ? `${full} is already here.` : null;
   return (
-    <Modal title={`Compress ${p.entry.name}`} subtitle="The archive is made on the server, in this folder." onClose={p.onClose}
+    <Modal title={`Compress ${p.title}`} subtitle="The archive is made on the server, in this folder." onClose={p.onClose}
       footer={<><button className="btn" onClick={p.onClose}>Cancel</button><button className="btn primary" disabled={!!bad} onClick={() => p.onSubmit(full)}>Compress</button></>}>
       <div className="segmented archive-kind" aria-label="Format">
         <button className={ending === ".tar.gz" ? "on" : ""} onClick={() => pick(".tar.gz")}>.tar.gz</button>
@@ -834,7 +1108,7 @@ function PermissionsDialog(p: { sid: string; entry: FileEntry; onClose: () => vo
 // ---------------------------------------------------------------- editor
 export function EditorPane({ s }: { s: SessionState }) {
   const { patch, toast } = useStoreKeys("patch", "toast");
-  const monacoTheme = useResolvedTheme() === "light" ? "orbital-light" : "orbital-dark";
+  const monacoTheme = useEditorTheme();
   const editorPrefs = useSettings();
   const sid = s.info.id;
   const file = s.files.find((f) => f.path === s.activeFile) ?? null;
@@ -941,6 +1215,10 @@ export function EditorPane({ s }: { s: SessionState }) {
         {!file.writable && <span className="badge amber"><Lock size={11} /> Needs sudo to save</span>}
         {file.validator && <span className="badge ok"><ShieldCheck size={11} /> Checked by {file.validator.name}</span>}
         <span style={{ flex: 1 }} />
+        <button className="btn ghost explain-btn" title="Ask an AI about this file, or the part you selected. No API key needed." onClick={() => {
+          const ed = editorRef.current, sel = ed?.getSelection();
+          askAboutFile(sid, file.path, file.content, sel && ed?.getModel() ? ed.getModel()!.getValueInRange(sel) : "", ed?.getPosition()?.lineNumber ?? 1);
+        }}><Sparkles size={13} /> Ask AI</button>
         {isSsh(s) && <button className="icon-btn" title="Earlier versions (backups made by safe save)" aria-label="Earlier versions" onClick={() => setVersions(file)}><History size={14} /></button>}
         <button className="icon-btn" title="Compare with the same file on another server (or another file)" aria-label="Compare with another server" onClick={() => setComparing(file)}><GitCompare size={14} /></button>
         <button className="icon-btn" title="Reload from server" aria-label="Reload from server" onClick={() => reload(file)}><RefreshCw size={14} /></button>
@@ -975,7 +1253,7 @@ export function EditorPane({ s }: { s: SessionState }) {
 
 function SaveReview({ s, file, onClose, onSaved }: { s: SessionState; file: OpenFile; onClose: () => void; onSaved: (r: SafeWriteReport) => void }) {
   const toast = useStore((x) => x.toast);
-  const monacoTheme = useResolvedTheme() === "light" ? "orbital-light" : "orbital-dark";
+  const monacoTheme = useEditorTheme();
   const [validate, setValidate] = useState(!!file.validator);
   const [sudo, setSudo] = useState(!file.writable);
   const [busy, setBusy] = useState(false);
@@ -1035,6 +1313,7 @@ function SaveReview({ s, file, onClose, onSaved }: { s: SessionState; file: Open
             )}
             <label className="check"><input type="checkbox" checked={sudo} disabled={!s.info.elevation} onChange={(e) => setSudo(e.target.checked)} /><span>Save as root (sudo)</span></label>
           </div>
+          <button className="btn" title="Ask an AI whether this change is right. No API key needed." onClick={() => askAboutChange(s.info.id, file.path, file.original, file.content, null)}><Sparkles size={13} /> Ask AI</button>
           <button className="btn" onClick={onClose}>Keep editing</button>
           <button className="btn primary" disabled={busy} onClick={go}><Save size={14} /> {busy ? "Saving…" : "Save to server"}</button>
         </>
@@ -1044,6 +1323,7 @@ function SaveReview({ s, file, onClose, onSaved }: { s: SessionState; file: Open
         <div className="alert">
           <b>{failure.title}</b>
           {failure.output && <pre className="output" style={{ marginTop: 8 }}>{failure.output}</pre>}
+          {failure.output && <button className="btn" style={{ marginTop: 8 }} onClick={() => askAboutChange(s.info.id, file.path, file.original, file.content, failure.output)}><Sparkles size={13} /> Ask AI what is wrong</button>}
         </div>
       )}
       <div style={{ height: "52vh", border: "1px solid var(--slate-4)", borderRadius: 6, overflow: "hidden" }}>
@@ -1075,7 +1355,7 @@ function backupDate(name: string): Date | null {
 /** Earlier versions of a config file, kept by safe save: compare one with the editor and put it back. */
 function VersionsDialog({ s, file, onClose, onRestored }: { s: SessionState; file: OpenFile; onClose: () => void; onRestored: () => void }) {
   const toast = useStore((x) => x.toast);
-  const monacoTheme = useResolvedTheme() === "light" ? "orbital-light" : "orbital-dark";
+  const monacoTheme = useEditorTheme();
   const sid = s.info.id;
   const [privileged, setPrivileged] = useState(!file.writable);
   const [list, setList] = useState<string[] | null>(null);
@@ -1191,7 +1471,7 @@ function useBookmarks(profileId: string): [string[], (m: string[]) => void] {
  * the right side is what's on the other server now.
  */
 function CompareDialog({ s, file, onClose }: { s: SessionState; file: OpenFile; onClose: () => void }) {
-  const monacoTheme = useResolvedTheme() === "light" ? "orbital-light" : "orbital-dark";
+  const monacoTheme = useEditorTheme();
   const sessions = useStore((x) => x.sessions);
   const others = Object.values(sessions).filter((x) => !x.lost);
   const [target, setTarget] = useState(others.find((x) => x.info.id !== s.info.id)?.info.id ?? s.info.id);

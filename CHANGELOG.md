@@ -4,6 +4,35 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **Trash in Files**: Delete now moves files and folders to a trash on the server, with Undo in the notification. They stay there for 30 days and take space until then; the Trash button puts them back or deletes them for good. Hold ⌥ (Alt) to delete at once. Files on another disk than your home folder can't be kept, and Orbital asks before it deletes those.
+- **Compare two files**: select two files, or copy one and select another, also on a different server, to see them side by side.
+- **Rename several files**: replace text in all the names, add something before or after, or number them. You see every new name first, and nothing is ever replaced.
+- **Select several files**: click with ⌘ or Shift (Ctrl on Windows and Linux), or press ⌘A, then copy, download, send to another server, pack or delete them together. Downloads never replace a file you already have.
+- **Quick look**: press Space on a file to see it without opening it. It shows pictures, and the beginning and end of a log of any size. The arrow keys go to the next file.
+- **Folder sizes**: one button in Files measures what each folder takes and puts the biggest first.
+- **Sort files**: click Name, Size or Changed above the list.
+- **Move files**: copy files, open another folder on the same server and press ⌥⌘V (Ctrl+Alt+V) or Move here. Nothing is ever replaced. ⌘D (Ctrl+D) makes a copy beside the original.
+- **Files from the keyboard**: the arrow keys choose a file, typing its first letters goes to it, and ⌘↑ goes up one folder.
+- **Update all**: updates your Docker Compose apps one after another, each as a safe update. Apps with a new major version, possible breaking changes or data that can't be copied are left for you, and it stops if one app needs your help.
+- **Ask AI what to do first**: Checkup hands your server to your own AI program, which looks at it and names the three most urgent things. No API key is needed.
+- **Ask AI about a command**: the list of commands in a terminal has a button that prepares a command and what it printed for any AI chat, with likely secrets hidden.
+- **Ready questions**: Ask AI has questions you can send with one click, such as "Is it safe?" and "What fills the disk?". AI programs connected to Orbital get them as commands too.
+- **AI agents can update apps**: they see which containers have a newer image and what fills the disk, and can propose a safe update. It runs only after you approve it.
+- **Ask AI about a file**: the editor prepares the file, or the part you selected, for any AI chat. It does the same for a change you haven't saved, and for one the check refused. Likely secrets are hidden.
+- **Ask any chat about your server**: a question of your own can now go to ChatGPT, Gemini or any other chat with a short summary of the server: its load, disks, services and containers.
+- **Ask about all your servers**: Ask AI on the Home page opens your own AI program with every server you opened to it, for questions such as "Which server needs me?".
+- **AI agents understand containers**: they can also see why a container keeps restarting, read an app's Compose files with likely secrets hidden, and list who signed in. All of these only read.
+- **Group similar lines**: logs can show each kind of message once, with how often it was written, so a rare error stands out.
+- **Paths open from the terminal**: ⌘-click (Ctrl-click) a path in a terminal to open it in Files, at its line for paths like /etc/nginx/nginx.conf:12.
+- **Hidden values in quick look**: a quick look at a .env file or a key shows the names and hides the values until you ask for them.
+- **Undo a saved file**: Activity puts the earlier version of a config back, and warns if the file was changed again since. It also undoes a rename or a move.
+- **A new look, Mono**: black, white and grey, your computer's own font, and colour only where something needs you. The earlier look is one click away in Settings, Appearance, Interface style, and stays on if you had picked Midnight, Graphite or Nord.
+- **Servers open faster**: Orbital asks a server its first questions all at once, so one far away opens in a little over half the time. Files and a service's details open sooner too.
+- **Faster lists**: searching and clicking in Processes and Services stays instant with hundreds of rows.
+- **Faster logs**: a log that writes many lines a second no longer slows the window down.
+- **Faster folders**: a folder with thousands of files opens and scrolls smoothly, one you visited shows at once while it loads again, and folders full of links load much faster.
+- **The right folder**: opening another folder while a slow one was still loading could show the slow folder's files. That no longer happens.
+
 ## 3.17.0 (2026-12-28)
 
 - **Safe updates**: updates a Docker Compose app and puts the old version back by itself, data included, if the new one doesn't work. You see the release notes first, with possible breaking changes marked, and choose what is copied. The server does the work, so it finishes even if your connection drops. For 7 days you can go back with one click. A database's new major version, which can't read the old files, is refused with the reason. Needs root or sudo on the server.

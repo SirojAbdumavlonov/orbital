@@ -9,8 +9,8 @@ export { isMac, isWindows };
 export const mod = (e: { metaKey: boolean; ctrlKey: boolean }) => (isMac ? e.metaKey : e.ctrlKey);
 
 const fixed = isMac
-  ? { delete: "⌘⌫", copy: "⌘C", paste: "⌘V", zoomIn: "⌘+", zoomOut: "⌘−", zoomReset: "⌘0" }
-  : { delete: "Delete", copy: "Ctrl+C", paste: "Ctrl+V", zoomIn: "Ctrl++", zoomOut: "Ctrl+−", zoomReset: "Ctrl+0" };
+  ? { delete: "⌘⌫", copy: "⌘C", paste: "⌘V", zoomIn: "⌘+", zoomOut: "⌘−", zoomReset: "⌘0", moveHere: "⌥⌘V", duplicate: "⌘D" }
+  : { delete: "Delete", copy: "Ctrl+C", paste: "Ctrl+V", zoomIn: "Ctrl++", zoomOut: "Ctrl+−", zoomReset: "Ctrl+0", moveHere: "Ctrl+Alt+V", duplicate: "Ctrl+D" };
 
 /** Shortcut labels as each platform writes them, with the user's changes (Settings → Shortcuts). */
 export const KEYS = {

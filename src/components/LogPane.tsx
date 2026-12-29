@@ -1,12 +1,14 @@
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { CalendarClock, Download, Filter, Maximize2, Minimize2, Play, X, Sparkles } from "lucide-react";
+import { CalendarClock, Download, Filter, Layers, Maximize2, Minimize2, Play, X, Sparkles } from "lucide-react";
 import { createPortal } from "react-dom";
 import { CrashGuard } from "./CrashGuard";
 import { askAbout } from "../lib/askAbout";
 import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { api, asApiError, LogSource } from "../lib/api";
 import { useKept } from "../lib/kept";
+import { groupLines } from "../lib/logGroups";
 import { filterLines, journalDenied, keepTail } from "../lib/logs";
+import { LogGroups } from "./LogGroups";
 import { useStore } from "../store";
 
 /** From/to as `datetime-local` values (this computer's time zone); either may be empty. */
@@ -50,6 +52,7 @@ export function useLogPane({ sid, id, follow, load, name, facts, keep }: {
   const [filterOpen, setFilterOpen] = useKept(`${scope}:filterOpen`, false);
   const [q, setQ] = useKept(`${scope}:q`, "");
   const [problems, setProblems] = useKept(`${scope}:problems`, false);
+  const [grouped, setGrouped] = useKept(`${scope}:grouped`, false);
   const shownId = useRef(id);
   const fetched = useRef<string | null>(null);
   const box = useRef<HTMLPreElement>(null);
@@ -61,6 +64,8 @@ export function useLogPane({ sid, id, follow, load, name, facts, keep }: {
     if (!id) return;
     let gone = false;
     let stream: string | null = null;
+    let waiting = "";
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const key = `${id}|${range?.from}|${range?.to}`;
     (async () => {
       if (fetched.current !== key) {
@@ -72,14 +77,19 @@ export function useLogPane({ sid, id, follow, load, name, facts, keep }: {
         setText(range && !t.trim() ? "Nothing was written between these times." : t);
       }
       if (!live || range || !follow) return;
+      // A busy log writes many times a second: drawn ten times a second at most.
       const s = await api.followLogs(sid, follow, 0, (m) => {
-        if (m.type === "data") setText((x) => keepTail(x + m.text));
+        if (m.type !== "data" || gone) return;
+        waiting += m.text;
+        timer ??= setTimeout(() => { timer = undefined; const add = waiting; waiting = ""; setText((x) => keepTail(x + add)); }, 100);
       });
       if (gone) api.stopLogs(s).catch(() => {});
       else stream = s;
     })().catch((e) => !gone && setText((x) => (x === "Loading…" ? asApiError(e).message : x)));
     return () => {
       gone = true;
+      clearTimeout(timer);
+      if (waiting && shownId.current === id) { const add = waiting; setText((x) => keepTail(x + add)); }
       if (stream) api.stopLogs(stream).catch(() => {});
     };
     // `follow` and `load` are rebuilt every render; `id` stands for them.
@@ -87,10 +97,11 @@ export function useLogPane({ sid, id, follow, load, name, facts, keep }: {
   }, [sid, id, live, range]);
   useEffect(() => {
     if (stick.current && box.current) box.current.scrollTop = box.current.scrollHeight;
-  }, [text, q, problems]);
+  }, [text, q, problems, grouped]);
 
   const lines = useMemo(() => filterLines(text, q, problems), [text, q, problems]);
   const filtering = !!q.trim() || problems;
+  const groups = useMemo(() => (grouped ? groupLines(lines.map((l) => l.text)) : null), [grouped, lines]);
 
   function toggleLive() {
     if (!live) fetched.current = null;
@@ -112,6 +123,7 @@ export function useLogPane({ sid, id, follow, load, name, facts, keep }: {
     <>
       <button className="btn ghost explain-btn" disabled={!lines.some((l) => l.text.trim())} title="Ask an AI about this: your own AI program, or any chat. No API key needed." onClick={() => askAbout(sid, { kind, name, facts: facts?.() ?? [], log: lines.map((l) => l.text).join("\n") })}><Sparkles size={13} /> Ask AI</button>
       <button className={`icon-btn ${filterOpen || filtering ? "on" : ""}`} aria-label="Search the log" title="Search, or show only errors and warnings" onClick={() => setFilterOpen(!filterOpen)}><Filter size={13} /></button>
+      <button className={`icon-btn ${grouped ? "on" : ""}`} aria-label="Group similar lines" aria-pressed={grouped} title="Group similar lines: each message once, with how often it was written" onClick={() => setGrouped(!grouped)}><Layers size={13} /></button>
       <button className={`icon-btn ${rangeOpen || range ? "on" : ""}`} aria-label="Logs between two times" title="Show what was written between two times" onClick={() => setRangeOpen(!rangeOpen)}><CalendarClock size={13} /></button>
       <button className="icon-btn" aria-label={full ? "Leave full screen" : "Show the log full screen"} title={full ? "Leave full screen (Esc)" : "Show the log full screen"} onClick={() => setFull(!full)}>{full ? <Minimize2 size={13} /> : <Maximize2 size={13} />}</button>
       <button className="icon-btn" aria-label="Save the log" title="Save the lines shown to a file" onClick={save}><Download size={13} /></button>
@@ -141,9 +153,9 @@ export function useLogPane({ sid, id, follow, load, name, facts, keep }: {
           <div className="mono" style={{ marginTop: 4 }}>sudo usermod -aG systemd-journal,adm YOUR_USER</div>
         </div>
       )}
-      <pre className="logs" ref={box} onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; }}>
+      {groups ? <LogGroups groups={groups} /> : <pre className="logs" ref={box} onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; }}>
         {filtering && lines.length === 0 ? <span className="faint">No lines match.</span> : lines.map((l, i) => <span key={i} className={l.level ? `lv-${l.level}` : undefined}>{l.text}{"\n"}</span>)}
-      </pre>
+      </pre>}
     </>
   );
   // Full screen: the same pane moves into a layer over the window (so search, Live and range keep working).

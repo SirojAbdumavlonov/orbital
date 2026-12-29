@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import App from "./App";
 import { AppCrashGuard } from "./components/CrashGuard";
 import "./styles.css";
+import "./mono.css";
 import { loadLanguage, savedLanguage } from "./i18n";
 import { disableTextFixing } from "./lib/textInput";
 import { markPlatform } from "./lib/platform";

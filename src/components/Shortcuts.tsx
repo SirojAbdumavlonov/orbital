@@ -18,6 +18,9 @@ export function ShortcutTable() {
         <tr><td><kbd>{KEYS.copy}</kbd> <kbd>{KEYS.paste}</kbd></td><td>In Files: copy the selected file or folder, and paste here files copied in Orbital (same or another server) or on this computer, or a copied screenshot</td></tr>
         {!isMac && <tr><td><kbd>Ctrl+Shift+C</kbd> <kbd>Ctrl+Shift+V</kbd></td><td>In a terminal: copy and paste (also Ctrl+Insert, Shift+Insert and right-click{isWindows ? "; Ctrl+C copies selected text, Ctrl+V pastes" : ""})</td></tr>}
         <tr><td><kbd>{KEYS.zoomIn}</kbd> <kbd>{KEYS.zoomOut}</kbd> <kbd>{KEYS.zoomReset}</kbd></td><td>Bigger, smaller, back to normal: the terminal's text in a terminal, the editor's in the editor, the whole interface anywhere else</td></tr>
+        <tr><td><kbd>{KEYS.moveHere}</kbd></td><td>In Files: move what you copied into this folder instead of pasting a copy</td></tr>
+        <tr><td><kbd>{isMac ? "⌘-click" : "Ctrl-click"}</kbd></td><td>In a terminal: open the path under the pointer in Files</td></tr>
+        <tr><td><kbd>Space</kbd> <kbd>{KEYS.duplicate}</kbd></td><td>In Files: quick look at the selected file, and make a copy beside it</td></tr>
         <tr><td><kbd>{KEYS.gotoFolder}</kbd></td><td>In Files: go to a folder by typing its path</td></tr>
         <tr><td><kbd>{KEYS.termFull}</kbd></td><td>On a server's Terminal tab: full screen, only the terminal and its tab bar (again to leave)</td></tr>
         <tr><td><kbd>{KEYS.newTerminal}</kbd></td><td>Open a new terminal on this server</td></tr>

@@ -39,6 +39,7 @@ export function describeRequest(r: AgentRequest): string {
     case "reloadService": return `Reload ${r.target}`;
     case "restartContainer": return `Restart container ${r.target}`;
     case "editConfig": return `Change ${r.target}`;
+    case "updateApp": return `Update ${r.target}`;
     case "runCommand": return r.sudo ? "Run a command as root" : "Run a command";
   }
 }
@@ -64,6 +65,8 @@ export const AGENT_TOOLS: { name: string; what: string; asks: boolean }[] = [
   { name: "service_logs", what: "Recent log lines of a service.", asks: false },
   { name: "list_containers", what: "Docker containers and their state.", asks: false },
   { name: "container_logs", what: "Recent log lines of a container.", asks: false },
+  { name: "container_details", what: "Why a container behaves as it does: exit code, health checks, restarts, ports, volumes, limits. Environment variables by name only.", asks: false },
+  { name: "read_compose", what: "The Compose files of an app (likely secrets hidden).", asks: false },
   { name: "disk_space", what: "Disks, with space and inode use.", asks: false },
   { name: "diagnose_website", what: "Why a website isn't answering: DNS, nginx, the app behind it, ports.", asks: false },
   { name: "read_config", what: "A web server config file (keys and passwords hidden).", asks: false },
@@ -74,10 +77,15 @@ export const AGENT_TOOLS: { name: string; what: string; asks: boolean }[] = [
   { name: "list_certificates", what: "Certificates, when they expire, and whether they renew.", asks: false },
   { name: "list_cron_jobs", what: "Scheduled jobs and timers, with failed runs.", asks: false },
   { name: "pending_updates", what: "Waiting updates, security ones, and whether a restart is needed.", asks: false },
+  { name: "sign_ins", what: "Who signed in, and failed attempts.", asks: false },
   { name: "security_audit", what: "Weak spots in accounts, permissions, SSH and open ports.", asks: false },
+  { name: "folder_sizes", what: "How much space each folder takes.", asks: false },
+  { name: "image_updates", what: "Which containers have a newer image.", asks: false },
+  { name: "app_updates", what: "How the last app updates ended.", asks: false },
   { name: "restart_service", what: "Restart or reload a service.", asks: true },
   { name: "restart_container", what: "Restart a container.", asks: true },
   { name: "edit_config", what: "Replace one piece of text in a web server config; Orbital keeps a backup, tests it and puts the old file back if the test fails.", asks: true },
+  { name: "update_app", what: "Update a Docker Compose app. Orbital copies its data first and puts the old version back if the new one doesn't work.", asks: true },
   { name: "run_command", what: "Run a shell command, only for what nothing else covers. You see the exact command.", asks: true },
 ];
 
@@ -85,5 +93,6 @@ export const EXAMPLE_PROMPTS = [
   "Why is shop.example.com returning 502 on web-01?",
   "Which services have failed on my servers, and what do their logs say?",
   "The disk on db-01 is filling up. What is using it?",
+  "Update the apps on web-01 one at a time, the safest first.",
   "Fix the nginx upstream port in the shop site config.",
 ];

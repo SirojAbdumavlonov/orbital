@@ -1,5 +1,6 @@
 import { lastMetrics } from "../lib/liveMetrics";
-import { AlertTriangle, CheckCircle2, RefreshCw, XCircle } from "lucide-react";
+import { askAbout } from "../lib/askAbout";
+import { AlertTriangle, CheckCircle2, RefreshCw, Sparkles, XCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { checkup, type Finding } from "../lib/checkup";
@@ -47,6 +48,7 @@ export function CheckupView({ s }: { s: SessionState }) {
           : <span className={`badge ${bad ? "bad" : "amber"}`}>{bad ? `${bad} to fix` : ""}{bad && warn ? " · " : ""}{warn ? `${warn} to look at` : ""}</span>)}
         {at && <span className="faint">checked {new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>}
         <span className="spacer" />
+        {bad + warn > 0 && <button className="btn" title="Ask an AI what to do first: your own AI program, or any chat. No API key needed" onClick={() => askAbout(sid, { kind: "health", name: s.profile.name, facts: [], log: found!.filter((f) => f.level !== "ok").map((f) => `${f.level === "bad" ? "TO FIX" : "TO LOOK AT"}: ${f.title}. ${f.detail}`).join("\n") })}><Sparkles size={13} /> Ask AI what to do first</button>}
         <button className="btn" disabled={busy} onClick={run}><RefreshCw size={13} className={busy ? "spin" : ""} /> Check again</button>
       </div>
       <div className="scroll">

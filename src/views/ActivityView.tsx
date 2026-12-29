@@ -79,7 +79,8 @@ function OrbitalActivity({ profileId }: { profileId?: string }) {
     const u = undoFor(e);
     const sess = Object.values(sessions).find((x) => x.profile.id === e.profileId && !x.lost);
     if (!u || !sess) return;
-    const ok = await confirm({ title: u.title, body: `${u.body} (on ${sess.profile.name})`, confirmLabel: u.label });
+    const warn = await u.warn?.(sess.info.id) ?? null;
+    const ok = await confirm({ title: u.title, body: `${u.body} (on ${sess.profile.name})${warn ? `\n\n${warn}` : ""}`, confirmLabel: u.label, danger: !!warn });
     if (!ok) return;
     try {
       await u.run(sess.info.id);

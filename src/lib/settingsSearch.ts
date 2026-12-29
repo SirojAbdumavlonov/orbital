@@ -33,6 +33,7 @@ export interface SettingEntry {
 export const SETTINGS: SettingEntry[] = [
   { section: "Appearance", title: "Language", words: "russian uzbek english язык русский til oʻzbekcha translate" },
   { section: "Appearance", title: "Theme", words: "dark light mode night colour color" },
+  { section: "Appearance", title: "Interface style", words: "look design mono monochrome minimal black white grey" },
   { section: "Appearance", title: "Dark style", words: "theme midnight graphite nord colours black" },
   { section: "Appearance", title: "Density", words: "compact spacing rows size small" },
   { section: "Appearance", title: "Interface size", words: "zoom scale bigger smaller text font" },

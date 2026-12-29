@@ -2,7 +2,7 @@ import { Editor, OnMount } from "./CodeEditor";
 import { Copy, History, Lock, Play, Unlock } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { api, asApiError, DbKind, SqlResult } from "../lib/api";
-import { codeFont, useResolvedTheme, useSettings } from "../lib/settings";
+import { codeFont, useEditorTheme, useSettings } from "../lib/settings";
 import { SessionState, useStore } from "../store";
 import { confirm, Modal } from "./ui";
 
@@ -28,7 +28,7 @@ function asTsv(r: SqlResult): string {
  */
 export function SqlConsole({ s, kind, container, db, onClose }: { s: SessionState; kind: DbKind; container: string | null; db: string; onClose: () => void }) {
   const toast = useStore((x) => x.toast);
-  const theme = useResolvedTheme() === "light" ? "orbital-light" : "orbital-dark";
+  const theme = useEditorTheme();
   const fontSize = useSettings((x) => x.editorFontSize);
   const key = histKey(s.profile.id, kind, db);
   const [history, setHistory] = useState<string[]>(() => loadHistory(key));

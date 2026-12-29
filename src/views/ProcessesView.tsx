@@ -1,6 +1,6 @@
 import { PaneClose } from "../components/PaneClose";
 import { ChevronDown, ChevronRight, ListTree, Pause, Play, RefreshCw, Search, Skull } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { confirm, DrawerClose } from "../components/ui";
 import { api, asApiError, Proc, ProcDetail, ProcSignal } from "../lib/api";
 import { bytes } from "../lib/format";
@@ -21,6 +21,28 @@ const SIGNALS: { s: ProcSignal; label: string; hint: string; danger?: boolean }[
   { s: "USR2", label: "USR2", hint: "Program-specific." },
 ];
 const ago = (s: number) => (s < 3600 ? `${Math.floor(s / 60)} min` : s < 86400 ? `${Math.floor(s / 3600)} h` : `${Math.floor(s / 86400)} d`);
+
+type RowProps = Proc & { depth: number; fold: "none" | "open" | "closed" | null; selected: boolean; onPick: (pid: number) => void; onFold: (pid: number) => void };
+/** One process. Its values are the props, so a refresh redraws only the ones that changed. */
+const ProcRow = memo(function ProcRow({ depth, fold, selected, onPick, onFold, ...p }: RowProps) {
+  return (
+    <tr className={`click ${selected ? "sel" : ""} ${p.state.startsWith("Z") ? "faint" : ""}`} onClick={() => onPick(p.pid)}>
+      <td className="num mono faint wide-only">{p.pid}</td>
+      <td className="proc-cell">
+        <div className="proc-name" style={{ paddingLeft: depth * 16 }}>
+          {fold && (fold !== "none" ? <button className="icon-btn proc-fold" aria-label={fold === "closed" ? "Expand" : "Collapse"} onClick={(e) => { e.stopPropagation(); onFold(p.pid); }}>{fold === "closed" ? <ChevronRight size={12} /> : <ChevronDown size={12} />}</button> : <span className="proc-fold" />)}
+          <b>{p.name}</b><span className="mono faint proc-args" title={p.args}>{p.args.startsWith("[") ? "" : p.args}</span>
+          {p.nice !== 0 && <span className="badge" title="Priority (nice)">nice {p.nice}</span>}
+          {p.state.startsWith("T") && <span className="badge warn">paused</span>}
+        </div>
+      </td>
+      <td className="muted nowrap wide-only">{p.user}</td>
+      <td className={`num ${p.cpu >= 50 ? "bad-text" : ""}`}>{p.cpu.toFixed(1)}%</td>
+      <td className="num">{bytes(p.rssBytes)}</td>
+      <td className="num faint nowrap wide-only">{ago(p.elapsedSecs)}</td>
+    </tr>
+  );
+});
 
 /** Every process as a tree or a ranked list, with details, signals and priority. */
 export function ProcessesView({ s }: { s: SessionState }) {
@@ -49,10 +71,12 @@ export function ProcessesView({ s }: { s: SessionState }) {
   }, [sel]);
   useEffect(() => { if (cur) setNice(cur.nice); }, [cur?.pid]);
 
+  // Typing comes first; a long list catches up right after.
+  const wanted = useDeferredValue(q);
   const visible = useMemo(() => {
-    const needle = q.trim().toLowerCase();
+    const needle = wanted.trim().toLowerCase();
     return (list ?? []).filter((p) => (kthreads || !p.name.startsWith("[")) && (!needle || `${p.pid} ${p.user} ${p.args}`.toLowerCase().includes(needle)));
-  }, [list, q, kthreads]);
+  }, [list, wanted, kthreads]);
 
   const rows = useMemo(() => {
     const by = (a: Proc, b: Proc) => sort === "cpu" ? b.cpu - a.cpu : sort === "mem" ? b.rssBytes - a.rssBytes : sort === "pid" ? a.pid - b.pid : a.name.localeCompare(b.name);
@@ -74,6 +98,12 @@ export function ProcessesView({ s }: { s: SessionState }) {
     walk(0, 0);
     return out;
   }, [visible, tree, sort, closed, q]);
+
+  const toggle = useCallback((pid: number) => setClosed((c) => {
+    const n = new Set(c);
+    if (n.has(pid)) n.delete(pid); else n.add(pid);
+    return n;
+  }), []);
 
   async function signal(sig: ProcSignal, label: string, danger?: boolean) {
     if (!cur) return;
@@ -123,21 +153,7 @@ export function ProcessesView({ s }: { s: SessionState }) {
             <tbody>
               {list && rows.length === 0 && <tr><td colSpan={6} className="faint">{q.trim() ? `No process matches "${q.trim()}".` : "No processes to show."}</td></tr>}
               {rows.map(({ p, depth, kids }) => (
-                <tr key={p.pid} className={`click ${sel === p.pid ? "sel" : ""} ${p.state.startsWith("Z") ? "faint" : ""}`} onClick={() => setSel(p.pid)}>
-                  <td className="num mono faint wide-only">{p.pid}</td>
-                  <td className="proc-cell">
-                    <div className="proc-name" style={{ paddingLeft: depth * 16 }}>
-                      {tree && !q.trim() && (kids ? <button className="icon-btn proc-fold" aria-label={closed.has(p.pid) ? "Expand" : "Collapse"} onClick={(e) => { e.stopPropagation(); setClosed((c) => { const n = new Set(c); if (n.has(p.pid)) n.delete(p.pid); else n.add(p.pid); return n; }); }}>{closed.has(p.pid) ? <ChevronRight size={12} /> : <ChevronDown size={12} />}</button> : <span className="proc-fold" />)}
-                      <b>{p.name}</b><span className="mono faint proc-args" title={p.args}>{p.args.startsWith("[") ? "" : p.args}</span>
-                      {p.nice !== 0 && <span className="badge" title="Priority (nice)">nice {p.nice}</span>}
-                      {p.state.startsWith("T") && <span className="badge warn">paused</span>}
-                    </div>
-                  </td>
-                  <td className="muted nowrap wide-only">{p.user}</td>
-                  <td className={`num ${p.cpu >= 50 ? "bad-text" : ""}`}>{p.cpu.toFixed(1)}%</td>
-                  <td className="num">{bytes(p.rssBytes)}</td>
-                  <td className="num faint nowrap wide-only">{ago(p.elapsedSecs)}</td>
-                </tr>
+                <ProcRow key={p.pid} {...p} depth={depth} fold={!tree || q.trim() ? null : !kids ? "none" : closed.has(p.pid) ? "closed" : "open"} selected={sel === p.pid} onPick={setSel} onFold={toggle} />
               ))}
             </tbody>
           </table>

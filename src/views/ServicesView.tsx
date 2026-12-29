@@ -1,7 +1,7 @@
 import { withHint } from "../lib/problemHint";
 import { PaneClose } from "../components/PaneClose";
 import { Gauge, Plus, Play, ScrollText, RefreshCw, RotateCw, Search, Square, ToggleLeft, ToggleRight, Zap } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { memo, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { confirm, StateDot, DrawerClose, Rows, Skeleton } from "../components/ui";
 import { api, asApiError, Service, ServiceAction, ServiceDetail } from "../lib/api";
 import { serviceAction } from "../lib/afterStart";
@@ -20,6 +20,18 @@ const serviceFacts = (p: Record<string, string>): [string, string][] =>
     .filter(([, k]) => p[k]).map(([label, k]) => [label, p[k]]);
 
 type Filter = "all" | "running" | "failed" | "stopped";
+
+/** One service; redrawn only when its own values change. */
+const ServiceRow = memo(function ServiceRow(x: { unit: string; active: string; sub: string; boot: string; description: string; selected: boolean; onPick: (unit: string) => void }) {
+  return (
+    <tr className={`click ${x.selected ? "sel" : ""}`} onClick={() => x.onPick(x.unit)}>
+      <td className="mono fills">{x.unit.replace(".service", "")}</td>
+      <td><StateDot state={x.active === "active" ? "running" : x.active} label={x.sub} /></td>
+      <td className="faint">{x.boot}</td>
+      <td className="muted wide-only" style={{ maxWidth: 360, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{x.description}</td>
+    </tr>
+  );
+});
 
 export function ServicesView({ s }: { s: SessionState }) {
   const toast = useStore((x) => x.toast);
@@ -72,10 +84,11 @@ export function ServicesView({ s }: { s: SessionState }) {
   }), [list]);
   // A search looks at every service, whatever the filter: services that run
   // now and then (certbot, backups) are rarely "running" when you look.
-  const shown = list.filter((x) =>
-    q
-      ? x.unit.toLowerCase().includes(q.toLowerCase()) || x.description.toLowerCase().includes(q.toLowerCase())
-      : filter === "all" || (filter === "running" ? x.active === "active" : filter === "failed" ? x.active === "failed" : x.active === "inactive"));
+  const wanted = useDeferredValue(q).toLowerCase();
+  const shown = useMemo(() => list.filter((x) =>
+    wanted
+      ? x.unit.toLowerCase().includes(wanted) || x.description.toLowerCase().includes(wanted)
+      : filter === "all" || (filter === "running" ? x.active === "active" : filter === "failed" ? x.active === "failed" : x.active === "inactive")), [list, wanted, filter]);
   // Something failed and you haven't picked a filter on this server yet: show it first.
   const [picked, setPicked] = useKept(`${s.info.id}:services:picked`, false);
   useEffect(() => {
@@ -146,12 +159,7 @@ export function ServicesView({ s }: { s: SessionState }) {
             <thead><tr><th>Service</th><th>State</th><th>Boot</th><th className="wide-only">Description</th></tr></thead>
             <Rows>
               {shown.map((x) => (
-                <tr key={x.unit} className={`click ${sel === x.unit ? "sel" : ""}`} onClick={() => setSel(x.unit)}>
-                  <td className="mono fills">{x.unit.replace(".service", "")}</td>
-                  <td><StateDot state={x.active === "active" ? "running" : x.active} label={x.sub} /></td>
-                  <td className="faint">{x.unitFileState ?? "—"}</td>
-                  <td className="muted wide-only" style={{ maxWidth: 360, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{x.description}</td>
-                </tr>
+                <ServiceRow key={x.unit} unit={x.unit} active={x.active} sub={x.sub} boot={x.unitFileState ?? "—"} description={x.description} selected={sel === x.unit} onPick={setSel} />
               ))}
             </Rows>
           </table>

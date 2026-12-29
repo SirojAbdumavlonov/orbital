@@ -1,4 +1,4 @@
-import { Copy, CornerDownLeft, Search } from "lucide-react";
+import { Copy, CornerDownLeft, Search, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { took, type Ran } from "../lib/commandMarks";
 
@@ -9,7 +9,7 @@ const MOST = 60;
  * history below them. Picking one of the first scrolls to it; either can be typed
  * again at the prompt, where Enter stays the user's.
  */
-export function TermCommands({ ran, history, onClose, onJump, onCopy, onType }: { ran: Ran[]; history: string[]; onClose(): void; onJump(id: number): void; onCopy(id: number): void; onType(text: string): void }) {
+export function TermCommands({ ran, history, onClose, onJump, onCopy, onAsk, onType }: { ran: Ran[]; history: string[]; onClose(): void; onJump(id: number): void; onCopy(id: number): void; onAsk(c: Ran): void; onType(text: string): void }) {
   const [q, setQ] = useState("");
   const [at, setAt] = useState(0);
   const box = useRef<HTMLDivElement>(null);
@@ -60,6 +60,7 @@ export function TermCommands({ ran, history, onClose, onJump, onCopy, onType }: 
               <small>{c.running ? "running" : `${c.ended ? took(c.ended - c.started) : ""}${c.code ? ` · exit ${c.code}` : ""}`}</small>
             </button>
             <button className="icon-btn" aria-label="Copy output" title="Copy what it printed" onClick={() => onCopy(c.id)}><Copy size={12} /></button>
+            <button className="icon-btn" aria-label="Ask AI about it" title="Ask an AI about this command and what it printed" onClick={() => onAsk(c)}><Sparkles size={12} /></button>
             <button className="icon-btn" aria-label="Type it again" title="Type it again (Enter runs it)" onClick={() => onType(c.text)}><CornerDownLeft size={12} /></button>
           </div>
         ))}

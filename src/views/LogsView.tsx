@@ -1,10 +1,12 @@
-import { Eraser, Pause, Play, Plus, Search, WrapText, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Eraser, Layers, Pause, Play, Plus, Search, WrapText, X } from "lucide-react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { api, asApiError, Container, LogSource } from "../lib/api";
 import { bytes } from "../lib/format";
 import { useKept } from "../lib/kept";
 import { SessionState, useStore } from "../store";
 import { level } from "../lib/logs";
+import { groupLines } from "../lib/logGroups";
+import { LogGroups } from "../components/LogGroups";
 
 const MAX_LINES = 5000;
 const COLORS = [1, 2, 3, 4, 5, 6].map((n) => `var(--log-${n})`);
@@ -46,6 +48,17 @@ function SourcePicker({ s, onPick, onClose }: { s: SessionState; onPick: (src: L
   );
 }
 
+/** One line; unchanged ones aren't drawn again when new ones arrive. */
+const LogLine = memo(function LogLine({ text, needle, label, color }: { text: string; needle: string; label: string | null; color?: string }) {
+  const i = needle ? text.toLowerCase().indexOf(needle.toLowerCase()) : -1;
+  return (
+    <div className={`log-line ${level(text) ?? ""}`}>
+      {label !== null && <span className="log-src" style={{ color }}>{label}</span>}
+      <span>{i < 0 ? text : <>{text.slice(0, i)}<mark>{text.slice(i, i + needle.length)}</mark>{text.slice(i + needle.length)}</>}</span>
+    </div>
+  );
+});
+
 /** Follow logs live: files, service journals and containers, several at once. */
 export function LogsView({ s }: { s: SessionState }) {
   const toast = useStore((x) => x.toast);
@@ -58,6 +71,7 @@ export function LogsView({ s }: { s: SessionState }) {
   const [wrap, setWrap] = useKept(`${sid}:logs:wrap`, true);
   const [q, setQ] = useKept(`${sid}:logs:q`, "");
   const [onlyProblems, setOnlyProblems] = useKept(`${sid}:logs:problems`, false);
+  const [grouped, setGrouped] = useKept(`${sid}:logs:grouped`, false);
   const counter = useRef(lines.reduce((m, l) => Math.max(m, l.n), 0));
   const pending = useRef<Line[]>([]);
   const partial = useRef<Record<string, string>>({});
@@ -137,13 +151,7 @@ export function LogsView({ s }: { s: SessionState }) {
     return lines.filter((l) => (!needle || l.text.toLowerCase().includes(needle)) && (!onlyProblems || level(l.text)));
   }, [lines, q, onlyProblems]);
 
-  const mark = (text: string) => {
-    const needle = q.trim();
-    if (!needle) return text;
-    const i = text.toLowerCase().indexOf(needle.toLowerCase());
-    if (i < 0) return text;
-    return <>{text.slice(0, i)}<mark>{text.slice(i, i + needle.length)}</mark>{text.slice(i + needle.length)}</>;
-  };
+  const groups = useMemo(() => (grouped ? groupLines(shown.map((l) => l.text)) : null), [grouped, shown]);
 
   return (
     <div className="view">
@@ -162,6 +170,7 @@ export function LogsView({ s }: { s: SessionState }) {
         <span className="spacer" />
         <div className="search"><Search size={14} /><input className="input" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} /></div>
         <label className="check" style={{ alignItems: "center" }}><input type="checkbox" checked={onlyProblems} onChange={(e) => setOnlyProblems(e.target.checked)} /><span>Errors and warnings only</span></label>
+        <button className={`icon-btn ${grouped ? "on" : ""}`} aria-label="Group similar lines" aria-pressed={grouped} title="Group similar lines: each message once, with how often it was written" onClick={() => setGrouped(!grouped)}><Layers size={14} /></button>
         <button className="icon-btn" aria-label={paused ? "Resume" : "Pause"} title={paused ? "Resume (new lines were kept)" : "Pause, to read"} onClick={() => setPaused(!paused)}>{paused ? <Play size={14} /> : <Pause size={14} />}</button>
         <button className={`icon-btn ${wrap ? "on" : ""}`} aria-label="Wrap long lines" title="Wrap long lines" onClick={() => setWrap(!wrap)}><WrapText size={14} /></button>
         <button className="icon-btn" aria-label="Clear" title="Clear" onClick={() => { setLines([]); pending.current = []; }}><Eraser size={14} /></button>
@@ -176,18 +185,9 @@ export function LogsView({ s }: { s: SessionState }) {
             ))}
           </div>
         </div></div>
-      ) : (
+      ) : groups ? <LogGroups groups={groups} /> : (
         <div className={`log-out ${wrap ? "wrap" : ""}`} ref={box} onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; }}>
-          {shown.map((l) => {
-            const lv = level(l.text);
-            const src = sources[l.src];
-            return (
-              <div key={l.n} className={`log-line ${lv ?? ""}`}>
-                {sources.length > 1 && <span className="log-src" style={{ color: src?.color }}>{src?.label ?? ""}</span>}
-                <span>{mark(l.text)}</span>
-              </div>
-            );
-          })}
+          {shown.map((l) => <LogLine key={l.n} text={l.text} needle={q.trim()} label={sources.length > 1 ? sources[l.src]?.label ?? "" : null} color={sources[l.src]?.color} />)}
           {paused && <div className="log-paused">Paused: new lines are kept and appear when you resume.</div>}
         </div>
       )}

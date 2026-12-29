@@ -115,6 +115,8 @@ export interface Settings {
   statsHours: number;
   /** The interface's language; applies at the next start. */
   language: "en" | "ru" | "uz";
+  /** The whole interface's style: Mono (black, white and grey), or Orbital's first one (slate and amber). */
+  look: "orbital" | "mono";
   /** The look of the dark theme (new ones are being tried out). */
   darkStyle: "orbital" | "midnight" | "graphite" | "nord";
   /** 12- or 24-hour times, or what the system uses. */
@@ -177,6 +179,7 @@ const DEFAULTS: Settings = {
   jobDays: 7,
   statsHours: 3,
   language: "en",
+  look: "mono",
   darkStyle: "orbital",
   clock: "system",
   uiFont: "plex",
@@ -206,6 +209,7 @@ const CHOICES: Partial<Record<keyof Settings, readonly unknown[]>> = {
   jobDays: [1, 3, 7],
   statsHours: [1, 3, 6, 12],
   language: ["en", "ru", "uz"],
+  look: ["mono", "orbital"],
   darkStyle: ["orbital", "midnight", "graphite", "nord"],
 };
 /** Numbers kept within these bounds. */
@@ -269,6 +273,10 @@ export function reducedMotion(): boolean {
   return m === "reduce" || (m !== "full" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
 }
 
+/** Preferences saved before Mono existed get it, unless they hold a dark style picked by hand: Mono has none. */
+export const lookFor = (saved: Partial<Settings>): Partial<Settings> =>
+  !saved.look && saved.darkStyle && saved.darkStyle !== DEFAULTS.darkStyle ? { look: "orbital" } : {};
+
 const KEY = "orbital.settings";
 
 function load(): Settings {
@@ -292,7 +300,7 @@ function load(): Settings {
         localStorage.setItem(KEY, JSON.stringify(v));
       }
     }
-    return { ...DEFAULTS, ...first, ...v, thresholds: { ...DEFAULT_THRESHOLDS, ...(v.thresholds ?? {}) } };
+    return { ...DEFAULTS, ...first, ...lookFor(v), ...v, thresholds: { ...DEFAULT_THRESHOLDS, ...(v.thresholds ?? {}) } };
   } catch {
     return DEFAULTS;
   }
@@ -345,15 +353,17 @@ export function useApplyTheme() {
   const code = useSettings((s) => s.codeFont);
   const clock = useSettings((s) => s.clock);
   const darkStyle = useSettings((s) => s.darkStyle);
+  const look = useSettings((s) => s.look);
   useEffect(() => {
     const root = document.documentElement;
-    root.dataset.dark = darkStyle ?? "orbital";
+    root.dataset.dark = look === "mono" ? "orbital" : darkStyle ?? "orbital"; // Mono has its own dark colours
     root.dataset.uiFont = uiFont ?? "plex";
     root.dataset.codeFont = code ?? "jetbrains";
     setClock(clock ?? "system");
     root.dataset.motion = motion ?? "system";
     root.dataset.addresses = addresses === false ? "off" : "on";
     const apply = () => {
+      root.dataset.look = look;
       root.dataset.theme = theme;
       root.dataset.accent = accent;
       // A picked colour is set on <html> itself, which beats the stylesheet's per-theme values.
@@ -369,11 +379,11 @@ export function useApplyTheme() {
     };
     // A theme or accent change cross-fades instead of snapping (where the
     // browser can, and not on the first paint or with reduced motion).
-    const changed = root.dataset.theme && (root.dataset.theme !== theme || root.dataset.accent !== accent);
-    const start = (document as Document & { startViewTransition?: (f: () => void) => unknown }).startViewTransition;
-    if (changed && start && !reducedMotion()) start.call(document, apply);
+    const changed = root.dataset.theme && (root.dataset.theme !== theme || root.dataset.accent !== accent || root.dataset.look !== look);
+    const start = (document as Document & { startViewTransition?: (f: () => void) => { ready: Promise<void> } }).startViewTransition;
+    if (changed && start && !reducedMotion()) start.call(document, apply).ready.catch(() => {}); // skipped when another follows at once
     else apply();
-  }, [theme, accent, custom, density, motion, addresses, uiFont, code, clock, darkStyle]);
+  }, [theme, accent, custom, density, motion, addresses, uiFont, code, clock, darkStyle, look]);
 }
 
 /** The accent colour in effect, for places that need a value rather than a CSS variable (the terminal). */
@@ -381,7 +391,19 @@ export function useAccentColor(): string {
   const theme = useResolvedTheme();
   const accent = useSettings((s) => s.accent);
   const custom = useSettings((s) => s.accentCustom);
+  const mono = useSettings((s) => s.look) === "mono";
   if (accent === "custom" && validColour(custom)) return deriveAccent(custom, theme).amber;
+  // Mono has no accent of its own until one is picked.
+  if (mono && accent === ACCENTS[0].id) return theme === "light" ? "#1a1a1a" : "#efefef";
   const a = ACCENTS.find((x) => x.id === accent) ?? ACCENTS[0];
   return theme === "light" ? a.light : a.dark;
 }
+
+/** The dark terminal background of the look in effect: a key of APP_TERM_BG. */
+export const useTermBase = () => useSettings((s) => (s.look === "mono" ? "mono" : s.darkStyle));
+
+/** The editor's colour theme (lib/monaco.ts). */
+export const useEditorTheme = () => {
+  const theme = useResolvedTheme();
+  return useSettings((s) => `${s.look === "mono" ? "mono" : "orbital"}-${theme}`);
+};

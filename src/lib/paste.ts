@@ -15,6 +15,8 @@ export interface CopiedEntry {
   path: string;
   name: string;
   dir: boolean;
+  /** Copied together with it. */
+  more?: { path: string; name: string; dir: boolean }[];
   /** The server's name, for messages. */
   server: string;
 }
@@ -31,6 +33,11 @@ export interface SystemClipboard {
   image: string | null;
 }
 
+/** What goes on the system clipboard for it: every path, one per line. */
+export const copiedText = (c: CopiedEntry) => [c.path, ...(c.more ?? []).map((m) => m.path)].join("\n");
+/** Everything that was copied. */
+export const copiedAll = (c: CopiedEntry) => [{ path: c.path, name: c.name, dir: c.dir }, ...(c.more ?? [])];
+
 export type PasteAction =
   | { kind: "upload"; paths: string[] }
   | { kind: "image"; path: string }
@@ -41,7 +48,7 @@ export type PasteAction =
 export function pasteAction(sys: SystemClipboard, copied: CopiedEntry | null, here: { sid: string }): PasteAction {
   if (sys.files.length) return { kind: "upload", paths: sys.files };
   // Orbital's copy counts while the clipboard still holds its path (or nothing we can read).
-  if (copied && (sys.text === null || sys.text.trim() === copied.path)) {
+  if (copied && (sys.text === null || sys.text.trim() === copiedText(copied))) {
     return copied.sid === here.sid ? { kind: "copySame", from: copied } : { kind: "copyOther", from: copied };
   }
   if (sys.image) return { kind: "image", path: sys.image };

@@ -31,6 +31,8 @@ const LEVELS_KEY: &str = "agent_access.levels";
 const ANSWER_WITHIN: Duration = Duration::from_secs(120);
 /// How many changes may wait at once, so an agent can't bury the user in windows.
 const MAX_WAITING: usize = 5;
+/// How long an agent waits for an approved update before it is told to look again.
+const ANSWER_UPDATE_WITHIN: Duration = Duration::from_secs(45);
 const MAX_OUTPUT: usize = 30_000;
 
 fn default_port() -> u16 {
@@ -49,7 +51,7 @@ pub struct AgentRequest {
     pub id: String,
     pub agent: String,
     pub server: String,
-    /// restartService, reloadService, restartContainer, editConfig or runCommand.
+    /// restartService, reloadService, restartContainer, editConfig, updateApp or runCommand.
     pub kind: String,
     /// The unit, container or file.
     pub target: String,
@@ -58,6 +60,9 @@ pub struct AgentRequest {
     pub sudo: bool,
     pub old_text: Option<String>,
     pub new_text: Option<String>,
+    /// For an update: the data folders copied first, and those that aren't.
+    pub copied: Vec<String>,
+    pub not_copied: Vec<String>,
     /// Unix milliseconds after which it counts as refused.
     pub expires_at: i64,
 }
@@ -160,6 +165,15 @@ fn for_agent(text: &str) -> String {
         from += 1;
     }
     format!("[earlier output left out]\n{}", &clean[from..])
+}
+
+/// Data folders an update can't or shouldn't copy, as the update window starts out.
+fn left_out(look: &crate::safeupdate::Look) -> Vec<String> {
+    look.data
+        .iter()
+        .filter(|d| d.problem.is_some() || !d.shared_with.is_empty())
+        .map(|d| d.path.clone())
+        .collect()
 }
 
 fn pretty<T: Serialize>(v: &T) -> String {
@@ -522,10 +536,13 @@ impl Engine {
             sudo: false,
             old_text: None,
             new_text: None,
+            copied: Vec::new(),
+            not_copied: Vec::new(),
             expires_at: 0,
         };
         // Everything that can be refused without bothering the user is refused first.
         let mut edit = None;
+        let mut update = None;
         match tool {
             "restart_service" => {
                 req.target = crate::shell::validate_unit(text_arg(args, "unit")?)?.to_string();
@@ -555,6 +572,30 @@ impl Engine {
                 req.new_text = Some(new);
                 edit = Some((file.content, after));
             }
+            "update_app" => {
+                let (project, service) = (text_arg(args, "project")?.to_string(), text_arg(args, "service")?.to_string());
+                let look = self.safe_update_look(&sid, &project, &service).await?;
+                if let Some(why) = &look.blocked {
+                    return Err(Error::InvalidInput(format!("this app can't be updated here: {why}")));
+                }
+                let skip = left_out(&look);
+                req.kind = "updateApp".into();
+                req.target = format!("{project}/{service}");
+                (req.not_copied, req.copied) = look
+                    .data
+                    .iter()
+                    .map(|d| d.label.clone())
+                    .zip(look.data.iter().map(|d| skip.contains(&d.path)))
+                    .fold((vec![], vec![]), |(mut no, mut yes), (label, out)| {
+                        if out {
+                            no.push(label)
+                        } else {
+                            yes.push(label)
+                        }
+                        (no, yes)
+                    });
+                update = Some((project, service));
+            }
             "run_command" => {
                 req.kind = "runCommand".into();
                 req.command = Some(text_arg(args, "command")?.to_string());
@@ -570,9 +611,27 @@ impl Engine {
         // Once approved it runs to the end, even if the agent hangs up: a save must not stop halfway.
         let me = self.clone();
         let actor = format!("{agent} (AI agent), approved by {}", audit::local_actor());
-        tokio::spawn(audit::ACTOR.scope(actor, async move { me.agent_change(info, req, edit).await }))
-            .await
-            .map_err(|e| Error::InvalidInput(format!("the change stopped unexpectedly: {e}")))?
+        let long = update.is_some();
+        let mut run = tokio::spawn(audit::ACTOR.scope(actor, async move {
+            match update {
+                Some((project, service)) => me.agent_update_app(&info.id, &project, &service).await,
+                None => me.agent_change(info, req, edit).await,
+            }
+        }));
+        if long {
+            // An agent gives up on a call after a few minutes, and an update can take longer.
+            match tokio::time::timeout(ANSWER_UPDATE_WITHIN, &mut run).await {
+                Ok(r) => r,
+                Err(_) => {
+                    return Ok(
+                        "Approved. The update is still running and goes on by itself. Ask app_updates in a minute how it ended.".into(),
+                    )
+                }
+            }
+        } else {
+            run.await
+        }
+        .map_err(|e| Error::InvalidInput(format!("the change stopped unexpectedly: {e}")))?
     }
 
     async fn agent_look(&self, sid: &str, tool: &str, args: &Value) -> Result<String> {
@@ -663,8 +722,63 @@ impl Engine {
             "list_certificates" => Ok(pretty(&self.certbot_status(sid).await?)),
             "list_cron_jobs" => Ok(pretty(&self.cron_report(sid).await?)),
             "pending_updates" => Ok(pretty(&self.updates(sid).await?)),
+            "folder_sizes" => Ok(pretty(&self.folder_sizes(sid, text_arg(args, "path")?).await?)),
+            "container_details" => Ok(pretty(&aa::container_facts(
+                &self.inspect_container(sid, text_arg(args, "container")?).await?,
+            ))),
+            "read_compose" => {
+                let project = text_arg(args, "project")?;
+                let stack = self.stacks(sid).await?.into_iter().find(|s| s.name == project);
+                let files = stack.map(|s| s.files).unwrap_or_default();
+                if files.is_empty() {
+                    return Err(Error::InvalidInput(format!(
+                        "there is no Compose project called {project} with files on this server"
+                    )));
+                }
+                let mut out = String::new();
+                for f in files.iter().take(5) {
+                    aa::check_compose_path(f)?;
+                    let text = match self.read_file(sid, f).await {
+                        Ok(c) => c.content,
+                        Err(e) => format!("(couldn't be read: {e})"),
+                    };
+                    out.push_str(&format!("# {f}\n{text}\n"));
+                }
+                Ok(for_agent(&out))
+            }
+            "sign_ins" => Ok(pretty(&self.logins(sid).await?)),
+            "image_updates" => Ok(pretty(&self.image_updates(sid).await?)),
+            "app_updates" => Ok(pretty(&self.safe_updates(sid).await?)),
             "security_audit" => Ok(pretty(&self.security_audit(sid).await?)),
             _ => unreachable!("every Look tool is handled"),
+        }
+    }
+
+    /// An approved update: download, copy, switch, watch, and back again if it doesn't work.
+    async fn agent_update_app(&self, sid: &str, project: &str, service: &str) -> Result<String> {
+        let look = self.safe_update_download(sid, project, service).await?;
+        if look.next.is_none() {
+            return Ok(format!(
+                "Approved, but {project}/{service} already runs the newest image. Nothing was changed."
+            ));
+        }
+        let u = self.safe_update(sid, project, service, &left_out(&look)).await?;
+        let version = |v: &Option<String>| v.clone().unwrap_or_else(|| "an unnamed version".into());
+        match u.stage {
+            crate::safeupdate::UpdateStage::Done => Ok(format!(
+                "Approved and updated from {} to {}. The new version is healthy.",
+                version(&u.meta.from),
+                version(&u.meta.to)
+            )),
+            _ => Err(Error::InvalidInput(for_agent(&format!(
+                "Approved, but it didn't work: {}. app_updates says how things stand now.\n{}",
+                u.events
+                    .iter()
+                    .rev()
+                    .find(|e| !e.detail.is_empty())
+                    .map_or("no reason was recorded", |e| &e.detail),
+                u.log
+            )))),
         }
     }
 
@@ -760,6 +874,8 @@ mod tests {
             sudo: false,
             old_text: None,
             new_text: None,
+            copied: Vec::new(),
+            not_copied: Vec::new(),
             expires_at: 0,
         }
     }

@@ -1,3 +1,5 @@
+import { UpdateAll } from "../components/UpdateAll";
+import { outdatedApps, useUpdateAll } from "../lib/updateAll";
 import { SafeUpdate, UpdateStage } from "../components/SafeUpdate";
 import { lastOf } from "../lib/safeUpdate";
 import { startContainer } from "../lib/afterStart";
@@ -243,6 +245,9 @@ function ContainersView({ s, modeSwitch }: { s: SessionState; modeSwitch: ReactN
   }, [list, stats, q, stateFilter, sortKey, desc]);
   const counts = { running: list.filter((c) => c.state === "running").length, stopped: list.filter(isStopped).length, paused: list.filter((c) => c.state === "paused").length };
 
+  const allApps = useMemo(() => outdatedApps(list, updates), [list, updates]);
+  const allRun = useUpdateAll((x) => x.runs[sid]);
+  const [allOpen, setAllOpen] = useState(false);
   const curUpdate = cur ? updateOf(cur, updates) : null;
   const target = composeOf(inspect);
   const lastUpdate = lastOf(safeUpdates, cur?.composeProject);
@@ -342,6 +347,7 @@ function ContainersView({ s, modeSwitch }: { s: SessionState; modeSwitch: ReactN
           {desc ? <ArrowDownWideNarrow size={15} /> : <ArrowUpNarrowWide size={15} />}
         </button>
         <button className="btn" disabled={checking || list.length === 0} title="Asks each image's registry whether its tag has a newer version. Nothing is downloaded." onClick={() => void checkUpdates()}><CircleArrowUp size={13} /> {checking ? "Checking…" : "Check for updates"}</button>
+        {(allApps.length > 1 || allRun) && <button className="btn" title="Safe updates of the Compose apps with a newer image, one after another" onClick={() => setAllOpen(true)}><CircleArrowUp size={13} /> {allRun?.running ? "Updating…" : "Update all…"}</button>}
         <button className="btn" title="Remove stopped containers, unused images, networks and build cache in one go" onClick={() => setPruning(true)}><Eraser size={13} /> Prune…</button>
         <button className="icon-btn" aria-label="Refresh" onClick={load}><RefreshCw size={14} className={loading ? "spin" : ""} /></button>
       </div>
@@ -454,6 +460,15 @@ function ContainersView({ s, modeSwitch }: { s: SessionState; modeSwitch: ReactN
           )}
         </aside>
       </div>
+      {allOpen && (
+        <UpdateAll
+          sid={sid}
+          apps={allApps}
+          onOne={(a) => { setAllOpen(false); setUpdateOpen({ project: a.project, service: a.service, outdated: true }); }}
+          onDone={() => { void load(); void checkUpdates(true); loadSafeUpdates(); }}
+          onClose={() => setAllOpen(false)}
+        />
+      )}
       {updateOpen && (
         <SafeUpdate
           s={s}

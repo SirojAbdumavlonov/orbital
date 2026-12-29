@@ -28,9 +28,9 @@ pub const MAX_CHARS: usize = 16_000;
 const HIDDEN: &str = "[hidden]";
 
 /// What the model is told. Shown to the user next to the text that's sent.
-pub const INSTRUCTIONS: &str = "You help someone look after a Linux server. They send details and log lines from a server tool because something looks wrong. Explain it to a person who may not be a Linux expert.
+pub const INSTRUCTIONS: &str = "You help someone look after a Linux server. They send details and log lines from a server tool because something looks wrong, or a file or a change to one with a question about it. Explain it to a person who may not be a Linux expert.
 
-Answer in this order, in plain language and under 350 words:
+If there is a line starting with \"Question:\", answer that question, and show the exact lines to change, if any. Otherwise answer in this order, in plain language and under 350 words:
 1. What's wrong: one or two sentences. If the lines don't show a problem, say so.
 2. Why: the most likely cause, naming the log line that shows it. If it could be something else, say what would tell them apart.
 3. What to try: up to four steps, the safest first, starting with checks that change nothing. Put each command in its own code block. Before any command that restarts, changes or deletes something, say what it affects.
@@ -59,15 +59,34 @@ pub enum SubjectKind {
     Container,
     Log,
     Error,
+    /// A command that ran in a terminal, with what it printed.
+    Command,
+    /// What Checkup found.
+    Health,
+    /// A file, or the part of one that is selected.
+    File,
+    /// Edits to a file that aren't saved yet.
+    Change,
+    /// What a server is and how it's doing, for a question of the user's own.
+    Server,
 }
 
 impl SubjectKind {
+    fn is_log(self) -> bool {
+        !matches!(self, Self::File | Self::Change | Self::Server)
+    }
+
     fn label(self) -> &'static str {
         match self {
             Self::Service => "systemd service",
             Self::Container => "Docker container",
             Self::Log => "log",
             Self::Error => "message from the server tool,",
+            Self::Command => "command run in a terminal, with what it printed below,",
+            Self::Health => "list of what a health check found on the server",
+            Self::File => "file on the server, with its text below,",
+            Self::Change => "edit to a file that isn't saved yet, with removed lines marked - and added lines marked +,",
+            Self::Server => "summary of the server",
         }
     }
 }
@@ -460,10 +479,11 @@ pub fn prepare(s: &Subject) -> Result<Prepared> {
     let left_out = lines.len() - kept.len();
     let mut text = head;
     if !kept.is_empty() {
-        text.push_str(if left_out > 0 {
-            "\nThe newest log lines (older ones are left out):\n"
-        } else {
-            "\nLog lines:\n"
+        text.push_str(match (s.kind.is_log(), left_out > 0) {
+            (true, true) => "\nThe newest log lines (older ones are left out):\n",
+            (true, false) => "\nLog lines:\n",
+            (false, true) => "\nThe text (its beginning is left out):\n",
+            (false, false) => "\nThe text:\n",
         });
         text.push_str(&kept.join("\n"));
         text.push('\n');

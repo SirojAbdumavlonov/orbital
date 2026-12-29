@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { tr } from "../i18n/translate";
 import { api, asApiError } from "../lib/api";
 import { AiRun, useAiPanel } from "../lib/askAi";
-import { codeFont, useAccentColor, useResolvedTheme, useSettings } from "../lib/settings";
+import { codeFont, useAccentColor, useResolvedTheme, useSettings, useTermBase } from "../lib/settings";
 import { copyText, handleClipboardKey } from "../lib/termClipboard";
 import { APP_TERM_BG, termColors } from "../lib/termThemes";
 import { keySender } from "../lib/typeahead";
@@ -68,7 +68,7 @@ function Conversation({ run }: { run: AiRun }) {
   const scheme = useSettings((x) => x.terminalTheme);
   const text = useSettings((x) => x.terminalText);
   const background = useSettings((x) => x.terminalBackground);
-  const darkStyle = useSettings((x) => x.darkStyle);
+  const darkStyle = useTermBase();
   const font = useSettings((x) => x.codeFont);
   const colors = () => ({ ...termColors(scheme, theme, text, background === "app" ? APP_TERM_BG[darkStyle] : undefined), cursor: accent, selectionBackground: `${accent}40` });
 

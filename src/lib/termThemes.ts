@@ -39,7 +39,7 @@ export const TERM_TEXT: { id: TermText; label: string; color?: string }[] = [
 ];
 
 /** `--term-bg` of each of the app's dark styles (styles.css; tested). */
-export const APP_TERM_BG = { orbital: "#141a25", midnight: "#05070b", graphite: "#191a1c", nord: "#232831" } as const;
+export const APP_TERM_BG = { orbital: "#141a25", midnight: "#05070b", graphite: "#191a1c", nord: "#232831", mono: "#171717" } as const;
 
 /**
  * The colours to draw with. "Orbital" follows the app's light or dark theme.

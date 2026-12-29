@@ -4352,6 +4352,147 @@ async fn docker_volumes_listed_guarded_and_removed() {
 
 /// Text is found inside files, archives go there and back without overwriting,
 /// and an owner change that would break the key sign-in is stopped.
+#[tokio::test(flavor = "multi_thread")]
+async fn files_are_moved_measured_and_looked_at() {
+    use orbital_core::fileops::PeekKind;
+    let Some(e) = env() else { return };
+    let engine = engine();
+    let s = sudo_session(&engine, &e).await;
+    let d = "/tmp/orbital it's files";
+    let make = format!(
+        "rm -rf {q}; mkdir -p {q}/big {q}/small {q}/links; cd {q}; head -c 3000000 /dev/zero > big/zeros; echo hi > small/a.txt; \
+         printf '\\211PNG\\r\\n\\032\\n\\000\\000' > p.png; seq 1 60000 > n.log; \
+         i=0; while [ $i -lt 400 ]; do ln -s /etc links/d$i; ln -s /etc/hosts links/f$i; ln -s /nowhere links/x$i; i=$((i+1)); done; \
+         echo secret > root.txt; chmod 600 root.txt",
+        q = orbital_core::shell::quote(d)
+    );
+    let o = engine.run_command(&s.id, &make, true).await.unwrap();
+    assert_eq!(o.exit_code, 0, "{}", o.stderr);
+
+    // Links are resolved together, and each keeps its own answer.
+    let t = std::time::Instant::now();
+    let l = engine.list_dir(&s.id, &format!("{d}/links")).await.unwrap();
+    eprintln!("1200 links listed in {:?}", t.elapsed());
+    assert_eq!(l.len(), 1200);
+    for x in &l {
+        assert_eq!(x.kind == orbital_core::sftp::EntryKind::Dir, x.name.starts_with('d'), "{}", x.name);
+    }
+
+    let r = engine.folder_sizes(&s.id, d).await.unwrap();
+    assert_eq!(r.folders[0].path, format!("{d}/big"));
+    assert!(
+        r.folders[0].bytes >= 2_900_000 && r.total.unwrap() > r.folders[0].bytes && !r.timed_out,
+        "{r:?}"
+    );
+
+    let p = engine.peek_file(&s.id, &format!("{d}/p.png")).await.unwrap();
+    assert_eq!(
+        (p.kind, p.mime, p.data.as_deref()),
+        (PeekKind::Picture, Some("image/png"), Some("iVBORw0KGgoAAA=="))
+    );
+    let p = engine.peek_file(&s.id, &format!("{d}/n.log")).await.unwrap();
+    assert!(p.start.starts_with("1\n2\n") && p.end.unwrap().ends_with("59999\n60000\n"));
+    assert_eq!(
+        engine.peek_file(&s.id, &format!("{d}/big/zeros")).await.unwrap().kind,
+        PeekKind::Other
+    );
+    assert_eq!(engine.peek_file(&s.id, &format!("{d}/root.txt")).await.unwrap().start, "secret\n");
+    assert!(engine.peek_file(&s.id, d).await.is_err());
+
+    // The folder belongs to root, so moving needs sudo; nothing is ever replaced.
+    let (from, to) = (format!("{d}/small/a.txt"), format!("{d}/big/a.txt"));
+    engine.move_within(&s.id, &from, &to).await.unwrap();
+    assert_eq!(engine.peek_file(&s.id, &to).await.unwrap().start, "hi\n");
+    assert!(engine.peek_file(&s.id, &from).await.is_err());
+    let e = engine.move_within(&s.id, &to, &format!("{d}/root.txt")).await.unwrap_err();
+    assert!(e.to_string().contains("already exists"), "{e}");
+    assert!(engine
+        .move_within(&s.id, &format!("{d}/big"), &format!("{d}/big/in"))
+        .await
+        .is_err());
+    engine
+        .run_command(&s.id, &format!("rm -rf {}", orbital_core::shell::quote(d)), true)
+        .await
+        .unwrap();
+}
+
+/// Deleted files wait in the trash: the user's own, or root's for what only root may delete.
+#[tokio::test]
+async fn deleted_files_come_back_from_the_trash() {
+    let Some(e) = env() else { return };
+    let engine = engine();
+    let s = sudo_session(&engine, &e).await;
+    let d = format!("{}/it's trash {}", s.home, std::process::id());
+    let q = orbital_core::shell::quote(&d);
+    engine
+        .run_command(
+            &s.id,
+            &format!("mkdir -p {q}/site && echo hi > {q}/a.txt && echo in > {q}/site/x"),
+            false,
+        )
+        .await
+        .unwrap()
+        .check()
+        .unwrap();
+    engine
+        .run_command(
+            &s.id,
+            &format!("mkdir -p {q}/root && echo r > {q}/root/r.txt && chmod 600 {q}/root/r.txt"),
+            true,
+        )
+        .await
+        .unwrap()
+        .check()
+        .unwrap();
+
+    let (file, folder, roots) = (format!("{d}/a.txt"), format!("{d}/site"), format!("{d}/root/r.txt"));
+    let a = engine.trash(&s.id, &file).await.unwrap();
+    let b = engine.trash(&s.id, &folder).await.unwrap();
+    let c = engine.trash(&s.id, &roots).await.unwrap();
+    assert!(!a.root && c.root, "{a:?} {c:?}");
+    for p in [&file, &folder, &roots] {
+        assert!(engine.peek_file(&s.id, p).await.is_err(), "{p} is still there");
+    }
+    let l = engine.trash_list(&s.id).await.unwrap();
+    let find = |id: &str| l.iter().find(|i| i.id == id).unwrap_or_else(|| panic!("{id} in {l:?}"));
+    assert_eq!((find(&a.id).path.as_str(), find(&a.id).dir), (file.as_str(), false));
+    assert!(find(&b.id).dir && find(&b.id).bytes.is_some());
+    assert!(find(&c.id).root);
+
+    // Never over something new, and only to the place that was shown.
+    engine
+        .run_command(&s.id, &format!("echo new > {q}/a.txt"), false)
+        .await
+        .unwrap()
+        .check()
+        .unwrap();
+    let err = engine.trash_restore(&s.id, &a, &file).await.unwrap_err();
+    assert!(err.to_string().contains("already exists"), "{err}");
+    assert!(engine.trash_restore(&s.id, &a, &format!("{d}/other")).await.is_err());
+    engine.remove(&s.id, &file, false).await.unwrap();
+    engine.trash_restore(&s.id, &a, &file).await.unwrap();
+    engine.trash_restore(&s.id, &c, &roots).await.unwrap();
+    assert_eq!(engine.peek_file(&s.id, &file).await.unwrap().start, "hi\n");
+    assert_eq!(engine.peek_file(&s.id, &roots).await.unwrap().start, "r\n");
+
+    // Another disk: refused with the reason, and still there.
+    engine
+        .run_command(&s.id, "echo x > /dev/shm/orbital-it", false)
+        .await
+        .unwrap()
+        .check()
+        .unwrap();
+    let err = engine.trash(&s.id, "/dev/shm/orbital-it").await.unwrap_err();
+    assert!(matches!(err, orbital_core::error::Error::PreflightFailed { .. }), "{err}");
+    engine.remove(&s.id, "/dev/shm/orbital-it", false).await.unwrap();
+    assert!(engine.trash(&s.id, "/etc").await.is_err());
+    assert!(engine.trash(&s.id, &s.home).await.is_err(), "the home folder holds the trash");
+
+    engine.trash_empty(&s.id, std::slice::from_ref(&b)).await.unwrap();
+    assert!(!engine.trash_list(&s.id).await.unwrap().iter().any(|i| i.id == b.id));
+    engine.run_command(&s.id, &format!("rm -rf {q}"), true).await.unwrap();
+}
+
 #[tokio::test]
 async fn files_searched_packed_and_given_away() {
     let Some(e) = env() else { return };
@@ -7050,4 +7191,38 @@ async fn safe_update_copes_with_a_full_disk() {
         .run_command(&s.id, &format!("umount {base}; rmdir {base}; rm -f /etc/cron.d/orbital-updates; docker compose -p {p} -f /srv/{p}/compose.yml down; rm -rf /srv/{p}; docker rmi orbital-new:{p}_app"), true)
         .await
         .unwrap();
+}
+
+/// Prints how long opening a server and a file take. Run it through a slow link to compare:
+/// `ORBITAL_IT_TIMING=1 cargo test … how_long_opening_takes -- --nocapture`.
+#[tokio::test]
+async fn how_long_opening_takes() {
+    if std::env::var("ORBITAL_IT_TIMING").is_err() {
+        return;
+    }
+    let Some(e) = env() else { return };
+    let engine = engine();
+    let p = engine.create_profile(profile(&e, AuthMethod::Password, None)).unwrap();
+    let mut s = connect(&engine, &p.id, Some(e.pass.clone())).await;
+    let (mut open, mut file) = (vec![], vec![]);
+    for _ in 0..5 {
+        engine.disconnect(&s.id).await.unwrap();
+        let t = std::time::Instant::now();
+        s = engine
+            .connect(
+                &p.id,
+                ConnectOptions {
+                    secret: Some(e.pass.clone()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        open.push(t.elapsed().as_millis());
+        engine.read_file(&s.id, "/etc/hosts").await.unwrap();
+        let t = std::time::Instant::now();
+        engine.read_file(&s.id, "/etc/hosts").await.unwrap();
+        file.push(t.elapsed().as_millis());
+    }
+    println!("open a server, ms: {open:?}; open a file, ms: {file:?}");
 }
