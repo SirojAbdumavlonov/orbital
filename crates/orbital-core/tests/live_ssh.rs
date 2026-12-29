@@ -6968,6 +6968,14 @@ async fn safe_update_survives_a_lost_connection_and_can_be_stopped() {
         now = mine(engine.safe_updates(&s.id).await.unwrap());
     }
     assert_eq!(now[0].stage, UpdateStage::Done, "{:?}", now[0].events);
+    // The script says it is done, then deletes the earlier one's copies.
+    for _ in 0..20 {
+        if now.len() == 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        now = mine(engine.safe_updates(&s.id).await.unwrap());
+    }
     assert_eq!(now.len(), 1, "the earlier one's folder is gone");
     let o = engine.run_command(&s.id, &label, true).await.unwrap();
     assert_eq!(o.stdout.trim(), "2 running\nkept");
