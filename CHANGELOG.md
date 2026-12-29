@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 3.18.0 (2026-12-29)
+
 - **Trash in Files**: Delete now moves files and folders to a trash on the server, with Undo in the notification. They stay there for 30 days and take space until then; the Trash button puts them back or deletes them for good. Hold ⌥ (Alt) to delete at once. Files on another disk than your home folder can't be kept, and Orbital asks before it deletes those.
 - **Compare two files**: select two files, or copy one and select another, also on a different server, to see them side by side.
 - **Rename several files**: replace text in all the names, add something before or after, or number them. You see every new name first, and nothing is ever replaced.
