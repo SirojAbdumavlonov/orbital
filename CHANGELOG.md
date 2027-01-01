@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 3.19.0 (2027-01-01)
+
 - **Your Cloudflare domains in Orbital**: connect Cloudflare on the Domains page and all your domains there appear by themselves, with their DNS records to add, change and delete. Orbital opens Cloudflare's token page with the right permissions already chosen, keeps the token in its encrypted vault, and watches each record you save until the world sees it. If your account shows no domains, Orbital explains why and how to add one. Every change is in the activity log.
 - **New website sets up DNS for you**: when the domain is in your Cloudflare account, Orbital shows what will be added or changed and saves it with one click. It never replaces an alias, several addresses or another server's IPv6 address.
 
