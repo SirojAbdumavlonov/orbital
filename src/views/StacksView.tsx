@@ -43,7 +43,9 @@ export function StacksView({ s }: { s: SessionState }) {
       void load();
     } catch { /* the job reports it */ }
   };
-  const pluginNotice = plugins && plugins.docker && !plugins.compose ? (
+  const pluginNotice = plugins?.source === "podman" ? (
+    <div className="notice plugin-notice"><AlertTriangle size={14} /><span><b>This server runs Podman.</b> Stacks and apps need Docker Compose, which needs Docker.</span></div>
+  ) : plugins && plugins.docker && !plugins.compose ? (
     <div className="notice plugin-notice">
       <AlertTriangle size={14} />
       <span>

@@ -2,7 +2,7 @@ import { useWindowSelected } from "../lib/onScreen";
 import { pushMetrics, useLastMetrics, useMetricsOf } from "../lib/liveMetrics";
 import { closing } from "../lib/closing";
 import { okToCloseTab } from "../lib/closeGuard";
-import { AppWindow, Archive, History, DatabaseZap, BellRing, X as CloseIcon, Unplug, Bot, Layers, LogIn, NotebookPen, HardDrive, PackageCheck, Stethoscope, ArrowLeftRight, Rocket, ScrollText, Users as UsersIcon, KeyRound, Radar, Download, ListTree, PackageSearch, Settings2, ShieldHalf, Waypoints, GitCompareArrows, CircleCheckBig } from "lucide-react";
+import { AppWindow, Archive, History, DatabaseZap, BellRing, X as CloseIcon, Unplug, Bot, Layers, LogIn, NotebookPen, HardDrive, PackageCheck, Stethoscope, ArrowLeftRight, Rocket, ScrollText, Users as UsersIcon, KeyRound, Radar, Download, ListTree, PackageSearch, Settings2, ShieldHalf, Waypoints, GitCompareArrows, CircleCheckBig, Sparkles } from "lucide-react";
 import { AREAS, Area, areaOfCategory, suggestTools, TOOL_AREA } from "../lib/toolAreas";
 import { moveInGrid } from "../lib/gridKeys";
 import { useFailed, useSessionHealth } from "../lib/health";
@@ -72,6 +72,7 @@ const BUILTIN: Record<string, { name: string; hint: string; icon: typeof Gauge }
   compare: { name: "Compare servers", hint: "What is different from another of your servers: versions, packages, ports, services, websites", icon: GitCompareArrows },
   whydown: { name: "Why is it down?", hint: "Type a website: Orbital checks DNS, the certificate, the firewall, nginx and the app, and says what is wrong", icon: Stethoscope },
   statuspage: { name: "Status page", hint: "A public page that shows whether your websites are working, with 90 days of history", icon: CircleCheckBig },
+  aisessions: { name: "AI sessions", hint: "Claude Code, Codex and others working on this server; they go on when you disconnect", icon: Sparkles },
   confighistory: { name: "Config history", hint: "Every config file Orbital has kept earlier versions of: compare with now, put one back", icon: History },
   system: { name: "System", hint: "Server name, time zone and keeping the clock in sync", icon: Settings2 },
   kernel: { name: "Kernel tuning", hint: "sysctl settings with recommendations for servers; apply in one step", icon: Cpu },
@@ -110,6 +111,8 @@ function AddToolMenu({ s }: { s: SessionState }) {
   useEffect(() => {
     if (open && hasDocker && isSsh(s)) api.dockerPlugins(s.info.id).then((p) => setCompose(p.compose), () => setCompose(null));
   }, [open, hasDocker]);
+  // `docker` there is Podman's: Compose can't be added to it.
+  const podman = !!s.tools?.some((t) => t.id === "docker" && t.name === "Podman");
   const missing = (id: string) =>
     (id === "stacks" && !(hasDocker && compose !== false)) || (id === "deploy" && s.tools !== null && !s.tools.some((t) => t.id === "git"));
   const builtin = ALWAYS_TOOLS.filter((id) => !s.toolTabs.includes(id) && !missing(id));
@@ -124,7 +127,7 @@ function AddToolMenu({ s }: { s: SessionState }) {
   };
   // Supported software that isn't on this server (in a container counts as there).
   const tryShown = isSsh(s) && s.tools !== null
-    ? installable.filter((o) => !(s.tools ?? []).some((t) => t.id === o.id) && hit(o.name, o.category, o.hint, o.id))
+    ? installable.filter((o) => !(s.tools ?? []).some((t) => t.id === o.id || (t.id === "docker" && o.id === "podman")) && hit(o.name, o.category, o.hint, o.id))
     : [];
   async function install(o: InstallOption) {
     const ok = await confirm({
@@ -141,7 +144,7 @@ function AddToolMenu({ s }: { s: SessionState }) {
       );
       if (done) {
         await detectTools(s.info.id);
-        pick(o.id);
+        pick(o.id === "podman" ? "docker" : o.id);
       }
     } catch {
       // The job reports the error.
@@ -237,7 +240,7 @@ function AddToolMenu({ s }: { s: SessionState }) {
                 ))}
               </Animated>
             )}
-            {hasDocker && compose === false && area === "all" && !q && (
+            {hasDocker && !podman && compose === false && area === "all" && !q && (
               <div key="compose" className="notice">Compose stacks and Apps need Docker Compose. <button className="btn" disabled={!!installing} onClick={() => void addCompose()}>Install Docker Compose</button></div>
             )}
             {builtinByArea.map((a) => (

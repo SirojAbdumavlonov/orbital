@@ -272,12 +272,7 @@ impl Engine {
                     quote(c),
                     quote(&format!("{}{script}", crate::docker::CONTAINER_PRELUDE))
                 );
-                match s.exec_with_input(&cmd, Some(query.as_bytes()), timeout).await {
-                    Ok(o) if crate::docker::is_socket_denied(&o) && s.elevation_needed() => {
-                        s.exec_privileged_with(&cmd, Some(query.as_bytes()), timeout).await
-                    }
-                    other => other,
-                }
+                s.docker_script(&cmd, Some(query.as_bytes()), timeout).await.map(|(_, o)| o)
             }
             None if s.elevation_needed() => s.exec_privileged_with(&script, Some(query.as_bytes()), timeout).await,
             None => s.exec_with_input(&script, Some(query.as_bytes()), timeout).await,

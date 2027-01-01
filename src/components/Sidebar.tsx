@@ -2,6 +2,7 @@ import { useKeymap } from "../lib/keymap";
 import { createPortal } from "react-dom";
 import { groupPath, groupTree, serversUnder, type GroupNode } from "../lib/groups";
 import { addGroup, deleteGroup, moveGroup, moveServer, useGroupFolders } from "../lib/groupFolders";
+import { groupHidden, serverHidden, useHiddenServers, withGroupShown } from "../lib/hiddenServers";
 import { GroupDialog, type GroupAsk } from "./GroupDialog";
 import { PROTOCOL_NAMES } from "./ProfileDialog";
 import { ServerAvatar } from "./ServerAvatar";
@@ -10,7 +11,7 @@ import { useOfferSshImport } from "../lib/sshImportable";
 import { Animated } from "./ui";
 import { JobsMenu } from "./JobsMenu";
 import { NoticesMenu } from "./NoticesMenu";
-import { Activity, AppWindow, BookOpen, FolderInput, FolderPlus, Trash2, SquareCode, ChevronDown, Copy, ChevronLeft, ChevronRight, Ellipsis, FileInput, Globe, Home, KeyRound, LifeBuoy, Loader2, type LucideIcon, MessageSquare, Moon, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Search, Settings, Sparkles, SquareTerminal, Sun, Unplug } from "lucide-react";
+import { Activity, AppWindow, BookOpen, FolderInput, FolderPlus, Trash2, SquareCode, ChevronDown, Copy, ChevronLeft, ChevronRight, Ellipsis, Eye, EyeOff, FileInput, Globe, Home, KeyRound, LifeBuoy, Loader2, type LucideIcon, MessageSquare, Moon, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Search, Settings, Sparkles, SquareTerminal, Sun, Unplug, Radar } from "lucide-react";
 import { isMac, KEYS } from "../lib/platform";
 import { useResolvedTheme, useSettings } from "../lib/settings";
 import { useEffect, useMemo, useRef, useState, Fragment, type CSSProperties } from "react";
@@ -56,7 +57,31 @@ export function Sidebar() {
   const folders = useGroupFolders((x) => x.folders);
   const shownProfiles = useMemo(() => applyOrder(withTags(profiles, tagsBy, chosenTags), order), [profiles, tagsBy, chosenTags, order]);
   // Empty groups are left out while a tag filter is on: they can't match it.
-  const tree = useMemo(() => groupTree(shownProfiles, chosenTags.length ? [] : folders), [shownProfiles, folders, chosenTags]);
+  const hiddenGroups = useHiddenServers((x) => x.groups);
+  const hiddenServers = useHiddenServers((x) => x.servers);
+  const saveHidden = useHiddenServers((x) => x.save);
+  const [showHidden, setShowHidden] = useState(false);
+  // A hidden server is still listed while it is connected: you need to get back to it.
+  const away = useMemo(() => {
+    const h = { groups: hiddenGroups, servers: hiddenServers };
+    return new Set(shownProfiles.filter((p) => serverHidden(p, h) && !live[p.id] && !connecting[p.id]).map((p) => p.id));
+  }, [shownProfiles, hiddenGroups, hiddenServers, live, connecting]);
+  const tree = useMemo(() => groupTree(
+    showHidden ? shownProfiles : shownProfiles.filter((p) => !away.has(p.id)),
+    chosenTags.length ? [] : showHidden ? folders : folders.filter((f) => !groupHidden(f, hiddenGroups)),
+  ), [shownProfiles, away, showHidden, folders, hiddenGroups, chosenTags]);
+  const anyHidden = away.size > 0 || (!chosenTags.length && folders.some((f) => groupHidden(f, hiddenGroups)));
+  const hide = (name: string, next: { groups?: string[]; servers?: string[] }, connected: boolean) => {
+    const before = { groups: hiddenGroups, servers: hiddenServers };
+    saveHidden(next);
+    useStore.getState().toast({
+      kind: "success",
+      title: `“${name}” hidden`,
+      body: connected ? "Connected servers stay in the list until you disconnect them." : "“Show hidden” at the end of the list brings it back.",
+      action: { label: "Undo", run: () => saveHidden(before) },
+    });
+  };
+  const hideGroup = (path: string) => hide(path.slice(path.lastIndexOf("/") + 1), { groups: [...hiddenGroups, path] }, profiles.some((p) => live[p.id] && groupHidden(groupPath(p.groupName), [path])));
   const [ask, setAsk] = useState<GroupAsk | null>(null);
   const paths = useMemo(() => {
     const out: string[] = [];
@@ -99,6 +124,9 @@ export function Sidebar() {
     ? [
         { label: "New group inside…", icon: FolderPlus, run: () => setAsk({ kind: "new", inside: path }) },
         { label: "Rename or move…", icon: Pencil, run: () => setAsk({ kind: "rename", path }) },
+        groupHidden(path, hiddenGroups)
+          ? { label: "Show group in sidebar", icon: Eye, run: () => saveHidden({ groups: withGroupShown(hiddenGroups, path) }) }
+          : { label: "Hide group", icon: EyeOff, run: () => hideGroup(path) },
         "separator",
         { label: "Delete group (keeps servers)", icon: Trash2, danger: true, run: () => void deleteGroup(path) },
       ]
@@ -132,6 +160,10 @@ export function Sidebar() {
       { label: "Edit…", icon: Pencil, run: () => setEditing(p) },
       { label: "Duplicate", icon: Copy, run: () => void duplicate(p.id) },
       { label: "Move to group…", icon: FolderInput, run: () => setAsk({ kind: "move", id: p.id, name: p.name, current: groupPath(p.groupName) }) },
+      serverHidden(p, { groups: hiddenGroups, servers: hiddenServers })
+        // In a hidden group, the group has to show as well.
+        ? { label: groupHidden(groupPath(p.groupName), hiddenGroups) ? "Show group in sidebar" : "Show in sidebar", icon: Eye, run: () => saveHidden({ groups: withGroupShown(hiddenGroups, groupPath(p.groupName)), servers: hiddenServers.filter((x) => x !== p.id) }) }
+        : { label: "Hide from sidebar", icon: EyeOff, run: () => hide(p.name, { servers: [...hiddenServers, p.id] }, !!sid) },
       ...(sid ? ["separator" as const, { label: "Disconnect", icon: Unplug, danger: true, run: () => disconnect(sid) }] : []),
     ]);
   };
@@ -145,7 +177,7 @@ export function Sidebar() {
     return (
       <Animated>
         <button
-          className={`group-name ${folded ? "folded" : ""} ${tear.ghost?.over?.id === `group:${n.path}` ? "drop-into" : ""}`}
+          className={`group-name ${folded ? "folded" : ""} ${n.path && groupHidden(n.path, hiddenGroups) ? "away" : ""} ${tear.ghost?.over?.id === `group:${n.path}` ? "drop-into" : ""}`}
           style={{ "--depth": depth } as CSSProperties}
           aria-expanded={!folded}
           onClick={() => fold(key)}
@@ -163,7 +195,7 @@ export function Sidebar() {
           return (
             <div
               key={p.id}
-              className={`server ${activeProfile === p.id && !globalView && !wsShown ? "active" : ""} ${tear.ghost?.id === p.id ? "dragging" : ""} ${tear.ghost?.over?.id === p.id ? (tear.ghost.over.after ? "drop-after" : "drop-before") : ""}`}
+              className={`server ${away.has(p.id) ? "away" : ""} ${activeProfile === p.id && !globalView && !wsShown ? "active" : ""} ${tear.ghost?.id === p.id ? "dragging" : ""} ${tear.ghost?.over?.id === p.id ? (tear.ghost.over.after ? "drop-after" : "drop-before") : ""}`}
               onClick={() => connect(p.id)}
               onDoubleClick={() => setEditing(p)}
               onContextMenu={(e) => serverMenu(e, p)}
@@ -239,8 +271,14 @@ export function Sidebar() {
       {!rail && <WorkspaceNav />}
       <TagFilter />
       <div className="sidebar-scroll">
-        {tree.length === 0 && <p className="faint" style={{ padding: "8px" }}>{profiles.length ? "No server has all the chosen tags." : "No servers yet."}</p>}
+        {tree.length === 0 && <p className="faint" style={{ padding: "8px" }}>{!profiles.length ? "No servers yet." : anyHidden ? "All servers here are hidden." : "No server has all the chosen tags."}</p>}
         {tree.map((n) => <Fragment key={n.path}>{renderGroup(n, 0)}</Fragment>)}
+        {anyHidden && (
+          <button className="nav-item hidden-toggle" aria-pressed={showHidden} title={showHidden ? "Hide them again" : "Show hidden servers and groups"} onClick={() => setShowHidden(!showHidden)}>
+            {showHidden ? <EyeOff size={14} /> : <Eye size={14} />} {showHidden ? "Hide them again" : "Show hidden"}
+            {!showHidden && away.size > 0 && <small>{away.size}</small>}
+          </button>
+        )}
       </div>
       <div className="sidebar-foot" onContextMenu={(e) => {
         const b = (e.target as Element).closest<HTMLElement>("[data-page]");
@@ -327,6 +365,9 @@ function AddMenu({ onNewGroup }: { onNewGroup: () => void }) {
           </button>
           <button role="menuitem" className="menu-item" onClick={pick(() => void openBlankWindow().catch((err) => useStore.getState().toast({ kind: "error", title: "Couldn't open a window", body: asApiError(err).message })))}>
             <AppWindow size={14} /><span className="menu-name">New window<small>Another Orbital window, like a browser's</small></span>
+          </button>
+          <button role="menuitem" className="menu-item" onClick={pick(() => useStore.getState().setFindingServers(true))}>
+            <Radar size={14} /><span className="menu-name">Find my servers…<small>From Tailscale, or a Proxmox server</small></span>
           </button>
           {offerImport && (
             <button role="menuitem" className="menu-item" onClick={pick(() => setImportingSsh(true))}>

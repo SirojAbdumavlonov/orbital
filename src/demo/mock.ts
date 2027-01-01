@@ -339,6 +339,13 @@ const DEMO_APPS = [
   { id: "nextcloud", name: "Nextcloud", category: "Files", hint: "Files, calendar and contacts in your own cloud, with a MariaDB database", port: 8084, firstSteps: "Sign in as admin. Setup takes a minute on the first start. For a domain, add it to trusted_domains in config/config.php.", memoryMb: 512, images: ["nextcloud:latest", "mariadb:11"] },
   { id: "metabase", name: "Metabase", category: "Analytics", hint: "Charts and dashboards over your PostgreSQL or MySQL data, no SQL needed", port: 3004, firstSteps: "Create the admin account. Databases on this server are at host.docker.internal.", memoryMb: 1024, images: ["metabase/metabase:latest"] },
   { id: "adminer", name: "Adminer", category: "Databases", hint: "One-page database browser for MySQL, PostgreSQL and SQLite", port: 8083, firstSteps: "Sign in with a database user. Databases on this server are at host.docker.internal; keep it private (no New website).", memoryMb: 30, images: ["adminer:latest"] },
+  { id: "immich", name: "Immich", category: "Photos", hint: "Your own Google Photos: phone backup, albums, search by face and by what is in the picture", port: 2283, firstSteps: "Create the admin account. The phone app needs an address it can reach: publish it with New website.", memoryMb: 4096, images: ["ghcr.io/immich-app/immich-server:release", "ghcr.io/immich-app/immich-machine-learning:release", "valkey/valkey:9", "ghcr.io/immich-app/postgres:19-vectorchord1.5.0"] },
+  { id: "jellyfin", name: "Jellyfin", category: "Media", hint: "Films, series and music from your server on your TV, phone and browser", port: 8096, firstSteps: "Put your files in /srv/media on the server, then add /media as a library during setup.", memoryMb: 512, images: ["jellyfin/jellyfin:latest"] },
+  { id: "paperless", name: "Paperless-ngx", category: "Documents", hint: "Scans and PDFs made searchable, tagged and sorted by themselves", port: 8010, firstSteps: "Sign in as admin. For a domain, set PAPERLESS_URL to its https address in the compose file, or signing in is refused.", memoryMb: 1024, images: ["ghcr.io/paperless-ngx/paperless-ngx:latest", "valkey/valkey:9-alpine"] },
+  { id: "open-webui", name: "Open WebUI", category: "AI", hint: "Private AI chat with models that run on this server (Ollama): no API key, nothing leaves it", port: 3005, firstSteps: "Create the admin account, then download a model in Admin settings, Models. Without a graphics card choose a small one; it answers slowly.", memoryMb: 4096, images: ["ghcr.io/open-webui/open-webui:main", "ollama/ollama:latest"] },
+  { id: "freshrss", name: "FreshRSS", category: "Reading", hint: "News and blogs from all your feeds in one place, without an algorithm", port: 8085, firstSteps: "Keep SQLite on the setup page and create your account there.", memoryMb: 100, images: ["freshrss/freshrss:latest"] },
+  { id: "stirling-pdf", name: "Stirling PDF", category: "Documents", hint: "Merge, split, sign, convert and compress PDFs on your own server", port: 8086, firstSteps: "Sign in as admin with the password stirling; it asks for a new one at once.", memoryMb: 1024, images: ["stirlingtools/stirling-pdf:latest"] },
+  { id: "actual", name: "Actual Budget", category: "Finance", hint: "Personal budget with envelopes, kept on your own server", port: 5006, firstSteps: "Choose a password on the first page. It works on localhost (port forwarding) or over HTTPS, not over plain HTTP.", memoryMb: 150, images: ["actualbudget/actual-server:latest"] },
 ];
 let demoSiteLog = false;
 const demoStacks: any[] = [
@@ -506,6 +513,24 @@ const f2b = () => ({
 });
 const days = (n: number) => new Date(Date.now() + n * 86400e3).toISOString();
 const demoDnsTokens: string[] = [];
+const demoAiPrograms = [
+  { id: "claude", name: "Claude Code", installed: true, takesTask: true, install: "curl -fsSL https://claude.ai/install.sh | bash" },
+  { id: "codex", name: "Codex", installed: true, takesTask: true, install: "curl -fsSL https://chatgpt.com/codex/install.sh | sh" },
+  { id: "opencode", name: "OpenCode", installed: false, takesTask: true, install: "curl -fsSL https://opencode.ai/v2/install | bash" },
+  { id: "antigravity", name: "Antigravity CLI", installed: false, takesTask: false, install: "curl -fsSL https://antigravity.google/cli/install.sh | bash" },
+];
+/** Each works for 25 seconds, then asks or finishes, so the messages can be seen. */
+const demoAiRuns: { pane: string; session: string; window: number; program: string; name: string; ours: boolean; folder: string; title: string | null; created: number; startedAt: number; then: "waiting" | "ready" }[] = [
+  { pane: "%3", session: "orbital-ai-claude-4f2a91", window: 3, program: "claude", name: "Claude Code", ours: true, folder: "/srv/shop", title: "Speed up the product list", created: Math.floor(Date.now() / 1000) - 1500, startedAt: Date.now(), then: "waiting" },
+  { pane: "%5", session: "work", window: 5, program: "codex", name: "Codex", ours: false, folder: "/srv/api", title: null, created: Math.floor(Date.now() / 1000) - 7200, startedAt: 0, then: "ready" },
+];
+const demoAiNow = ({ startedAt, then, ...x }: (typeof demoAiRuns)[number]) => {
+  const state = Date.now() - startedAt < 25_000 ? "working" : then;
+  const screen = state === "working" ? ["● Reading src/products/list.ts", "● The query runs once per product. I'll load them together.", "", "✻ Working… (12s · esc to interrupt)"]
+    : state === "waiting" ? ["Bash command", "  npm test", "Do you want to proceed?", "❯ 1. Yes", "  2. Yes, and don't ask again for npm test", "  3. No"]
+    : ["• Added the missing index and a test for it.", "  All 48 tests pass.", "", "› "];
+  return { ...x, state, screen };
+};
 const demoTmux = [
   { name: "orbital-1", attached: false, created: Math.floor(Date.now() / 1000) - 3 * 3600, open: [{ id: 0, index: 0, name: "bash", active: true }, { id: 2, index: 1, name: "htop", active: false }] },
   { name: "deploy", attached: false, created: Math.floor(Date.now() / 1000) - 86400, open: [{ id: 1, index: 0, name: "deploy.sh", active: true }] },
@@ -1895,6 +1920,28 @@ export function install() {
       case "agent_set_daily": agent.dailyReport = args.time; return null;
       case "agent_remove": Object.assign(agent, { installed: false, running: false, owner: null }); agentLog.length = 0; return null;
       case "terminal_limit": return 7;
+      case "open_desktop": return null;
+      case "tailnet_servers": await new Promise((r) => setTimeout(r, 500)); return { installed: true, running: true, servers: [
+        { name: "backup-nas", host: "100.64.0.9", also: ["backup-nas.tail1234.ts.net"], online: true, detail: "linux" },
+        { name: "web-1", host: "203.0.113.10", also: ["web-1.tail1234.ts.net"], online: true, detail: "linux" },
+        { name: "old-laptop", host: "100.64.0.7", also: [], online: false, detail: "linux" },
+      ] };
+      case "proxmox_guests": return args.sessionId === "s-p1" ? [
+        { name: "gitlab", host: "192.0.2.10", also: [], online: true, detail: "vm 101 on pve1" },
+        { name: "dns", host: "192.0.2.11", also: [], online: true, detail: "container 200 on pve1" },
+        { name: "windows-test", host: null, also: [], online: false, detail: "vm 102 on pve1" },
+      ] : null;
+      case "ai_setup": return { tmux: true, programs: demoAiPrograms, folders: ["/home/deploy/blog", "/srv/api", "/srv/shop"] };
+      case "ai_sessions": return demoAiRuns.map((x) => demoAiNow(x));
+      case "start_ai_session": {
+        await new Promise((r) => setTimeout(r, 500));
+        if (!/^[~/]/.test(args.folder)) throw { kind: "InvalidInput", message: "Invalid input: the folder has to be a full path, or start with ~/" };
+        const n = demoAiRuns.length + 10;
+        const x = { pane: `%${n}`, session: `orbital-ai-${args.program}-${n}`, window: n, program: args.program, name: demoAiPrograms.find((p) => p.id === args.program)!.name, ours: true, folder: args.folder, title: args.task ? args.task.slice(0, 60) : null, created: Math.floor(Date.now() / 1000), startedAt: Date.now(), then: "waiting" as const };
+        demoAiRuns.push(x);
+        return demoAiNow(x);
+      }
+      case "stop_ai_session": demoAiRuns.splice(0, demoAiRuns.length, ...demoAiRuns.filter((x) => x.pane !== args.pane)); return demoAiRuns.map((x) => demoAiNow(x));
       case "tmux_sessions": return demoTmux.map((t) => ({ ...t, windows: t.open.length }));
       case "adopt_terminals": return [];
       case "tmux_new_window": {
@@ -2554,6 +2601,7 @@ export function install() {
       }
       case "install_options": return [
         { id: "docker", name: "Docker", category: "Containers", hint: "Run apps in containers; manage them, their logs and Compose files here", apt: ["docker.io"], dnf: ["moby-engine"] },
+        { id: "podman", name: "Podman", category: "Containers", hint: "Containers without a background service, with the docker command; no Stacks or Apps", apt: ["podman", "podman-docker"], dnf: ["podman", "podman-docker"] },
         { id: "nginx", name: "nginx", category: "Web server", hint: "Web server and reverse proxy; then New website and HTTPS in two clicks", apt: ["nginx"], dnf: ["nginx"] },
         { id: "postgresql", name: "PostgreSQL", category: "Database", hint: "Database; see databases, sizes and connections, back them up", apt: ["postgresql"], dnf: ["postgresql-server"] },
         { id: "mysql", name: "MySQL / MariaDB", category: "Database", hint: "MariaDB (MySQL-compatible) database, with one-click backups", apt: ["mariadb-server"], dnf: ["mariadb-server"] },

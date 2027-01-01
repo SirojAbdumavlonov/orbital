@@ -40,7 +40,7 @@ export function currentSession(sid: string): string {
 }
 
 /** Calls that are never repeated on a new connection: connecting itself, and terminals (they died with it). */
-export const NO_RETRY = /^(connect|test_connection|disconnect|session_info|open_window|terminal_|open_terminal|close_terminal|resize_terminal|write_terminal|tmux_)/;
+export const NO_RETRY = /^(connect|test_connection|disconnect|session_info|open_window|terminal_|open_terminal|close_terminal|resize_terminal|write_terminal|tmux_|start_ai_session)/;
 
 const SESSION_ARGS = ["sessionId", "srcSessionId", "dstSessionId"] as const;
 
@@ -1604,6 +1604,16 @@ export interface SftpState { includesDropins: boolean; enabled: boolean; users: 
 
 export type TermLaunch = { kind: "shell" } | { kind: "tmux"; session: string; /** Only this window of it (tmux's own number). */ window?: number; /** That window's name, for its tab. */ name?: string } | { kind: "container"; id: string } | { kind: "mosh" };
 
+/** A server Orbital found but has not saved (findservers.rs). */
+export interface FoundServer { name: string; host: string | null; also: string[]; online: boolean; detail: string }
+export interface Tailnet { installed: boolean; running: boolean; servers: FoundServer[] }
+
+/** An AI coding program running in tmux on a server. */
+export type AiState = "working" | "waiting" | "ready" | "ended";
+export interface AiSession { pane: string; session: string; window: number; program: string; name: string; ours: boolean; state: AiState; folder: string; title: string | null; created: number | null; screen: string[] }
+export interface ServerAi { id: string; name: string; installed: boolean; takesTask: boolean; install: string }
+export interface AiSetup { tmux: boolean; programs: ServerAi[]; folders: string[] }
+
 export interface TmuxWindow { id: number; index: number; name: string; active: boolean }
 
 export interface TmuxSession {
@@ -2074,6 +2084,15 @@ export const api = {
   /** Start or stop recording an open terminal (output only). */
   setHideSecrets: (on: boolean) => invoke<void>("set_hide_secrets", { on }),
   terminalRecord: (terminalId: string, on: boolean) => invoke<void>("terminal_record", { terminalId, on }),
+  /** A forwarded desktop, in this computer's own VNC or RDP viewer. */
+  openDesktop: (port: number, rdp: boolean) => invoke<void>("open_desktop", { port, rdp }),
+  tailnetServers: () => invoke<Tailnet>("tailnet_servers"),
+  /** null when that server isn't a Proxmox one. */
+  proxmoxGuests: (sessionId: string) => invoke<FoundServer[] | null>("proxmox_guests", { sessionId }),
+  aiSetup: (sessionId: string) => invoke<AiSetup>("ai_setup", { sessionId }),
+  aiSessions: (sessionId: string) => invoke<AiSession[]>("ai_sessions", { sessionId }),
+  startAiSession: (sessionId: string, program: string, folder: string, task: string) => invoke<AiSession>("start_ai_session", { sessionId, program, folder, task }),
+  stopAiSession: (sessionId: string, pane: string, session: string) => invoke<AiSession[]>("stop_ai_session", { sessionId, pane, session }),
   /** tmux sessions on the server, to reattach (root's for root terminals). */
   terminalLimit: (sessionId: string) => invoke<number>("terminal_limit", { sessionId }),
   /** After a reconnect: Mosh terminals of the old connection go on under the new one. */

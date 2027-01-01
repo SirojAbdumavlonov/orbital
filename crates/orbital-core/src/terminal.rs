@@ -562,6 +562,14 @@ impl SshSession {
         if *launch == Launch::Mosh {
             return self.open_mosh(cols, rows, cwd, as_root, sink).await;
         }
+        // With Podman a container belongs to one user: open it as that one.
+        let as_root = match launch {
+            Launch::Container { .. } => match self.container_runtime().await {
+                crate::docker::Runtime::Docker => as_root,
+                r => r == crate::docker::Runtime::PodmanRoot,
+            },
+            _ => as_root,
+        };
         let root_mode = (as_root && self.elevation_needed()).then_some(self.profile.sudo_mode);
         // Logged in as root already: a plain shell is root.
         let root = root_mode.is_some() || self.profile.username == "root";

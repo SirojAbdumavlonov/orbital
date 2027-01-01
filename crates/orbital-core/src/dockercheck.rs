@@ -2,7 +2,6 @@
 //! server. Read from `docker inspect`; nothing is changed. Environment
 //! variables are never looked at.
 
-use crate::docker::is_socket_denied;
 use crate::error::Result;
 use crate::ssh::SshSession;
 use serde::Serialize;
@@ -145,10 +144,7 @@ printf ']'"#;
 
 impl SshSession {
     pub async fn docker_audit(&self) -> Result<DockerAudit> {
-        let mut o = self.exec(INSPECT).await?;
-        if is_socket_denied(&o) && self.elevation_needed() {
-            o = self.exec_privileged(INSPECT).await?;
-        }
+        let (_, o) = self.docker_script(INSPECT, None, std::time::Duration::from_secs(120)).await?;
         Ok(analyze(&o.check()?.stdout))
     }
 }

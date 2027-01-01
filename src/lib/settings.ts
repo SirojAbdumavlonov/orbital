@@ -54,6 +54,8 @@ export interface Settings {
   terminalOsc52: boolean;
   /** A command that ran at least this many seconds says when it finishes, if its terminal is out of view; 0 = never. */
   terminalAlertSecs: number;
+  /** Say when an AI session on a server finishes or asks something. */
+  aiSessionNotices: boolean;
   /** Draw typed keys at once instead of waiting for the server's echo (local echo). */
   terminalLocalEcho: boolean;
   /** New terminals run in tmux, so they survive disconnects and can be reattached. */
@@ -146,6 +148,7 @@ const DEFAULTS: Settings = {
   terminalPopup: true,
   terminalOsc52: true,
   terminalAlertSecs: 30,
+  aiSessionNotices: true,
   terminalLocalEcho: true,
   terminalTmux: false,
   restoreSession: true,

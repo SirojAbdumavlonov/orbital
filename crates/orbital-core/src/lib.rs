@@ -6,6 +6,7 @@
 pub mod agent;
 pub mod agent_access;
 pub mod agentforward;
+pub mod aisessions;
 pub mod apps;
 pub mod audit;
 pub mod autodeploy;
@@ -40,6 +41,7 @@ pub mod explain;
 pub mod fail2ban;
 pub mod fileops;
 pub mod filetools;
+pub mod findservers;
 pub mod firewall;
 pub mod firewalld;
 pub mod foldercompare;

@@ -1,7 +1,7 @@
 import { dock, keysOf, prune, type Layout } from "./lib/termLayout";
 import { canRetryPassword } from "./lib/connectHelp";
 import { preloadEditor } from "./lib/editorLoader";
-import type { TermLaunch } from "./lib/api";
+import type { TermLaunch, ProfileInput } from "./lib/api";
 import { useTags } from "./lib/tags";
 import { toast as sonner } from "sonner";
 import { tr } from "./i18n/translate";
@@ -28,7 +28,7 @@ export const isSsh = (s: { info: { protocol?: string } }) => (s.info.protocol ??
 export type Tab = "files" | "services" | "monitor" | "terminal" | "activity" | `tool:${string}`;
 
 /** Tabs offered on every server, whatever software it runs. */
-export const ALWAYS_TOOLS = ["setup", "checkup", "timeline", "alerts", "notes", "logins", "requests", "stacks", "agent", "updates", "cleanup", "backups", "deploy", "logs", "tunnels", "ports", "network", "caches", "users", "sudo", "sshkeys", "secaudit", "kernel", "processes", "disks", "packages", "system", "confighistory", "compare", "whydown", "statuspage"];
+export const ALWAYS_TOOLS = ["setup", "checkup", "timeline", "alerts", "notes", "logins", "requests", "stacks", "agent", "updates", "cleanup", "backups", "deploy", "logs", "tunnels", "ports", "network", "caches", "users", "sudo", "sshkeys", "secaudit", "kernel", "processes", "disks", "packages", "system", "confighistory", "compare", "whydown", "statuspage", "aisessions"];
 
 export interface OpenFile {
   path: string;
@@ -88,7 +88,7 @@ export interface SessionState {
 export type Loc = { sid: string; tab: Tab; cwd?: string } | { global: NonNullable<State["globalView"]> } | null;
 
 /** Software with its own tab view (the rest get the generic one). */
-export const DEDICATED_TOOLS = ["setup", "checkup", "timeline", "agent", "updates", "cleanup", "docker", "nginx", "ufw", "firewalld", "fail2ban", "certbot", "sshd", "ports", "postgresql", "mysql", "mongodb", "redis", "memcached", "caches", "apache", "haproxy", "users", "cron", "deploy", "logs", "tunnels", "network", "sshkeys", "sudo", "backups", "notes", "stacks", "logins", "secaudit", "kernel", "processes", "disks", "packages", "system", "confighistory", "compare", "whydown", "statuspage"];
+export const DEDICATED_TOOLS = ["podman", "setup", "checkup", "timeline", "agent", "updates", "cleanup", "docker", "nginx", "ufw", "firewalld", "fail2ban", "certbot", "sshd", "ports", "postgresql", "mysql", "mongodb", "redis", "memcached", "caches", "apache", "haproxy", "users", "cron", "deploy", "logs", "tunnels", "network", "sshkeys", "sudo", "backups", "notes", "stacks", "logins", "secaudit", "kernel", "processes", "disks", "packages", "system", "confighistory", "compare", "whydown", "statuspage", "aisessions"];
 
 /** Profile fields that only take effect on a new connection. */
 const CONNECTION_FIELDS = ["host", "port", "username", "authMethod", "keyPath", "sudoMode", "initialPath", "jumpProfileId"] as const;
@@ -128,6 +128,10 @@ interface State {
   editing: Profile | "new" | null;
   /** The "Import from ~/.ssh/config" dialog is open. */
   importingSsh: boolean;
+  /** The "Find my servers" dialog is open. */
+  findingServers: boolean;
+  /** What is already filled in when "Add server" opens. */
+  newServer: Partial<ProfileInput> | null;
   globalView: "activity" | "knownHosts" | "settings" | "domains" | "uptime" | "snippets" | "changes" | "help" | "handbook" | "feedback" | "recordings" | "tls" | null;
   /** The workspace on screen (ids in lib/workspaces.ts), or null. Any move to a server or page closes it from view. */
   wsShown: string | null;
@@ -183,7 +187,8 @@ interface State {
   setPrompt(p: Prompt | null): void;
   toast(t: Omit<Toast, "id">): void;
   dismiss(id: number): void;
-  setEditing(p: Profile | "new" | null): void;
+  setEditing(p: Profile | "new" | null, newServer?: Partial<ProfileInput>): void;
+  setFindingServers(findingServers: boolean): void;
   setImportingSsh(open: boolean): void;
   setGlobalView(v: State["globalView"]): void;
   showWorkspace(id: string | null): void;
@@ -220,6 +225,8 @@ export const useStore = create<State>((set, get) => ({
   prompt: null,
   editing: null,
   importingSsh: false,
+  findingServers: false,
+  newServer: null,
   globalView: null,
   wsShown: null,
   newWebsite: null,
@@ -573,8 +580,12 @@ export const useStore = create<State>((set, get) => ({
     set({ importingSsh });
   },
 
-  setEditing(editing) {
-    set({ editing });
+  setEditing(editing, newServer) {
+    set({ editing, newServer: newServer ?? null });
+  },
+
+  setFindingServers(findingServers) {
+    set({ findingServers });
   },
 
   setNewWebsite(newWebsite, port, root) {

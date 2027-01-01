@@ -31,6 +31,16 @@ pub const INSTALLABLE: &[Installable] = &[
         web: false,
     },
     Installable {
+        id: "podman",
+        hint: "Containers without a background service, with the docker command; no Stacks or Apps",
+        apt: &["podman", "podman-docker"],
+        dnf: &["podman", "podman-docker"],
+        // Otherwise every docker command says that it is really Podman.
+        after: "mkdir -p /etc/containers && touch /etc/containers/nodocker",
+        services: &[],
+        web: false,
+    },
+    Installable {
         id: "nginx",
         hint: "Web server and reverse proxy; then New website and HTTPS in two clicks",
         apt: &["nginx"],
@@ -308,6 +318,10 @@ pub const INSTALLABLE: &[Installable] = &[
 /// After Docker: its plugins (Compose, Buildx), as below.
 const COMPOSE_AFTER: &str = PLUGINS_CORE;
 
+/// podman-docker conflicts with Docker's packages, and apt would remove Docker to install it.
+const PODMAN_GUARD: &str = r#"if p=$(command -v docker 2>/dev/null) && ! head -c 1000 "$p" | grep -aqi podman; then echo "Docker is installed here. Podman's docker command would replace it, so Orbital leaves it alone." >&2; exit 2; fi
+"#;
+
 /// Installs Docker's missing CLI plugins with the packages that match how
 /// Docker came: Docker's own repository (docker-ce) ships
 /// docker-compose-plugin and docker-buildx-plugin; Debian and Ubuntu's
@@ -341,6 +355,7 @@ pub fn plugins_script() -> String {
     let head = r#"set -e
 export LC_ALL=C
 command -v docker >/dev/null 2>&1 || { echo "Docker isn't installed on this server." >&2; exit 2; }
+if docker --version 2>/dev/null | grep -qi '^podman'; then echo "This server runs Podman. Stacks and Apps need Docker Compose, which needs Docker." >&2; exit 2; fi
 echo '@@progress 2'
 if command -v apt-get >/dev/null 2>&1; then DEBIAN_FRONTEND=noninteractive apt-get update -q; fi
 echo '@@progress 10'
@@ -355,6 +370,8 @@ docker buildx version 2>/dev/null || echo "Buildx: not available from these repo
 
 /// What's there: Docker, its Compose and Buildx plugins, and where Docker came from.
 pub const PLUGINS_CHECK: &str = r#"command -v docker >/dev/null 2>&1 || { echo @@nodocker; exit 0; }
+# podman-compose isn't Docker Compose: Stacks and Apps can't use it.
+if docker --version 2>/dev/null | grep -qi '^podman'; then echo "@@source podman"; echo "@@version $(podman version --format '{{.Client.Version}}' 2>/dev/null)"; exit 0; fi
 docker compose version >/dev/null 2>&1 && echo @@compose
 docker buildx version >/dev/null 2>&1 && echo @@buildx
 if dpkg -s docker-ce >/dev/null 2>&1 || rpm -q docker-ce >/dev/null 2>&1; then echo "@@source docker-ce"
@@ -441,8 +458,9 @@ pub fn find(id: &str) -> Result<&'static Installable> {
 /// (`APT::Status-Fd=1`: `dlstatus:` downloading, `pmstatus:` installing), and
 /// dnf/yum's package counts; the UI reads them (src/lib/installProgress.ts).
 pub fn script(i: &Installable) -> String {
+    let guard = if i.id == "podman" { PODMAN_GUARD } else { "" };
     let mut s = format!(
-        "set -e\necho '@@progress 2'\nif command -v apt-get >/dev/null 2>&1; then\n  export DEBIAN_FRONTEND=noninteractive\n  apt-get update -q\n  echo '@@progress 10'\n  apt-get install -y -q -o APT::Status-Fd=1 {apt}\nelif command -v dnf >/dev/null 2>&1; then\n  echo '@@progress 10'\n  dnf install -y {dnf}\nelif command -v yum >/dev/null 2>&1; then\n  echo '@@progress 10'\n  yum install -y {dnf}\nelse\n  echo 'This server has neither apt nor dnf; install it with its own package manager.' >&2; exit 2\nfi\necho '@@progress 92'\n",
+        "set -e\n{guard}echo '@@progress 2'\nif command -v apt-get >/dev/null 2>&1; then\n  export DEBIAN_FRONTEND=noninteractive\n  apt-get update -q\n  echo '@@progress 10'\n  apt-get install -y -q -o APT::Status-Fd=1 {apt}\nelif command -v dnf >/dev/null 2>&1; then\n  echo '@@progress 10'\n  dnf install -y {dnf}\nelif command -v yum >/dev/null 2>&1; then\n  echo '@@progress 10'\n  yum install -y {dnf}\nelse\n  echo 'This server has neither apt nor dnf; install it with its own package manager.' >&2; exit 2\nfi\necho '@@progress 92'\n",
         apt = i.apt.join(" "),
         dnf = i.dnf.join(" ")
     );

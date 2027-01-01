@@ -4,6 +4,13 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **AI sessions**: start Claude Code, Codex, OpenCode or Antigravity CLI on a server with one click, in the folder you choose and with a first task if you like. It goes on when you disconnect or close Orbital. The new AI sessions tab shows which ones work, wait for your answer or are done, and a message tells you when one needs you. Orbital asks for no API key: each program signs in with your own account.
+- **Seven more apps to install**: Immich (photos), Jellyfin (films and music), Paperless-ngx (documents), Open WebUI with Ollama (private AI chat without an API key), FreshRSS, Stirling PDF and Actual Budget. As before, each app is open only to the server itself until you publish it.
+- **Find my servers**: Orbital lists the servers in your Tailscale network, and the virtual machines and containers of a Proxmox server you are connected to. Add opens the form with the name and address filled in, and machines behind Proxmox connect through it. No key is needed.
+- **Podman**: a server that runs Podman gets the same containers page as Docker: start and stop, logs, a shell, images and volumes. Orbital adds Podman's own docker command first, after you agree, and never where Docker is installed. Stacks and Apps still need Docker.
+- **Remote desktop through a tunnel**: on the Port forwarding page, a desktop (VNC or RDP) that the server offers opens in your computer's own viewer with one click, and nothing is opened in the firewall. Forwarded web pages have an Open button too.
+- **Hide groups and servers you don't need now**: right-click a group or a server in the sidebar and choose Hide. Nothing is deleted: Show hidden at the end of the list shows them again, and Home and Jump to… still find them. A hidden server stays in the list while it is connected.
+
 ## 3.20.0 (2027-01-01)
 
 - **Newer terminal and editor**: Orbital now uses the latest versions of the libraries behind its terminal, editor and interface. Option+← and Option+→ (Alt on Windows and Linux) still jump by word in the terminal, and its scrollbar stays slim.

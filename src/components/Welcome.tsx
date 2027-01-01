@@ -1,6 +1,6 @@
 import { useLastMetrics } from "../lib/liveMetrics";
 import { ServerAvatar } from "./ServerAvatar";
-import { Bell, BellOff, FileInput, FolderPlus, Loader2, NotebookPen, Plus, FileText, Sparkles, Wallet } from "lucide-react";
+import { Bell, BellOff, FileInput, FolderPlus, Loader2, NotebookPen, Plus, FileText, Sparkles, Wallet, Radar } from "lucide-react";
 import { useEffect, useState } from "react";
 import { isSsh, SessionState, useStore, useStoreKeys } from "../store";
 import { Profile } from "../lib/api";
@@ -58,6 +58,7 @@ export function Welcome() {
           <div className="welcome-actions">
             <button className="btn primary" onClick={() => setEditing("new")}><Plus size={14} /> Add server</button>
             {profiles.length > 0 && <button className="btn" onClick={() => setNewGroup(true)}><FolderPlus size={14} /> New group</button>}
+            <button className="btn" onClick={() => useStore.getState().setFindingServers(true)}><Radar size={14} /> Find my servers</button>
             {offerImport && <button className="btn" onClick={() => setImportingSsh(true)}><FileInput size={14} /> Import from ~/.ssh/config</button>}
           </div>
         </div>

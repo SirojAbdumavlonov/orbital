@@ -2488,6 +2488,93 @@ async fn tmux_session_survives_closing_the_terminal() {
         .unwrap();
 }
 
+/// An AI program in tmux: starts in its folder with its task as one argument, is seen
+/// working, asking, done and ended, and stops. A stand-in draws Claude Code's screens.
+#[tokio::test]
+async fn ai_sessions_start_report_and_stop() {
+    use orbital_core::aisessions::AiState;
+    let Some(e) = env() else { return };
+    let Some(key) = e.key.clone() else { return };
+    let engine = engine();
+    let p = engine.create_profile(profile(&e, AuthMethod::Key, Some(key))).unwrap();
+    let a = connect(&engine, &p.id, None).await;
+    let run = |c: String| {
+        let (engine, id) = (&engine, a.id.clone());
+        async move { engine.run_command(&id, &c, false).await.unwrap().stdout }
+    };
+    if run("command -v tmux || true".into()).await.trim().is_empty() {
+        return;
+    }
+    // Only a stand-in of ours is ever replaced or removed.
+    let bin = "$HOME/.local/bin/claude";
+    if run(format!("[ -e {bin} ] && ! grep -q orbital-it {bin} && echo real")).await.contains("real") {
+        return;
+    }
+    let dir = format!("/tmp/orbital it {}", std::process::id());
+    let fake = r#"#!/bin/sh
+# orbital-it
+printf '%s\n' "$#" "$@" > args; pwd > where
+printf '\033]2;* Fixing it\007'
+i=0; while [ ! -e ask ]; do i=$((i+1)); printf '\rWorking %s (esc to interrupt)' $i; sleep 0.3; done
+clear; printf 'Do you want to proceed?\n\342\235\257 1. Yes\n  2. No\n'
+while [ ! -e done ]; do sleep 0.3; done
+clear; printf 'All done.\n> '
+while [ ! -e quit ]; do sleep 0.3; done
+echo bye"#;
+    let q = orbital_core::shell::quote;
+    run(format!("mkdir -p ~/.local/bin {d}/.git && printf '%s' {} > {bin} && chmod +x {bin}", q(fake), d = q(&dir))).await;
+
+    let setup = engine.ai_setup(&a.id).await.unwrap();
+    assert!(setup.tmux && setup.programs.iter().any(|p| p.id == "claude" && p.installed), "{setup:?}");
+    assert!(engine.start_ai_session(&a.id, "claude", "/no/such/folder", "").await.is_err());
+    assert!(engine.start_ai_session(&a.id, "antigravity", &dir, "").await.is_err(), "not installed");
+
+    let task = "--help 'quoted' $(touch /tmp/orbital-it-bad) \"x\"\nsecond line";
+    let s = engine.start_ai_session(&a.id, "claude", &dir, task).await.unwrap();
+    assert!(s.ours && s.program == "claude" && s.folder == dir, "{s:?}");
+    let until = |want: AiState| {
+        let (engine, id, pane) = (&engine, a.id.clone(), s.pane.clone());
+        async move {
+            let mut last = None;
+            for _ in 0..30 {
+                last = engine.ai_sessions(&id).await.unwrap().into_iter().find(|x| x.pane == pane);
+                if last.as_ref().is_some_and(|x| x.state == want) {
+                    return last.unwrap();
+                }
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+            panic!("never {want:?}: {last:?}");
+        }
+    };
+    let w = until(AiState::Working).await;
+    for _ in 0..20 {
+        if run(format!("cat {}/where 2>/dev/null || true", q(&dir))).await.trim() == dir {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    assert_eq!(run(format!("cat {}/args", q(&dir))).await, format!("2\n--\n{task}\n"));
+    assert!(run("ls /tmp/orbital-it-bad 2>/dev/null || true".into()).await.is_empty());
+    assert!(w.screen.iter().any(|l| l.contains("Working")), "{w:?}");
+    let touch = |f: &'static str| run(format!("touch {}/{f}", q(&dir)));
+    touch("ask").await;
+    assert_eq!(until(AiState::Waiting).await.title.as_deref(), Some("Fixing it"));
+    touch("done").await;
+    until(AiState::Ready).await;
+    touch("quit").await;
+    let over = until(AiState::Ended).await;
+    assert!(over.screen.iter().any(|l| l.contains("bye")), "what it printed last stays: {over:?}");
+
+    // A pane number that belongs to another session now is left alone.
+    let still = engine.stop_ai_session(&a.id, &s.pane, "orbital-ai-claude-other").await.unwrap();
+    assert!(still.iter().any(|x| x.pane == s.pane));
+    let left = engine.stop_ai_session(&a.id, &s.pane, &s.session).await.unwrap();
+    assert!(left.iter().all(|x| x.pane != s.pane), "{left:?}");
+    let log = serde_json::to_string(&engine.audit_query(&AuditFilter::default()).unwrap()).unwrap();
+    assert!(log.contains("ai_session.start") && !log.contains("second line"), "the task stays out of the log");
+    run(format!("rm -rf {} {bin}", q(&dir))).await;
+}
+
 /// Windows of one tmux session, each in its own terminal: they show different windows at
 /// once, closing a tab keeps its window, and a window that closes ends its tab.
 #[tokio::test]
@@ -6373,6 +6460,88 @@ async fn certificate_is_connected_extended_and_its_renewal_repaired() {
          rm -rf {hook} /srv/orbital-acme {le}/accounts/127.0.0.1:14999 {le}/live/{n} {le}/archive/{n} {le}/renewal/{n}.conf /etc/nginx/sites-enabled/{n} /etc/nginx/sites-available/{n}; nginx -t -q && systemctl reload nginx"
     ))
     .await;
+}
+
+/// A server with Podman and no Docker (scripts/it-docker.sh podman). Opt in with
+/// ORBITAL_IT_PODMAN_PORT, its sshd's port; the user and password are the usual ones.
+#[tokio::test]
+async fn podman_works_as_docker_after_its_docker_command_is_added() {
+    use orbital_core::docker::ContainerAction;
+    let Some(mut e) = env() else { return };
+    let Some(port) = std::env::var("ORBITAL_IT_PODMAN_PORT").ok().and_then(|p| p.parse().ok()) else {
+        eprintln!("skipped: set ORBITAL_IT_PODMAN_PORT");
+        return;
+    };
+    e.port = port;
+    let engine = engine();
+    let s = sudo_session(&engine, &e).await;
+    let sid = s.id.as_str();
+    let _ = engine.run_command(sid, "dnf remove -y -q podman-docker; rm -f /etc/containers/nodocker", true).await;
+    let made = engine
+        .run_command(
+            sid,
+            "su - orbital -c 'podman rm -af' >/dev/null 2>&1; podman rm -af >/dev/null; \
+             podman run -d --name web --label com.docker.compose.project=shop -p 8080:80 docker.io/library/nginx:alpine && \
+             podman create --name idle docker.io/library/nginx:alpine",
+            true,
+        )
+        .await
+        .unwrap();
+    assert!(made.ok(), "{made:?}");
+    assert!(engine.docker_version(sid).await.unwrap().is_none());
+    let tools = engine.detect_tools(sid).await.unwrap();
+    assert!(tools.iter().any(|t| t.id == "podman") && !tools.iter().any(|t| t.id == "docker"));
+
+    engine.install_software(sid, "podman", false).await.unwrap();
+    assert!(engine.docker_version(sid).await.unwrap().is_some());
+    let tools = engine.detect_tools(sid).await.unwrap();
+    let t = tools.iter().find(|t| t.id == "docker").unwrap();
+    assert!(t.running && t.name == "Podman" && !tools.iter().any(|t| t.id == "podman"));
+    assert!(tools.iter().any(|t| t.id == "nginx" && !t.containers.is_empty()) || tools.iter().all(|t| t.id != "nginx"));
+
+    // Root's containers, seen by a login user who has none of their own.
+    let list = engine.list_containers(sid).await.unwrap();
+    let web = list.iter().find(|c| c.names == "web").unwrap();
+    assert!(web.state == "running" && web.ports.contains("8080->80") && web.compose_project.as_deref() == Some("shop"), "{web:?}");
+    let idle = list.iter().find(|c| c.names == "idle").unwrap();
+    assert!(idle.compose_project.is_none() && idle.state != "running", "{idle:?}");
+    assert!(engine.container_stats(sid).await.unwrap().iter().any(|c| c.name == "web" && c.mem_usage.contains('/')));
+    assert!(engine.container_action(sid, "web", ContainerAction::Restart).await.unwrap().ok());
+    assert!(!engine.container_logs(sid, "web", 20, None, None).await.unwrap().is_empty());
+    let st = engine.docker_storage(sid).await.unwrap();
+    let img = st.images.iter().find(|i| i.reference.as_deref().is_some_and(|r| r.contains("nginx"))).unwrap();
+    assert!(img.used_by.contains(&"web".to_string()) && img.running, "{img:?}");
+    assert!(st.error.is_none() && st.networks.iter().any(|n| n.name == "podman"), "{st:?}");
+    assert!(engine.docker_audit(sid).await.unwrap().checked >= 1);
+
+    // Compose is said to be missing rather than installed over Podman.
+    let p = engine.docker_plugins(sid).await.unwrap();
+    assert!(p.docker && p.source == "podman", "{p:?}");
+    assert!(engine.install_docker_plugins(sid).await.unwrap_err().to_string().contains("Podman"));
+
+    // The login user's own containers, once root has none.
+    let own = engine.run_command(sid, "podman rm -af >/dev/null; su - orbital -c 'podman create --name mine docker.io/library/alpine true'", true).await.unwrap();
+    assert!(own.ok(), "{own:?}");
+    engine.docker_version(sid).await.unwrap();
+    let list = engine.list_containers(sid).await.unwrap();
+    assert_eq!(list.iter().map(|c| c.names.as_str()).collect::<Vec<_>>(), ["mine"]);
+    assert!(engine.docker_storage(sid).await.unwrap().images.iter().any(|i| i.used_by == ["mine"]));
+    let _ = engine.container_action(sid, "mine", ContainerAction::ForceRemove).await;
+}
+
+/// Nothing is changed where the real Docker is; and a server that isn't Proxmox says so.
+#[tokio::test]
+async fn podman_is_not_installed_over_docker() {
+    let Some(e) = env() else { return };
+    let engine = engine();
+    let s = sudo_session(&engine, &e).await;
+    let before = engine.docker_version(&s.id).await.unwrap();
+    if before.is_some() {
+        let r = engine.install_software(&s.id, "podman", false).await;
+        assert!(r.is_err_and(|e| e.to_string().contains("Docker is installed here")));
+        assert_eq!(engine.docker_version(&s.id).await.unwrap(), before);
+    }
+    assert!(engine.proxmox_guests(&s.id).await.unwrap().is_none());
 }
 
 /// firewalld on a real Rocky Linux (scripts/it-docker.sh rocky). Opt in with

@@ -16,7 +16,7 @@ export const TOOL_AREA: Record<string, Area> = {
   backups: "data", caches: "data",
   secaudit: "security", sshkeys: "security", users: "security", sudo: "security",
   whydown: "monitor", statuspage: "web", compare: "monitor", confighistory: "system", system: "system", updates: "system", packages: "system", kernel: "system", cleanup: "system",
-  notes: "more", agent: "more",
+  notes: "more", agent: "more", aisessions: "more",
 };
 
 /** Software found on a server: its detected category ("Web server", "Database", …) mapped to an area. */

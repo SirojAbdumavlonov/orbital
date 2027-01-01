@@ -3,6 +3,20 @@
 What each release was checked with, and what was not verified at the time.
 Old entries are records, not the current state.
 
+## Status (more apps, Find my servers, Podman, remote desktop; unreleased, 2027-01-02)
+- Apps: FreshRSS, Actual Budget, Stirling PDF, Jellyfin, Paperless-ngx and Immich were started from their catalogue files in Docker and their pages answered. Pi-hole and AdGuard Home are left out on purpose: they need port 53 open to everyone, which makes a rented server an open resolver.
+- Podman: live test `podman_works_as_docker_after_its_docker_command_is_added` on Rocky Linux 9 (`it-docker.sh podman`, Podman 5.8), root's containers and the login user's own; the formats also on Podman 3.4 (Ubuntu 22.04) and 4.9 (24.04). Podman 3.4 lists no networks.
+- **Not yet verified**: Open WebUI with Ollama started (too little disk here; Compose accepts the file), Tailscale on a real network, a real Proxmox server (parsers are tested with output in the documented form), opening a real VNC or RDP desktop, a Podman container's terminal by hand.
+
+## Status (AI sessions; unreleased, 2027-01-01)
+- Live test `ai_sessions_start_report_and_stop` on Ubuntu 24.04 with a stand-in program: start, a task with quotes and `$()` passed as one argument, working, waiting, ready, ended, stop, the task not in the log.
+- The real Claude Code 2.1, Codex 0.180, OpenCode and Antigravity CLI, installed there with the commands Orbital offers: all found, started and read correctly on their first screens. Claude Code's first menu has no numbers, so a menu's key help counts as a question too. OpenCode was also seen working and finishing an answer.
+- **Not yet verified**: permission questions and long tasks of a signed-in Claude Code, Codex or Antigravity CLI; the tab in the real app; servers with tmux older than 3.4.
+
+## Status (hiding servers in the sidebar; unreleased, 2027-01-01)
+- Checked in the demo: hiding a group and a server, Undo, a connected server staying until it disconnects, Show hidden, showing again, a reload, the narrow sidebar, both looks, light and dark, Russian. 620 vitest tests.
+- Also merged: rusqlite 0.44, png 0.18 and the website publishing steps (configure-pages 6, upload-pages-artifact 5, deploy-pages 5). **Not yet verified**: those steps, which run only when Demo site is started by hand.
+
 ## Status (library updates; 3.20.0, 2027-01-01)
 - Moved together, because one at a time they refuse each other: React 19, Vite 8 with plugin-react 6 and Vitest 4, xterm.js 6 with its add-ons, Monaco 0.58, the Tauri crates and their npm halves, suppaftp 13, rustls 0.23.49 and the other minor Rust updates.
 - xterm.js 6 no longer turns Alt+arrow into word jumps (`altArrow` in `lib/termClipboard.ts` does it now, tested) and draws its own scrollbar (styled in `styles.css`). Vitest stays at 4: version 5 refuses Node 25.

@@ -104,8 +104,14 @@ pub enum ImageAction {
 
 pub const SCRIPT: &str = r#"export LC_ALL=C
 command -v docker >/dev/null 2>&1 || { echo @@nodocker; exit 0; }
+# Podman's {{json .}} isn't Docker's, and its networks have no scope.
+img='{{json .}}'; net='{{.ID}}|{{.Name}}|{{.Driver}}|{{.Scope}}|{{.Label "com.docker.compose.project"}}'
+case "$(docker --version 2>/dev/null)" in podman*)
+  img='{"ID":{{json .ID}},"Repository":{{json .Repository}},"Tag":{{json .Tag}},"Size":{{json .Size}},"CreatedSince":{{json .CreatedSince}}}'
+  net='{{.ID}}|{{.Name}}|{{.Driver}}|local|';;
+esac
 echo @@images
-docker image ls -a --no-trunc --format '{{json .}}' 2>&1
+docker image ls -a --no-trunc --format "$img" 2>&1
 echo @@uses
 ids=$(docker ps -aq --no-trunc 2>/dev/null)
 [ -n "$ids" ] && docker inspect --format '{{.Image}}|{{.Name}}|{{.State.Running}}|{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}},{{end}}{{end}}|{{range $k, $v := .NetworkSettings.Networks}}{{$k}},{{end}}' $ids 2>/dev/null
@@ -117,7 +123,8 @@ docker volume ls -q 2>/dev/null | while read -r v; do
   echo "$line|$kb"
 done
 echo @@networks
-docker network ls --no-trunc --format '{{.ID}}|{{.Name}}|{{.Driver}}|{{.Scope}}|{{.Label "com.docker.compose.project"}}' 2>/dev/null
+docker network ls --no-trunc --format "$net" 2>/dev/null
+echo
 echo @@df
 docker system df --format '{{.Type}}|{{.Size}}' 2>/dev/null
 echo @@end
@@ -181,7 +188,8 @@ pub fn parse(out: &str) -> Storage {
             continue;
         }
         let name = f[1].trim_start_matches('/').to_string();
-        let e = img_users.entry(f[0].to_string()).or_default();
+        // Podman writes this id without the prefix it uses in the list of images.
+        let e = img_users.entry(f[0].trim_start_matches("sha256:").to_string()).or_default();
         e.0.push(name.clone());
         e.1 |= f[2] == "true";
         for v in f[3].split(',').filter(|v| !v.is_empty()) {
@@ -198,7 +206,7 @@ pub fn parse(out: &str) -> Storage {
             continue;
         };
         let reference = (i.repository != "<none>" && i.tag != "<none>").then(|| format!("{}:{}", i.repository, i.tag));
-        let (used_by, running) = img_users.get(&i.id).cloned().unwrap_or_default();
+        let (used_by, running) = img_users.get(i.id.trim_start_matches("sha256:")).cloned().unwrap_or_default();
         // The same image under two tags is listed twice; keep both, they share bytes.
         st.images.push(Image {
             id: i.id,
@@ -432,6 +440,13 @@ Build Cache|512.5MB
 @@end
 "#
         )
+    }
+
+    #[test]
+    fn podman_images_in_use_are_not_offered_as_unused() {
+        let st = parse("@@images\n{\"ID\":\"sha256:aa\",\"Repository\":\"docker.io/library/nginx\",\"Tag\":\"alpine\",\"Size\":\"69.8 MB\",\"CreatedSince\":\"3 weeks ago\"}\n@@uses\naa|web|true||podman,\n@@networks\nbb|podman|\n@@df\n@@end\n");
+        assert_eq!((st.images[0].used_by.as_slice(), st.images[0].running, st.unused_bytes()), (&["web".to_string()][..], true, 0));
+        assert_eq!(st.images[0].size, 69_800_000);
     }
 
     #[test]

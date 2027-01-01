@@ -224,6 +224,8 @@ pub struct SshSession {
     pub(crate) forward_agent: bool,
     /// See [`SshSession::terminal_limit`].
     pub(crate) terminal_limit: tokio::sync::OnceCell<usize>,
+    /// See [`SshSession::container_runtime`].
+    pub(crate) runtime: std::sync::Mutex<Option<crate::docker::Runtime>>,
     /// The server's own address, when this computer is connected straight to it.
     pub(crate) peer: Option<std::net::IpAddr>,
 }
@@ -292,6 +294,7 @@ impl SshSession {
                 connected_at: chrono::Utc::now(),
                 forward_agent,
                 terminal_limit: Default::default(),
+                runtime: Default::default(),
             }),
             Err(e) => {
                 // Don't leave half a route connected.

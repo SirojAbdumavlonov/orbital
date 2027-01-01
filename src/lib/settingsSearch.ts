@@ -66,6 +66,7 @@ export const SETTINGS: SettingEntry[] = [
   { section: "Terminal", title: "Ask before closing with open terminals", words: "quit close window confirm warn lose" },
   { section: "Terminal", title: "Ask before closing a tab", words: "close tab confirm warn terminal tool" },
   { section: "Terminal", title: "Open terminals in tmux", words: "keep running session reconnect" },
+  { section: "Terminal", title: "Say when an AI session needs you", words: "claude codex opencode agent notification alert finished waiting question answer notify" },
   { section: "Terminal", title: "Say when a long command finishes", words: "notification alert done exit build long running notify" },
   { section: "Terminal", title: "Show typing at once", words: "lag latency slow echo ping" },
   { section: "Terminal", title: "Copy from the server", words: "osc 52 clipboard tmux vim yank" },

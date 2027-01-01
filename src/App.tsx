@@ -12,6 +12,7 @@ import { CommandMenu } from "./components/CommandMenu";
 import { FolderPanel } from "./components/FolderPanel";
 import { Prompts } from "./components/Prompts";
 import { ProfileDialog } from "./components/ProfileDialog";
+import { FindServersDialog } from "./components/FindServersDialog";
 import { SshImportDialog } from "./components/SshImportDialog";
 import { ServerHeader, tabName, useMetricsPoller } from "./components/ServerHeader";
 import { NavButtons, Sidebar } from "./components/Sidebar";
@@ -48,6 +49,7 @@ import { AgentApproval } from "./components/AgentApproval";
 import { Tooltips } from "./components/Tooltips";
 import { DemoBanner } from "./components/DemoBanner";
 import { WatcherNotice } from "./components/WatcherNotice";
+import { useAiSessionWatch } from "./lib/aiSessions";
 import { useWatcherUpdateJobs } from "./lib/watcherUpdates";
 import { isDemoSite } from "./lib/platform";
 import { useGlide } from "./lib/glide";
@@ -86,10 +88,12 @@ const DatabaseView = lazyView(() => import("./views/DatabaseView").then((m) => m
 const DeployView = lazyView(() => import("./views/DeployView").then((m) => m.DeployView));
 const CompareServersView = lazyView(() => import("./views/CompareServersView").then((m) => m.CompareServersView));
 const WhyDownView = lazyView(() => import("./views/WhyDownView").then((m) => m.WhyDownView));
+const AiSessionsView = lazyView(() => import("./views/AiSessionsView").then((m) => m.AiSessionsView));
 const StatusPageView = lazyView(() => import("./views/StatusPageView").then((m) => m.StatusPageView));
 const ConfigHistoryView = lazyView(() => import("./views/ConfigHistoryView").then((m) => m.ConfigHistoryView));
 const DisksView = lazyView(() => import("./views/DisksView").then((m) => m.DisksView));
 const DockerView = lazyView(() => import("./views/DockerView").then((m) => m.DockerView));
+const PodmanView = lazyView(() => import("./views/PodmanView").then((m) => m.PodmanView));
 const DomainsView = lazyView(() => import("./views/DomainsView").then((m) => m.DomainsView));
 const Fail2banView = lazyView(() => import("./views/Fail2banView").then((m) => m.Fail2banView));
 const AskAiDialog = lazyView(() => import("./components/AskAiDialog").then((m) => m.AskAiDialog), null);
@@ -155,6 +159,7 @@ const TOOL_VIEWS: Record<string, (p: { s: SessionState }) => JSX.Element> = {
   agent: AgentView,
   alerts: ServerAlertsView,
   docker: DockerView,
+  podman: PodmanView,
   nginx: NginxView,
   ufw: FirewallView,
   firewalld: FirewalldView,
@@ -182,6 +187,7 @@ const TOOL_VIEWS: Record<string, (p: { s: SessionState }) => JSX.Element> = {
   compare: CompareServersView,
   whydown: WhyDownView,
   statuspage: StatusPageView,
+  aisessions: AiSessionsView,
   packages: PackagesView,
   cron: CronView,
   deploy: DeployView,
@@ -324,6 +330,7 @@ function MainWindowJobs() {
   useWatchSync();
   useWatcherUpdateJobs();
   useDomainWatch();
+  useAiSessionWatch();
   const profilesLoaded = useStore((x) => x.profilesLoaded);
   useSessionRestore(profilesLoaded);
   return null;
@@ -452,6 +459,7 @@ export default function App() {
       <CrashGuard name="Search on page" layer><FindBar /></CrashGuard>
       <CrashGuard name="Swipe arrow" layer><SwipeChip /></CrashGuard>
       <CrashGuard name="Server settings" layer onDismiss={() => setEditing(null)}><ProfileDialog /></CrashGuard>
+      <CrashGuard name="Find my servers" layer><FindServersDialog /></CrashGuard>
       <CrashGuard name="SSH config import" layer><SshImportDialog /></CrashGuard>
       <CrashGuard name="Sign-in questions" layer><Prompts /></CrashGuard>
       <CrashGuard name="Reconnect question" layer><ReconnectPrompt /></CrashGuard>

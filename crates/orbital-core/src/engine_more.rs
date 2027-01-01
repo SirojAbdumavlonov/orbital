@@ -99,7 +99,7 @@ impl Engine {
 
     pub async fn docker_storage(&self, sid: &str) -> Result<Storage> {
         let s = self.session(sid).await?;
-        let (o, _) = s.exec_inspect(images::SCRIPT).await?;
+        let o = s.docker_inspect(images::SCRIPT).await?;
         Ok(images::parse(&o.stdout))
     }
 

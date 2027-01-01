@@ -4794,6 +4794,41 @@ impl Engine {
         .await
     }
 
+    /// Devices in this computer's Tailscale network. Read-only.
+    pub async fn tailnet_servers(&self) -> Result<crate::findservers::Tailnet> {
+        crate::findservers::tailnet().await
+    }
+
+    /// Guests of a connected Proxmox server; None when it isn't one. Read-only.
+    pub async fn proxmox_guests(&self, sid: &str) -> Result<Option<Vec<crate::findservers::FoundServer>>> {
+        self.session(sid).await?.proxmox_guests().await
+    }
+
+    /// The AI coding programs on the server, and folders to start them in. Read-only.
+    pub async fn ai_setup(&self, sid: &str) -> Result<crate::aisessions::AiSetup> {
+        self.session(sid).await?.ai_setup().await
+    }
+
+    /// AI coding programs running in the login user's tmux. Read-only.
+    pub async fn ai_sessions(&self, sid: &str) -> Result<Vec<crate::aisessions::AiSession>> {
+        self.session(sid).await?.ai_sessions().await
+    }
+
+    /// Start an AI coding program in tmux. The task isn't recorded: it may hold anything.
+    pub async fn start_ai_session(&self, sid: &str, program: &str, folder: &str, task: &str) -> Result<crate::aisessions::AiSession> {
+        let s = self.session(sid).await?;
+        let what = crate::aisessions::describe(program, folder);
+        let run = s.start_ai_session(program, folder, task);
+        self.audited(&s, Category::Terminal, "ai_session.start", Some(&what), None, run).await
+    }
+
+    /// Stop one, by its tmux pane. Returns those still running.
+    pub async fn stop_ai_session(&self, sid: &str, pane: &str, session: &str) -> Result<Vec<crate::aisessions::AiSession>> {
+        let s = self.session(sid).await?;
+        let run = s.stop_ai_session(pane, session);
+        self.audited(&s, Category::Terminal, "ai_session.stop", Some(session), None, run).await
+    }
+
     pub(crate) async fn terminal_session(&self, tid: &str) -> Result<String> {
         self.terminals
             .lock()

@@ -307,6 +307,225 @@ volumes:
             "Sign in with a database user. Databases on this server are at host.docker.internal; keep it private (no New website).",
         memory_mb: 30,
     },
+    AppSpec {
+        id: "immich",
+        name: "Immich",
+        category: "Photos",
+        hint: "Your own Google Photos: phone backup, albums, search by face and by what is in the picture",
+        port: 2283,
+        compose: "services:
+  immich:
+    image: ghcr.io/immich-app/immich-server:release
+    restart: unless-stopped
+    depends_on:
+      - redis
+      - database
+    environment:
+      DB_HOSTNAME: database
+      DB_USERNAME: postgres
+      DB_DATABASE_NAME: immich
+      DB_PASSWORD: ${DB_PASSWORD}
+      REDIS_HOSTNAME: redis
+      IMMICH_MACHINE_LEARNING_URL: http://machine-learning:3003
+    ports:
+      - \"127.0.0.1:@PORT@:2283\"
+    volumes:
+      - photos:/data
+  machine-learning:
+    image: ghcr.io/immich-app/immich-machine-learning:release
+    restart: unless-stopped
+    volumes:
+      - models:/cache
+  redis:
+    image: valkey/valkey:9
+    restart: unless-stopped
+  database:
+    image: ghcr.io/immich-app/postgres:19-vectorchord1.5.0
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: immich
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_INITDB_ARGS: --data-checksums
+    shm_size: 128mb
+    volumes:
+      - db:/var/lib/postgresql/data
+volumes:
+  photos:
+  models:
+  db:
+",
+        secrets: &["DB_PASSWORD"],
+        shown: &[],
+        first_steps: "Create the admin account. The phone app needs an address it can reach: publish it with New website.",
+        memory_mb: 4096,
+    },
+    AppSpec {
+        id: "jellyfin",
+        name: "Jellyfin",
+        category: "Media",
+        hint: "Films, series and music from your server on your TV, phone and browser",
+        port: 8096,
+        compose: "services:
+  jellyfin:
+    image: jellyfin/jellyfin:latest
+    restart: unless-stopped
+    ports:
+      - \"127.0.0.1:@PORT@:8096\"
+    volumes:
+      - config:/config
+      - cache:/cache
+      - /srv/media:/media:ro
+volumes:
+  config:
+  cache:
+",
+        secrets: &[],
+        shown: &[],
+        first_steps: "Put your files in /srv/media on the server, then add /media as a library during setup.",
+        memory_mb: 512,
+    },
+    AppSpec {
+        id: "paperless",
+        name: "Paperless-ngx",
+        category: "Documents",
+        hint: "Scans and PDFs made searchable, tagged and sorted by themselves",
+        port: 8010,
+        compose: "services:
+  paperless:
+    image: ghcr.io/paperless-ngx/paperless-ngx:latest
+    restart: unless-stopped
+    depends_on:
+      - broker
+    environment:
+      PAPERLESS_REDIS: redis://broker:6379
+      PAPERLESS_DBENGINE: sqlite
+      PAPERLESS_SECRET_KEY: ${SECRET_KEY}
+      PAPERLESS_ADMIN_USER: admin
+      PAPERLESS_ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+    ports:
+      - \"127.0.0.1:@PORT@:8000\"
+    volumes:
+      - data:/usr/src/paperless/data
+      - media:/usr/src/paperless/media
+  broker:
+    image: valkey/valkey:9-alpine
+    restart: unless-stopped
+    volumes:
+      - broker:/data
+volumes:
+  data:
+  media:
+  broker:
+",
+        secrets: &["SECRET_KEY", "ADMIN_PASSWORD"],
+        shown: &[("Password for admin", "ADMIN_PASSWORD")],
+        first_steps: "Sign in as admin. For a domain, set PAPERLESS_URL to its https address in the compose file, or signing in is refused.",
+        memory_mb: 1024,
+    },
+    AppSpec {
+        id: "open-webui",
+        name: "Open WebUI",
+        category: "AI",
+        hint: "Private AI chat with models that run on this server (Ollama): no API key, nothing leaves it",
+        port: 3005,
+        compose: "services:
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:main
+    restart: unless-stopped
+    depends_on:
+      - ollama
+    environment:
+      OLLAMA_BASE_URL: http://ollama:11434
+      WEBUI_SECRET_KEY: ${SECRET_KEY}
+    ports:
+      - \"127.0.0.1:@PORT@:8080\"
+    volumes:
+      - data:/app/backend/data
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    volumes:
+      - models:/root/.ollama
+volumes:
+  data:
+  models:
+",
+        secrets: &["SECRET_KEY"],
+        shown: &[],
+        first_steps: "Create the admin account, then download a model in Admin settings, Models. Without a graphics card choose a small one; it answers slowly.",
+        memory_mb: 4096,
+    },
+    AppSpec {
+        id: "freshrss",
+        name: "FreshRSS",
+        category: "Reading",
+        hint: "News and blogs from all your feeds in one place, without an algorithm",
+        port: 8085,
+        compose: "services:
+  freshrss:
+    image: freshrss/freshrss:latest
+    restart: unless-stopped
+    environment:
+      CRON_MIN: \"3,33\"
+    ports:
+      - \"127.0.0.1:@PORT@:80\"
+    volumes:
+      - data:/var/www/FreshRSS/data
+      - extensions:/var/www/FreshRSS/extensions
+volumes:
+  data:
+  extensions:
+",
+        secrets: &[],
+        shown: &[],
+        first_steps: "Keep SQLite on the setup page and create your account there.",
+        memory_mb: 100,
+    },
+    AppSpec {
+        id: "stirling-pdf",
+        name: "Stirling PDF",
+        category: "Documents",
+        hint: "Merge, split, sign, convert and compress PDFs on your own server",
+        port: 8086,
+        compose: "services:
+  stirling-pdf:
+    image: stirlingtools/stirling-pdf:latest
+    restart: unless-stopped
+    ports:
+      - \"127.0.0.1:@PORT@:8080\"
+    volumes:
+      - config:/configs
+volumes:
+  config:
+",
+        secrets: &[],
+        shown: &[],
+        first_steps: "Sign in as admin with the password stirling; it asks for a new one at once.",
+        memory_mb: 1024,
+    },
+    AppSpec {
+        id: "actual",
+        name: "Actual Budget",
+        category: "Finance",
+        hint: "Personal budget with envelopes, kept on your own server",
+        port: 5006,
+        compose: "services:
+  actual:
+    image: actualbudget/actual-server:latest
+    restart: unless-stopped
+    ports:
+      - \"127.0.0.1:@PORT@:5006\"
+    volumes:
+      - data:/data
+volumes:
+  data:
+",
+        secrets: &[],
+        shown: &[],
+        first_steps: "Choose a password on the first page. It works on localhost (port forwarding) or over HTTPS, not over plain HTTP.",
+        memory_mb: 150,
+    },
 ];
 
 pub fn find(id: &str) -> Result<&'static AppSpec> {

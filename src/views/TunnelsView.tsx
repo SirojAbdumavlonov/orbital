@@ -1,13 +1,18 @@
-import { ArrowRight, Bookmark, Cable, Copy, Globe, Play, Plug, ShieldCheck, Square, Trash2, X } from "lucide-react";
+import { ArrowRight, Bookmark, Cable, Copy, ExternalLink, Globe, Play, Plug, ShieldCheck, Square, Trash2, X } from "lucide-react";
 import { Rows } from "../components/ui";
 import { useEffect, useMemo, useState } from "react";
 import { api, asApiError, ListeningPort, TunnelInfo } from "../lib/api";
 import { bytes } from "../lib/format";
+import { openLocalPort } from "../lib/links";
 import { loadSaved, routeText, runningFor, SavedTunnel, stateOf, storeSaved, tunnelProblem } from "../lib/savedTunnels";
 import { SessionState, useStore } from "../store";
 
 /** Well-known ports, so suggestions can say what they are and how to use them. */
-export const KNOWN_PORTS: Record<number, { name: string; hint: string; web?: boolean }> = {
+export const KNOWN_PORTS: Record<number, { name: string; hint: string; web?: boolean; desktop?: "vnc" | "rdp" }> = {
+  3389: { name: "Remote desktop (RDP)", hint: "Connect Windows App, mstsc or Remmina to", desktop: "rdp" },
+  5900: { name: "Remote desktop (VNC)", hint: "Connect Screen Sharing or a VNC viewer to", desktop: "vnc" },
+  5901: { name: "Remote desktop (VNC)", hint: "Connect Screen Sharing or a VNC viewer to", desktop: "vnc" },
+  5902: { name: "Remote desktop (VNC)", hint: "Connect Screen Sharing or a VNC viewer to", desktop: "vnc" },
   5432: { name: "PostgreSQL", hint: "Connect TablePlus, DBeaver or psql to" },
   3306: { name: "MySQL", hint: "Connect TablePlus, Sequel Ace or mysql to" },
   6379: { name: "Redis", hint: "Connect RedisInsight or redis-cli to" },
@@ -23,6 +28,17 @@ export const KNOWN_PORTS: Record<number, { name: string; hint: string; web?: boo
 };
 
 const address = (t: TunnelInfo) => t.socks ? `127.0.0.1:${t.localPort}` : (KNOWN_PORTS[t.remotePort]?.web ? `http://localhost:${t.localPort}` : `127.0.0.1:${t.localPort}`);
+
+/** Opens what a tunnel leads to: a web page in the browser, a desktop in this computer's viewer. */
+async function openTunnelled(t: TunnelInfo) {
+  const desktop = KNOWN_PORTS[t.remotePort]?.desktop;
+  if (!desktop) return openLocalPort(t.localPort);
+  try {
+    await api.openDesktop(t.localPort, desktop === "rdp");
+  } catch (e) {
+    useStore.getState().toast({ kind: "error", title: "Couldn't open the desktop", body: asApiError(e).message });
+  }
+}
 
 function copy(text: string) {
   navigator.clipboard?.writeText(text).catch(() => {});
@@ -232,6 +248,7 @@ export function TunnelsView({ s }: { s: SessionState }) {
                   <td className="num">{t.openConnections} open <span className="faint">/ {t.totalConnections}</span></td>
                   <td className="num muted">{bytes(t.bytes)}</td>
                   <td className="nowrap" style={{ textAlign: "right" }}>
+                    {!t.socks && (KNOWN_PORTS[t.remotePort]?.web || KNOWN_PORTS[t.remotePort]?.desktop) && <button className="btn" onClick={() => void openTunnelled(t)}><ExternalLink size={13} /> Open</button>}
                     <button className="icon-btn" aria-label="Copy address" title="Copy address" onClick={() => { copy(address(t)); toast({ kind: "info", title: `Copied ${address(t)}` }); }}><Copy size={13} /></button>
                     <button className="icon-btn" aria-label="Close tunnel" title="Close" onClick={() => close(t)}><X size={14} /></button>
                   </td>

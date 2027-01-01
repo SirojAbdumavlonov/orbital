@@ -381,6 +381,9 @@ export function SettingsView() {
               ))}
             </div>
           </Row>
+          <Row title="Say when an AI session needs you" hint="A message when Claude Code, Codex or another AI program in the AI sessions tab has finished, or is waiting for your answer, and you aren't looking at it. Works while Orbital is running and connected to that server.">
+            <input type="checkbox" className="switch" checked={st.aiSessionNotices} onChange={(e) => st.set({ aiSessionNotices: e.target.checked })} />
+          </Row>
           <Row title="Show typing at once" hint="What you type at a shell prompt appears immediately, without waiting for the server, so a distant server feels like a local one. The server's own echo then confirms it; if it differs, the server's version replaces it. Not used for passwords (they aren't echoed), in full-screen programs like vim or htop, or for keys other than plain characters.">
             <input type="checkbox" className="switch" checked={st.terminalLocalEcho} onChange={(e) => st.set({ terminalLocalEcho: e.target.checked })} />
           </Row>

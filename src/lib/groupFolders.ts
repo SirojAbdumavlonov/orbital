@@ -2,6 +2,7 @@
 import { create } from "zustand";
 import { api, asApiError, type Profile, type ProfileInput } from "./api";
 import { groupPath, movedPath, parentPath } from "./groups";
+import { hiddenAfterMove, useHiddenServers } from "./hiddenServers";
 import { useStore } from "../store";
 
 const KEY = "orbital.groups";
@@ -72,6 +73,8 @@ export async function moveServers(changes: [string, string][]) {
 export async function moveGroup(from: string, to: string) {
   const { folders, set } = useGroupFolders.getState();
   set(folders.map((f) => movedPath(f, from, to)).concat(to));
+  const hidden = useHiddenServers.getState();
+  hidden.save({ groups: hiddenAfterMove(hidden.groups, from, to) });
   const inside = useStore.getState().profiles.filter((p) => movedPath(groupPath(p.groupName), from, to) !== groupPath(p.groupName));
   await regroup(inside.map((p) => [p, movedPath(groupPath(p.groupName), from, to)]));
 }
@@ -81,6 +84,8 @@ export async function deleteGroup(path: string) {
   const up = parentPath(path);
   const { folders, set } = useGroupFolders.getState();
   set(folders.filter((f) => f !== path).map((f) => movedPath(f, path, up)));
+  const hidden = useHiddenServers.getState();
+  hidden.save({ groups: hiddenAfterMove(hidden.groups, path, up, true) });
   const inside = useStore.getState().profiles.filter((p) => movedPath(groupPath(p.groupName), path, up) !== groupPath(p.groupName));
   await regroup(inside.map((p) => [p, movedPath(groupPath(p.groupName), path, up)]));
 }

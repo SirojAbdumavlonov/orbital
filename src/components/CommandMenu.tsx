@@ -4,7 +4,7 @@ import { askAbout } from "../lib/askAbout";
 import { OPEN_COMMANDS } from "../lib/commands";
 import { Command } from "cmdk";
 import { useOfferSshImport } from "../lib/sshImportable";
-import { BookOpen, Boxes, FileText, Activity, ArrowRightLeft, Cable, HeartPulse, SquareCode, ArrowLeft, ArrowRight, Download, FileInput, FolderTree, Globe, Gauge, Home, KeyRound, LifeBuoy, ListChecks, MessageSquare, Moon, Plug, Plus, RefreshCw, Server, Settings, Sparkles, SquareTerminal, Sun, Unplug, Video, Lock } from "lucide-react";
+import { BookOpen, Boxes, FileText, Activity, ArrowRightLeft, Cable, HeartPulse, SquareCode, ArrowLeft, ArrowRight, Download, FileInput, FolderTree, Globe, Gauge, Home, KeyRound, LifeBuoy, ListChecks, MessageSquare, Moon, Plug, Plus, RefreshCw, Server, Settings, Sparkles, SquareTerminal, Sun, Unplug, Video, Lock, Radar } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, asApiError } from "../lib/api";
 import { confirm } from "./ui";
@@ -14,7 +14,7 @@ import { useUpdates } from "../lib/updates";
 import { isMac, KEYS } from "../lib/platform";
 import { openSetting, SETTINGS } from "../lib/settingsSearch";
 import { goTo, Tab, useStore } from "../store";
-import { toolIcon } from "./ServerHeader";
+import { tabName, toolIcon } from "./ServerHeader";
 import { openItem, refreshIndex, SearchKind, useSearchIndex } from "../lib/searchIndex";
 
 const BASE_TABS: [Tab, string, typeof Gauge][] = [
@@ -109,7 +109,7 @@ export function CommandMenu() {
             {s.toolTabs.map((id) => {
               const t = s.tools?.find((x) => x.id === id);
               const Icon = toolIcon(t);
-              return <Command.Item key={id} value={`tab ${t?.name ?? id}`} onSelect={run(() => go(`tool:${id}`))}><Icon size={14} /> {t?.name ?? ({ checkup: "Checkup", updates: "Updates", agent: "Telegram bot", setup: "Set up server", timeline: "Timeline", cleanup: "Disk cleanup", ports: "Open ports", users: "Users", docker: "Docker", deploy: "Deploy", logs: "Logs", tunnels: "Port forwarding", sshkeys: "SSH keys", secaudit: "Security audit", kernel: "Kernel tuning", processes: "Processes", disks: "Disks", packages: "Packages" } as Record<string, string>)[id] ?? id}</Command.Item>;
+              return <Command.Item key={id} value={`tab ${tabName(id, t)}`} onSelect={run(() => go(`tool:${id}`))}><Icon size={14} /> {tabName(id, t)}</Command.Item>;
             })}
             {(s.tools ?? []).filter((t) => !s.toolTabs.includes(t.id)).map((t) => {
               const Icon = toolIcon(t);
@@ -120,6 +120,9 @@ export function CommandMenu() {
             )}
             {s.info.protocol === "sftp" && (
               <Command.Item value="ask ai question claude codex gemini agent help why" onSelect={run(() => askAbout(s.info.id, null))}><Sparkles size={14} /> Ask AI about this server…</Command.Item>
+            )}
+            {s.info.protocol === "sftp" && (
+              <Command.Item value="ai sessions claude code codex opencode agent start tmux" onSelect={run(() => { st.setActive(s.info.id); st.openTool(s.info.id, "aisessions"); })}><Sparkles size={14} /> AI sessions on this server…</Command.Item>
             )}
             {s.info.protocol === "sftp" && (
               <Command.Item value="port forwarding forward tunnel localhost container" onSelect={run(() => { st.setActive(s.info.id); st.openTool(s.info.id, "tunnels"); })}><Cable size={14} /> Forward a port…</Command.Item>
@@ -160,6 +163,7 @@ export function CommandMenu() {
             );
           })}
           <Command.Item value="add server new" onSelect={run(() => st.setEditing("new"))}><Plus size={14} /> Add server…</Command.Item>
+          <Command.Item value="find my servers tailscale proxmox vm discover add" onSelect={run(() => st.setFindingServers(true))}><Radar size={14} /> Find my servers…</Command.Item>
           {offerImport && <Command.Item value="import ssh config hosts" onSelect={run(() => st.setImportingSsh(true))}><FileInput size={14} /> Import from ~/.ssh/config…</Command.Item>}
         </Command.Group>
         <Command.Group heading="Orbital">

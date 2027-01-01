@@ -5,11 +5,12 @@
 #   bash scripts/it-docker.sh        # start; prints the variables to export
 #   bash scripts/it-docker.sh rocky  # Rocky Linux 9 with firewalld, on port 2223
 #   bash scripts/it-docker.sh mosh   # Ubuntu with Mosh, on port 2224
+#   bash scripts/it-docker.sh podman # Rocky Linux 9 with Podman and no Docker, on port 2225
 #   bash scripts/it-docker.sh stop   # remove them all
-# The last two are for the tests that need them; start the first one too.
+# The last three are for the tests that need them; start the first one too.
 set -euo pipefail
 NAME=orbital-it
-if [ "${1:-}" = stop ]; then docker rm -f "$NAME" "$NAME-rocky" "$NAME-mosh" >/dev/null 2>&1 || true; exit 0; fi
+if [ "${1:-}" = stop ]; then docker rm -fv "$NAME" "$NAME-rocky" "$NAME-mosh" "$NAME-podman" >/dev/null 2>&1 || true; exit 0; fi
 DIR=$(cd "$(dirname "$0")" && pwd)
 KEYDIR="${KEYDIR:-${TMPDIR:-/tmp}/orbital-it-keys}"
 PASS="${ORBITAL_IT_PASS:-s3cret-Pass}"
@@ -28,6 +29,22 @@ $ACCOUNT
 systemctl enable --now sshd firewalld
 SETUP
   echo "export ORBITAL_IT_FIREWALLD_PORT=2223"
+  exit 0
+fi
+if [ "${1:-}" = podman ]; then
+  docker rm -fv "$NAME-podman" >/dev/null 2>&1 || true
+  # Podman's storage must not sit on Docker's overlay: a volume of its own, for root and for the user.
+  docker run -d --name "$NAME-podman" --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw --tmpfs /run \
+    -v /var/lib/containers -v /home -p 127.0.0.1:2225:22 rockylinux/rockylinux:9-ubi-init /sbin/init >/dev/null
+  docker exec -i "$NAME-podman" bash -s >&2 <<SETUP
+set -e
+dnf install -y -q openssh-server sudo podman iproute
+$ACCOUNT
+systemctl enable --now sshd
+# The image lost what lets a user have containers of their own.
+chmod u+s /usr/bin/newuidmap /usr/bin/newgidmap
+SETUP
+  echo "export ORBITAL_IT_PODMAN_PORT=2225"
   exit 0
 fi
 if [ "${1:-}" = mosh ]; then

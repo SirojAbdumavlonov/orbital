@@ -132,6 +132,11 @@ struct PsLine {
     ports: String,
     created_at: String,
     labels: Option<String>,
+    /// Podman only: see [`PODMAN_PS`].
+    #[serde(default)]
+    project: String,
+    #[serde(default)]
+    service: String,
 }
 
 #[derive(Deserialize)]
@@ -178,10 +183,12 @@ pub fn parse_ps(out: &str) -> Vec<Container> {
                         .find_map(|kv| kv.strip_prefix(key)?.strip_prefix('=').map(String::from))
                 })
             };
-            let compose_project = label("com.docker.compose.project");
-            let compose_service = label("com.docker.compose.service");
+            let given = |s: &str| (!s.is_empty() && s != "<no value>").then(|| s.to_string());
+            let compose_project = label("com.docker.compose.project").or_else(|| given(&p.project));
+            let compose_service = label("com.docker.compose.service").or_else(|| given(&p.service));
             Container {
-                state: p.state.filter(|s| !s.is_empty()).unwrap_or_else(|| infer_state(&p.status)),
+                // Podman 3 writes "Created".
+                state: p.state.filter(|s| !s.is_empty()).map(|s| s.to_lowercase()).unwrap_or_else(|| infer_state(&p.status)),
                 id: p.id,
                 names: p.names,
                 image: p.image,
@@ -211,6 +218,26 @@ pub fn parse_stats(out: &str) -> Vec<ContainerStats> {
         .collect()
 }
 
+/// Whose containers `docker` shows. With Podman every user has their own, and there is no
+/// daemon to refuse anyone: root's are shown when root has any, else the login user's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Runtime {
+    Docker,
+    PodmanUser,
+    PodmanRoot,
+}
+
+/// Is there a `docker` command, and is it Podman's (the podman-docker package)?
+const RUNTIME: &str = r#"p=$(command -v docker 2>/dev/null) || exit 0
+echo yes
+head -c 1000 "$p" 2>/dev/null | grep -aqi podman && echo podman
+true"#;
+
+// Podman's own `{{json .}}` has other names and types than Docker's; its
+// templates are the same. Docker keeps `{{json .}}`: old versions lack fields named here.
+const PODMAN_PS: &str = r#"{"ID":{{json .ID}},"Names":{{json .Names}},"Image":{{json .Image}},"State":{{json .State}},"Status":{{json .Status}},"Ports":{{json .Ports}},"CreatedAt":{{json .CreatedAt}},"Project":{{json (index .Labels "com.docker.compose.project")}},"Service":{{json (index .Labels "com.docker.compose.service")}}}"#;
+const PODMAN_STATS: &str = r#"{"ID":{{json .ID}},"Name":{{json .Name}},"CPUPerc":{{json .CPUPerc}},"MemUsage":{{json .MemUsage}},"MemPerc":{{json .MemPerc}},"NetIO":{{json .NetIO}},"BlockIO":{{json .BlockIO}},"PIDs":"{{.PIDs}}"}"#;
+
 /// The login user can't reach the Docker daemon. Looks at both outputs:
 /// several commands fold errors into stdout (`2>&1`, e.g. logs, compose).
 pub(crate) fn is_socket_denied(o: &ExecOutput) -> bool {
@@ -226,13 +253,53 @@ impl SshSession {
 
     /// [`docker`](Self::docker) with its own time limit (image pulls).
     pub async fn docker_for(&self, args: &str, timeout: std::time::Duration) -> Result<(String, ExecOutput)> {
-        let cmd = format!("docker {args}");
-        let o = self.exec_with_input(&cmd, None, timeout).await?;
-        if is_socket_denied(&o) && self.elevation_needed() {
-            let o2 = self.exec_privileged_with(&cmd, None, timeout).await?;
-            return Ok((self.privileged_command(&cmd), o2));
+        self.docker_script(&format!("docker {args}"), None, timeout).await
+    }
+
+    /// Runs a script of docker commands as the user whose containers Orbital shows.
+    pub(crate) async fn docker_script(&self, cmd: &str, input: Option<&[u8]>, timeout: std::time::Duration) -> Result<(String, ExecOutput)> {
+        if self.container_runtime().await != Runtime::PodmanRoot {
+            let o = self.exec_with_input(cmd, input, timeout).await?;
+            if !(is_socket_denied(&o) && self.elevation_needed()) {
+                return Ok((cmd.to_string(), o));
+            }
         }
-        Ok((cmd, o))
+        let o = self.exec_privileged_with(cmd, input, timeout).await?;
+        Ok((self.privileged_command(cmd), o))
+    }
+
+    /// A read-only script of docker commands: as root (Docker's answers are the same, and sizes
+    /// on disk can be read), except where the login user's own Podman containers are shown.
+    pub(crate) async fn docker_inspect(&self, script: &str) -> Result<ExecOutput> {
+        match self.container_runtime().await {
+            Runtime::PodmanUser => self.exec(script).await,
+            _ => Ok(self.exec_inspect(script).await?.0),
+        }
+    }
+
+    /// Looked up once per connection, and again after [`docker_available`](Self::docker_available).
+    pub(crate) async fn container_runtime(&self) -> Runtime {
+        if let Some(r) = *self.runtime.lock().unwrap() {
+            return r;
+        }
+        self.find_runtime().await.ok().flatten().unwrap_or(Runtime::Docker)
+    }
+
+    /// None when there is no `docker` command.
+    async fn find_runtime(&self) -> Result<Option<Runtime>> {
+        let o = self.exec(RUNTIME).await?;
+        if !o.stdout.contains("yes") {
+            return Ok(None);
+        }
+        let r = if !o.stdout.contains("podman") {
+            Runtime::Docker
+        } else {
+            let any = |o: &ExecOutput| o.ok() && !o.stdout.trim().is_empty();
+            let root = self.elevation_needed() && self.exec_inspect("podman ps -aq | head -n 1").await.is_ok_and(|(o, as_root)| as_root && any(&o));
+            if root { Runtime::PodmanRoot } else { Runtime::PodmanUser }
+        };
+        *self.runtime.lock().unwrap() = Some(r);
+        Ok(Some(r))
     }
 
     /// Run one of Orbital's fixed read scripts on the server itself, or with
@@ -246,8 +313,7 @@ impl SshSession {
     }
 
     pub async fn docker_available(&self) -> Result<Option<String>> {
-        let o = self.exec("command -v docker >/dev/null 2>&1 && echo yes").await?;
-        if !o.stdout.contains("yes") {
+        if self.find_runtime().await?.is_none() {
             return Ok(None);
         }
         let (_, v) = self.docker("version --format '{{.Server.Version}}'").await?;
@@ -261,13 +327,22 @@ impl SshSession {
         }
     }
 
+    async fn json_format(&self, podman: &str) -> String {
+        quote(match self.container_runtime().await {
+            Runtime::Docker => "{{json .}}",
+            _ => podman,
+        })
+    }
+
     pub async fn list_containers(&self) -> Result<Vec<Container>> {
-        let (_, o) = self.docker("ps -a --no-trunc --format '{{json .}}'").await?;
+        let f = self.json_format(PODMAN_PS).await;
+        let (_, o) = self.docker(&format!("ps -a --no-trunc --format {f}")).await?;
         Ok(parse_ps(&o.check()?.stdout))
     }
 
     pub async fn container_stats(&self) -> Result<Vec<ContainerStats>> {
-        let (_, o) = self.docker("stats --no-stream --format '{{json .}}'").await?;
+        let f = self.json_format(PODMAN_STATS).await;
+        let (_, o) = self.docker(&format!("stats --no-stream --format {f}")).await?;
         Ok(parse_stats(&o.check()?.stdout))
     }
 

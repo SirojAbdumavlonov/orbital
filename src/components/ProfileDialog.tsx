@@ -9,7 +9,7 @@ import { TERM_THEME_NAMES, themeLabel, type TermThemeName } from "../lib/termThe
 import { api, ApiError, asApiError, AuthMethod, ConnectOpts, LocalKey, Profile, ProfileInput, Protocol, SharedCredential, SudoMode } from "../lib/api";
 import { ParsedAddress, parseAddress } from "../lib/connectHelp";
 import { accountChanged, advancedSummary, defaultSignIn } from "../lib/profileForm";
-import { useStoreKeys } from "../store";
+import { useStore, useStoreKeys } from "../store";
 import { useGroupFolders } from "../lib/groupFolders";
 import { groupPath } from "../lib/groups";
 import { ColorGrid } from "./ColorGrid";
@@ -154,7 +154,10 @@ export function ProfileDialog() {
       setPreset(presetFor(existing));
       api.hasSecret(existing.id, existing.protocol === "sftp" && existing.authMethod === "key" ? "keyPassphrase" : "password").then(setSavedSecret).catch(() => {});
     } else {
-      setF(blank());
+      const filled = useStore.getState().newServer;
+      setF({ ...blank(), ...filled });
+      // Shows the jump host that was filled in.
+      if (filled?.jumpProfileId) setAdvanced(true);
       setPreset(PRESETS[0]);
       setSavedSecret(false);
     }

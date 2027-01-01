@@ -144,7 +144,7 @@ pub const VIEWS: &[&str] = &[
     "handbook", "feedback", "recordings", "tls",
     // Tools every server has.
     "checkup", "setup", "timeline", "alerts", "logs", "logins", "processes", "disks", "network", "requests", "stacks",
-    "deploy", "tunnels", "ports", "backups", "caches", "secaudit", "sshkeys", "users", "sudo", "whydown", "statuspage",
+    "deploy", "tunnels", "ports", "backups", "caches", "secaudit", "sshkeys", "users", "sudo", "whydown", "statuspage", "aisessions",
     "compare", "confighistory", "system", "updates", "packages", "kernel", "cleanup", "notes", "agent",
 ];
 

@@ -1612,6 +1612,28 @@ pub fn open_domain_login(app: tauri::AppHandle, engine: Eng, id: String) -> R<()
         .map_err(|e| orbital_core::Error::Other(e.to_string()))
 }
 
+/// Opens a forwarded desktop (VNC or RDP) in this computer's own viewer. Only ever 127.0.0.1.
+#[tauri::command]
+pub fn open_desktop(app: tauri::AppHandle, port: u16, rdp: bool) -> R<()> {
+    use tauri_plugin_opener::OpenerExt;
+    let failed = |e: String| orbital_core::Error::Other(format!("No program on this computer opens it: {e}"));
+    #[cfg(windows)]
+    if rdp {
+        // Windows' own client takes no address of the rdp: kind.
+        return std::process::Command::new("mstsc.exe")
+            .arg(format!("/v:127.0.0.1:{port}"))
+            .spawn()
+            .map(drop)
+            .map_err(|e| failed(e.to_string()));
+    }
+    let url = if rdp {
+        format!("rdp://full%20address=s:127.0.0.1:{port}")
+    } else {
+        format!("vnc://127.0.0.1:{port}")
+    };
+    app.opener().open_url(url, None::<&str>).map_err(|e| failed(e.to_string()))
+}
+
 /// Cloudflare's own "create a token" page (a fixed address).
 #[tauri::command]
 pub fn open_cloudflare_tokens(app: tauri::AppHandle) -> R<()> {
@@ -2023,6 +2045,36 @@ pub async fn terminal_limit(engine: Eng<'_>, session_id: String) -> R<usize> {
 #[tauri::command]
 pub async fn tmux_sessions(engine: Eng<'_>, session_id: String, root: bool) -> R<Vec<orbital_core::terminal::TmuxSession>> {
     engine.tmux_sessions(&session_id, root).await
+}
+
+#[tauri::command]
+pub async fn tailnet_servers(engine: Eng<'_>) -> R<orbital_core::findservers::Tailnet> {
+    engine.tailnet_servers().await
+}
+
+#[tauri::command]
+pub async fn proxmox_guests(engine: Eng<'_>, session_id: String) -> R<Option<Vec<orbital_core::findservers::FoundServer>>> {
+    engine.proxmox_guests(&session_id).await
+}
+
+#[tauri::command]
+pub async fn ai_setup(engine: Eng<'_>, session_id: String) -> R<orbital_core::aisessions::AiSetup> {
+    engine.ai_setup(&session_id).await
+}
+
+#[tauri::command]
+pub async fn ai_sessions(engine: Eng<'_>, session_id: String) -> R<Vec<orbital_core::aisessions::AiSession>> {
+    engine.ai_sessions(&session_id).await
+}
+
+#[tauri::command]
+pub async fn start_ai_session(engine: Eng<'_>, session_id: String, program: String, folder: String, task: String) -> R<orbital_core::aisessions::AiSession> {
+    engine.start_ai_session(&session_id, &program, &folder, &task).await
+}
+
+#[tauri::command]
+pub async fn stop_ai_session(engine: Eng<'_>, session_id: String, pane: String, session: String) -> R<Vec<orbital_core::aisessions::AiSession>> {
+    engine.stop_ai_session(&session_id, &pane, &session).await
 }
 
 #[tauri::command]

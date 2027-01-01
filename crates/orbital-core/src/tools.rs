@@ -71,6 +71,15 @@ pub const CATALOG: &[ToolSpec] = &[
         paths: &["/etc/docker/daemon.json", "/etc/docker"],
     },
     ToolSpec {
+        id: "podman",
+        name: "Podman",
+        category: "Containers",
+        bins: &["podman"],
+        units: &[],
+        procs: &[],
+        paths: &["/etc/containers"],
+    },
+    ToolSpec {
         id: "postgresql",
         name: "PostgreSQL",
         category: "Database",
@@ -470,7 +479,25 @@ pub fn detect_script() -> String {
             ));
         }
     }
+    s.push_str("p=$(command -v docker 2>/dev/null) && head -c 1000 \"$p\" 2>/dev/null | grep -aqi podman && echo @@podman-docker\ntrue\n");
     s
+}
+
+/// One tab for containers. Where `docker` is Podman's stand-in, the Docker tool is
+/// Podman and works; beside a real Docker, Podman's own containers aren't shown.
+fn join_podman(out: &str, tools: &mut Vec<DetectedTool>) {
+    if !tools.iter().any(|t| t.id == "docker") {
+        return;
+    }
+    let at = tools.iter().position(|t| t.id == "podman");
+    let podman = at.map(|i| tools.remove(i));
+    if out.lines().any(|l| l.trim() == "@@podman-docker") {
+        if let Some(d) = tools.iter_mut().find(|t| t.id == "docker") {
+            d.name = "Podman".into();
+            d.running = true;
+            d.paths = podman.map(|p| p.paths).unwrap_or_default();
+        }
+    }
 }
 
 /// Parse the script's output. Unknown ids and stray lines are ignored; tools
@@ -531,6 +558,7 @@ pub fn parse_detect(out: &str) -> Vec<DetectedTool> {
         }
     }
     finish(cur.take(), &mut found);
+    join_podman(out, &mut found);
     found.sort_by_key(|t| !t.running);
     found
 }
@@ -589,6 +617,17 @@ garbage line\n";
         assert_eq!(mysql.unit_state.as_deref(), Some("failed"));
 
         assert!(parse_detect("").is_empty());
+    }
+
+    #[test]
+    fn podman_is_one_tab_with_docker() {
+        let bare = "@@tool docker\n@@tool podman\nbin=/usr/bin/podman\n";
+        assert_eq!(parse_detect(bare)[0].id, "podman");
+        let shim = format!("{}@@podman-docker\n", bare.replace("@@tool docker\n", "@@tool docker\nbin=/usr/bin/docker\n"));
+        let t = parse_detect(&shim);
+        assert_eq!((t.len(), t[0].id.as_str(), t[0].name.as_str(), t[0].running), (1, "docker", "Podman", true));
+        let both = parse_detect("@@tool docker\nbin=/usr/bin/docker\nproc=dockerd\n@@tool podman\nbin=/usr/bin/podman\n");
+        assert_eq!((both.len(), both[0].name.as_str()), (1, "Docker"));
     }
 
     #[test]
