@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 3.20.0 (2027-01-01)
+
 - **Newer terminal and editor**: Orbital now uses the latest versions of the libraries behind its terminal, editor and interface. Option+← and Option+→ (Alt on Windows and Linux) still jump by word in the terminal, and its scrollbar stays slim.
 - **Newer connection libraries**: encrypted connections, FTP storage and the app itself use up-to-date libraries.
 
