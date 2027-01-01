@@ -1,24 +1,47 @@
-import type { Domain } from "./api";
+import type { CloudflareAccount, DnsZone, Domain } from "./api";
 
 /** One domain as the list shows it: what was saved and what a connected account knows. */
 export interface DomainRow {
   name: string;
   saved: Domain | null;
+  /** The connected account that has its records, if any. */
+  zone: { account: CloudflareAccount; zone: DnsZone } | null;
   registrar: string | null;
   expires: string | null;
   /** Who serves its DNS. */
   dnsAt: string | null;
 }
 
-/** Saved domains, one row per name, soonest expiry first. Typed details win over looked-up ones. */
-export function domainRows(saved: Domain[]): DomainRow[] {
-  const rows = saved.map((d): DomainRow => ({
-    name: d.name,
-    saved: d,
-    registrar: d.registrar ?? d.found.registrar ?? null,
-    expires: d.expires ?? d.found.expires ?? null,
-    dnsAt: d.dnsHost,
-  }));
+/** What each connected account answered, by account id. */
+export type Zones = Record<string, DnsZone[] | { error: string }>;
+
+/**
+ * Saved domains and those of connected Cloudflare accounts, one row per name,
+ * soonest expiry first. Typed details win over looked-up ones.
+ */
+export function domainRows(saved: Domain[], accounts: CloudflareAccount[] = [], zones: Zones = {}): DomainRow[] {
+  const found = new Map<string, NonNullable<DomainRow["zone"]>>();
+  for (const account of accounts) {
+    const list = zones[account.id];
+    if (!Array.isArray(list)) continue;
+    for (const zone of list) {
+      const name = zone.name.toLowerCase();
+      // The same domain in two accounts: the one that is active answers for it.
+      if (!found.has(name) || (zone.status === "active" && found.get(name)!.zone.status !== "active")) found.set(name, { account, zone });
+    }
+  }
+  const rows = [...new Set([...saved.map((d) => d.name), ...found.keys()])].map((name): DomainRow => {
+    const d = saved.find((x) => x.name === name) ?? null;
+    const zone = found.get(name) ?? null;
+    return {
+      name,
+      saved: d,
+      zone,
+      registrar: d?.registrar ?? d?.found.registrar ?? null,
+      expires: d?.expires ?? d?.found.expires ?? null,
+      dnsAt: d?.dnsHost ?? (zone?.zone.status === "active" ? "Cloudflare" : null),
+    };
+  });
   return rows.sort((a, b) => (a.expires ?? "9999").localeCompare(b.expires ?? "9999") || a.name.localeCompare(b.name));
 }
 

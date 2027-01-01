@@ -3,6 +3,11 @@
 What each release was checked with, and what was not verified at the time.
 Old entries are records, not the current state.
 
+## Status (Cloudflare domains again; unreleased, 2026-12-31)
+- Engine, commands, Domains page, New website, demo. `dns_mock.rs` runs connect, list, create, change, delete, audit and the Touch ID gate against a fake Cloudflare. In the demo: connecting (wrong token, empty account), records, look-up, New website saving two records and reading them back.
+- The real API refuses made-up tokens the way the client expects. Tried by hand with a real Cloudflare account in the development build on 2026-12-31: reported working.
+- **Not yet verified**: New website saving records at the real Cloudflare; a domain that is still pending there.
+
 ## Status (Mono, faster opening and lists; unreleased, 2026-12-29)
 - 608 vitest tests, typecheck, build (0.99 MB at startup), 561 engine tests, clippy; live SSH tests on Ubuntu 24.04: 96 of 97 in one run, and the last (`updates_list_and_refresh`, the container could not reach the package server) passed when run again.
 - Measured over a link with 50 ms round trips (debug build, `how_long_opening_takes`): opening a server 0.90 s to 0.55 s, a file 385 ms to 275 ms.

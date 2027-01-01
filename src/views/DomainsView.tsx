@@ -1,33 +1,96 @@
+import { Cloud, Globe, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { CheckPanel, useServerAddresses } from "../components/DnsCheckPanel";
+import { confirm } from "../components/ui";
+import { api, asApiError, CloudflareAccount, DnsType, DnsZone, Domain } from "../lib/api";
+import { domainRows, Zones } from "../lib/domains";
 import { useKept } from "../lib/kept";
-import { CheckCircle2, CircleDashed, Globe, RefreshCw, Search, XCircle } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { Rows } from "../components/ui";
-import { api, asApiError, DnsCheck, DnsType, Domain } from "../lib/api";
-import { domainRows } from "../lib/domains";
+import { useStoreKeys } from "../store";
+import { ConnectCloudflare, NoZones, ZonePage } from "./CloudflareDomains";
 import { MyDomains } from "./MyDomains";
-import { isSsh, useStore } from "../store";
-import { cacheLeft, readiness, staleAnswer } from "../lib/dnsReady";
 
 const TYPES: DnsType[] = ["A", "AAAA", "CNAME", "TXT", "MX"];
 
-type Sel = { kind: "list" } | { kind: "check" };
+type Sel = { kind: "list" } | { kind: "check" } | { kind: "empty"; account: CloudflareAccount } | { kind: "zone"; account: CloudflareAccount; zone: DnsZone };
 
-/** Domains: the ones you own and when they expire, and whether public DNS shows a record yet. */
+/** Domains: the ones you own and when they expire, the DNS records of those at Cloudflare, and whether public DNS shows a record yet. */
 export function DomainsView() {
+  const { toast } = useStoreKeys("toast");
   const [sel, setSel] = useKept<Sel>("domains:sel", { kind: "list" });
-  const [saved, setSaved] = useState<Domain[]>([]);
-  const loadSaved = () => api.domains().then(setSaved).catch(() => {});
-  useEffect(() => { loadSaved(); }, []);
+  const [saved, setSaved] = useKept<Domain[]>("domains:saved", []);
+  const [accounts, setAccounts] = useKept<CloudflareAccount[]>("domains:accounts", []);
+  const [zones, setZones] = useKept<Zones>("domains:zones", {});
+  const [connecting, setConnecting] = useState(false);
 
+  const loadSaved = () => api.domains().then(setSaved).catch(() => {});
+  const loadZones = (a: CloudflareAccount) =>
+    api.cloudflareZones(a.id).then(
+      (z) => setZones((m) => ({ ...m, [a.id]: z })),
+      (e) => setZones((m) => ({ ...m, [a.id]: { error: asApiError(e).message } })),
+    );
+  const load = () => api.cloudflareAccounts().then((list) => { setAccounts(list); list.forEach(loadZones); }).catch(() => {});
+  useEffect(() => { void load(); void loadSaved(); }, []);
+
+  async function remove(a: CloudflareAccount) {
+    const ok = await confirm({ title: `Disconnect ${a.name}?`, body: "Orbital forgets the account and deletes its saved token. Your domains and their records at Cloudflare stay as they are.", confirmLabel: "Disconnect", danger: true });
+    if (!ok) return;
+    try {
+      await api.removeCloudflareAccount(a.id);
+      if ("account" in sel && sel.account.id === a.id) setSel({ kind: "list" });
+      void load();
+    } catch (e) {
+      toast({ kind: "error", title: "Couldn't disconnect the account", body: asApiError(e).message });
+    }
+  }
+
+  const connect = () => setConnecting(true);
   return (
     <div className="view">
       <div className="domains">
         <nav className="domains-nav">
           <button className={`nav-item ${sel.kind === "list" ? "on" : ""}`} onClick={() => setSel({ kind: "list" })}><Globe size={14} /> My domains</button>
           <button className={`nav-item ${sel.kind === "check" ? "on" : ""}`} onClick={() => setSel({ kind: "check" })}><Search size={14} /> Check a domain</button>
+          {accounts.map((a) => {
+            const z = zones[a.id];
+            return (
+              <div key={a.id} className="domains-account">
+                <div className="domains-account-head">
+                  <Cloud size={13} /> <span className="grow" title={`Cloudflare: ${a.name}`}>{a.name}</span>
+                  <button className="icon-btn" aria-label={`Reload ${a.name}`} title="Reload" onClick={() => loadZones(a)}><RefreshCw size={12} /></button>
+                  <button className="icon-btn" aria-label={`Disconnect ${a.name}`} title="Disconnect" onClick={() => remove(a)}><Trash2 size={12} /></button>
+                </div>
+                {!z && <div className="faint domains-note">Loading domains…</div>}
+                {z && "error" in z && <div className="domains-note bad-text" title={z.error}>{z.error}</div>}
+                {Array.isArray(z) && z.length === 0 && (
+                  <button className={`nav-item ${sel.kind === "empty" && sel.account.id === a.id ? "on" : ""}`} onClick={() => setSel({ kind: "empty", account: a })}>No domains yet: why?</button>
+                )}
+                {Array.isArray(z) && z.map((zone) => (
+                  <button key={zone.id} className={`nav-item mono ${sel.kind === "zone" && sel.zone.id === zone.id ? "on" : ""}`} onClick={() => setSel({ kind: "zone", account: a, zone })}>
+                    <Globe size={13} /> <span className="grow">{zone.name}</span>
+                    {zone.status !== "active" && <span className="badge warn">{zone.status}</span>}
+                  </button>
+                ))}
+              </div>
+            );
+          })}
+          <button className="btn domains-add" onClick={connect}><Plus size={13} /> Connect Cloudflare</button>
         </nav>
-        {sel.kind === "list" ? <MyDomains rows={domainRows(saved)} onChanged={loadSaved} /> : <CheckPage />}
+        {sel.kind === "list"
+          ? <MyDomains rows={domainRows(saved, accounts, zones)} connected={accounts.length > 0} onChanged={loadSaved} onConnect={connect} onOpenZone={(account, zone) => setSel({ kind: "zone", account, zone })} />
+          : sel.kind === "check" ? <CheckPage />
+          : sel.kind === "empty" ? <NoZones account={sel.account} onReload={() => loadZones(sel.account)} onReconnect={connect} />
+          : <ZonePage key={`${sel.account.id}:${sel.zone.id}`} account={sel.account} zone={sel.zone} />}
       </div>
+      {connecting && (
+        <ConnectCloudflare onClose={() => setConnecting(false)} onAdded={async (a) => {
+          setConnecting(false);
+          toast({ kind: "success", title: `Connected ${a.name}` });
+          await load();
+          // An account without domains explains itself at once.
+          const z = await api.cloudflareZones(a.id).catch(() => null);
+          if (z && z.length === 0) setSel({ kind: "empty", account: a });
+        }} />
+      )}
     </div>
   );
 }
@@ -65,121 +128,6 @@ function CheckPage() {
         )}
         {target && <CheckPanel key={`${target.name}|${target.type}|${target.expected.join()}`} {...target} keepChecking={target.expected.length > 0} />}
       </div>
-    </div>
-  );
-}
-
-/** Public addresses of the connected SSH servers, for "point this name at my server". */
-function useServerAddresses() {
-  const sessions = useStore((x) => x.sessions);
-  const [out, setOut] = useState<{ label: string; address: string }[]>([]);
-  const ids = Object.values(sessions).filter((s) => isSsh(s)).map((s) => s.info.id).join();
-  useEffect(() => {
-    let live = true;
-    const list = Object.values(useStore.getState().sessions).filter((s) => isSsh(s));
-    Promise.all(list.map((s) => api.serverPublicAddresses(s.info.id).then((a) => a.map((address) => ({ label: s.profile.name, address }))).catch(() => [])))
-      .then((r) => live && setOut(r.flat()));
-    return () => { live = false; };
-  }, [ids]);
-  return out;
-}
-
-const POLL_SECS = 10;
-const POLL_FOR_MIN = 15;
-
-/** What each resolver answers, checked again every 10 s until it matches (for up to 15 min). */
-export function CheckPanel({ name, type, expected, keepChecking, note, onResult }: { name: string; type: DnsType; expected: string[]; keepChecking: boolean; note?: string; onResult?: (verified: boolean) => void }) {
-  const [check, setCheck] = useState<DnsCheck | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [tries, setTries] = useState(0);
-  const [polling, setPolling] = useState(keepChecking);
-  const [next, setNext] = useState(0);
-  const [running, setRunning] = useState(true);
-  const started = useRef(Date.now());
-  const run = async () => {
-    setRunning(true);
-    try {
-      const c = await api.dnsCheck(name, type, expected);
-      setCheck(c);
-      setError(null);
-      // Enough to go on (New website, certificates): it points here and nothing says otherwise,
-      // even if a resolver hasn't caught up yet. The panel keeps checking until all agree.
-      onResult?.(c.verified || readiness(c).state === "here");
-      if (c.verified) setPolling(false);
-    } catch (e) {
-      setError(asApiError(e).message);
-      setPolling(false);
-    } finally {
-      setTries((n) => n + 1);
-      setNext(POLL_SECS);
-      setRunning(false);
-    }
-  };
-  useEffect(() => { run(); }, []);
-  useEffect(() => {
-    if (!polling) return;
-    const t = setInterval(() => {
-      if (Date.now() - started.current > POLL_FOR_MIN * 60_000) {
-        setPolling(false);
-        return;
-      }
-      setNext((n) => {
-        if (n <= 1) { run(); return POLL_SECS; }
-        return n - 1;
-      });
-    }, 1000);
-    return () => clearInterval(t);
-  }, [polling]);
-
-  const want = expected.length ? expected.join(", ") : "any answer";
-  // Every resolver that answered says the name doesn't exist at all.
-  const missing = !!check && check.answers.some((a) => !a.error) && check.answers.every((a) => a.error || a.status === "NXDOMAIN");
-  const stale = check ? staleAnswer(check) : null;
-  const partly = !!check && !check.verified && expected.length > 0 && readiness(check).state === "here";
-  const title = check?.verified
-    ? expected.length ? "Live: every resolver answers correctly" : "Resolves: every resolver answers"
-    : partly ? "Points here; not every resolver sees it yet"
-    : running && !polling ? "Checking…"
-    : polling ? "Waiting for DNS…"
-    : error ? "Couldn't check"
-    : missing ? "This name doesn't exist in DNS yet"
-    : "Not live yet";
-  return (
-    <div className={`dns-check ${check?.verified ? "ok" : ""}`}>
-      <div className="dns-check-head">
-        {check?.verified ? <CheckCircle2 size={16} className="ok-text" /> : polling || running ? <CircleDashed size={16} className="spin muted" /> : <XCircle size={16} className="bad-text" />}
-        <div className="grow">
-          <b>{title}</b>
-          <small className="mono">{type} {name} → {want}</small>
-        </div>
-        {!check?.verified && (polling
-          ? <span className="faint">checked {tries}× · next in {next}s</span>
-          : <button className="btn" disabled={running} onClick={() => { started.current = Date.now(); setPolling(keepChecking || expected.length > 0); run(); }}><RefreshCw size={13} className={running ? "spin" : ""} /> {running ? "Checking…" : "Check again"}</button>)}
-      </div>
-      {note && <p className="footnote">{note}</p>}
-      {error && <div className="notice bad-text">{error}</div>}
-      {check && (
-        <table className="table dns-answers">
-          <Rows>
-            {check.answers.map((a) => (
-              <tr key={a.resolver}>
-                <td className="nowrap">{a.ok ? <CheckCircle2 size={13} className="ok-text" /> : <CircleDashed size={13} className="faint" />} {a.resolver}</td>
-                <td className="mono">{a.error ? <span className="bad-text">{a.error}</span> : a.values.length ? a.values.join("\n") : <span className="faint">{a.status === "NXDOMAIN" ? "no such name yet" : `no ${type} record`}</span>}</td>
-              </tr>
-            ))}
-          </Rows>
-        </table>
-      )}
-      {!check?.verified && check && !running && (
-        <p className="footnote">
-          {stale
-            ? <>Resolvers still give the old address <span className="mono">{stale.old.join(", ")}</span> from their cache{stale.secs != null ? <>, and keep it for {cacheLeft(stale.secs)} more</> : ""}. That's how long the record's TTL told them to; after that they ask again and get the new one. If the old address is still there after that, the record itself wasn't changed: check it at your DNS provider.</>
-            : missing
-            ? "Neither resolver knows this name. For a domain itself, check that it is registered and that its nameservers are set at the registrar (that can take a few hours). For a name under it, add the record at your DNS provider."
-            : "New records usually appear within a minute or two. If the name existed before, resolvers keep the old answer until its TTL runs out."}
-          {!stale && !missing && !polling && tries > 1 && " Still nothing after 15 minutes? Check that the domain's nameservers point at your DNS provider."}
-        </p>
-      )}
     </div>
   );
 }

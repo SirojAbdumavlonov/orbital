@@ -288,6 +288,14 @@ const MIGRATIONS: &[&str] = &[
         profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE
     );
     "#,
+    // v18: connected Cloudflare accounts (their API tokens are in the vault, not here).
+    r#"
+    CREATE TABLE IF NOT EXISTS cloudflare_accounts (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    );
+    "#,
 ];
 
 impl Database {

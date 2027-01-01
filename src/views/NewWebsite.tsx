@@ -1,16 +1,17 @@
-import { Check, CheckCircle2, Copy, FileText, Globe, Lock, Server } from "lucide-react";
+import { Check, CheckCircle2, Cloud, Copy, FileText, Globe, Lock, Server } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Modal } from "../components/ui";
-import { api, asApiError, CertbotStatus, Certificate, ExecOutput, SiteKind, WebsiteInput, WebsitePlan, WebsiteReport } from "../lib/api";
+import { api, asApiError, CertbotStatus, Certificate, CloudflareAccount, DnsZone, ExecOutput, SiteKind, WebsiteInput, WebsitePlan, WebsiteReport } from "../lib/api";
 import { runJob, useRunningJob } from "../lib/jobs";
 import { BrokenSitesFix } from "../components/BrokenSites";
 import { JobProgress } from "../components/JobProgress";
 import { useStore, useStoreKeys } from "../store";
 import { DnsReadiness } from "./CertbotView";
-import { CheckPanel } from "./DomainsView";
+import { CheckPanel } from "../components/DnsCheckPanel";
 import { LiveCheck } from "../components/LiveCheck";
 import { SiteTestPanel } from "../components/SiteTest";
 import { issuedFor } from "../lib/certs";
+import { coveringZone, NameChange, NamePlan, planNames } from "../lib/siteDns";
 
 const STEPS = ["Domain", "DNS", "Site", "HTTPS"] as const;
 type Step = 0 | 1 | 2 | 3;
@@ -19,6 +20,15 @@ type Step = 0 | 1 | 2 | 3;
 const DOMAIN_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
 const normDomain = (d: string) => d.trim().toLowerCase().replace(/\.$/, "").replace(/^https?:\/\//, "").replace(/\/.*$/, "");
 const isIpv4 = (a: string) => /^\d{1,3}(\.\d{1,3}){3}$/.test(a);
+
+type Covering = { account: CloudflareAccount; zone: DnsZone };
+
+/** The connected Cloudflare domain a name belongs to, if any. An account that can't be read counts as not having it. */
+async function findZone(domain: string): Promise<Covering | null> {
+  const accounts = await api.cloudflareAccounts();
+  const all = await Promise.all(accounts.map((account) => api.cloudflareZones(account.id).then((zones) => zones.map((zone) => ({ account, zone })), () => [] as Covering[])));
+  return coveringZone(domain, all.flat());
+}
 
 function CopyButton({ text }: { text: string }) {
   const [done, setDone] = useState(false);
@@ -73,6 +83,58 @@ export function NewWebsiteDialog({ sid }: { sid: string }) {
       setAddress(a.find(isIpv4) ?? "");
     }, () => setAddresses([]));
   }, [sid]);
+
+  // Is the domain in a connected Cloudflare account? Asked a moment after typing stops.
+  const [cover, setCover] = useState<Covering | null>(null);
+  const [plans, setPlans] = useState<NamePlan[] | null>(null);
+  const [looking, setLooking] = useState(false);
+  const [writing, setWriting] = useState(false);
+  const [dnsRev, setDnsRev] = useState(0);
+  const namesKey = names.join();
+  const own = addresses?.join() ?? "";
+  useEffect(() => {
+    setCover(null);
+    setPlans(null);
+    if (!namesKey || !isIpv4(address)) { setLooking(false); return; }
+    let live = true;
+    const t = setTimeout(async () => {
+      setLooking(true);
+      try {
+        const c = await findZone(domain);
+        const records = c ? await api.cloudflareRecords(c.account.id, c.zone.id) : [];
+        if (!live || !c) return;
+        setCover(c);
+        setPlans(planNames(namesKey.split(","), records, address, own.split(",")));
+      } catch {
+        // Can't be read: the records to add by hand are shown instead.
+      } finally {
+        if (live) setLooking(false);
+      }
+    }, 600);
+    return () => { live = false; clearTimeout(t); };
+  }, [domain, namesKey, address, own, dnsRev]);
+  const todo = (plans ?? []).filter((p): p is NameChange => p.state === "create" || p.state === "change");
+  const blocked = (plans ?? []).some((p) => p.state === "blocked");
+
+  async function writeRecords() {
+    if (!cover) return;
+    setWriting(true);
+    try {
+      for (const p of todo) {
+        if (p.id) await api.updateDnsRecord(cover.account.id, cover.zone.id, cover.zone.name, p.id, p.input);
+        else await api.createDnsRecord(cover.account.id, cover.zone.id, cover.zone.name, p.input);
+      }
+      toast({ kind: "success", title: "Saved in Cloudflare", body: `${todo.map((p) => p.name).join(", ")} → ${address}` });
+      finish(0);
+      setStep(1);
+    } catch (e) {
+      toast({ kind: "error", title: "Couldn't save the DNS record", body: asApiError(e).message });
+    } finally {
+      setWriting(false);
+      // Read again: what was saved must not be offered a second time.
+      setDnsRev((n) => n + 1);
+    }
+  }
 
   // ----- step 2: wait for DNS -----
   const [live, setLive] = useState<Record<string, boolean>>({});
@@ -166,7 +228,12 @@ export function NewWebsiteDialog({ sid }: { sid: string }) {
       return <>
         <span className="spacer" />
         <button className="btn" onClick={close}>Cancel</button>
-        <button className="btn primary" disabled={!domainOk} onClick={() => { finish(0); setStep(1); }}>Next</button>
+        {todo.length > 0
+          ? <>
+              <button className="btn" disabled={writing} onClick={() => setStep(1)} title="Leave the records as they are">Skip</button>
+              <button className="btn primary" disabled={writing || blocked} onClick={writeRecords}><Cloud size={13} /> {writing ? "Saving…" : "Save in Cloudflare"}</button>
+            </>
+          : <button className="btn primary" disabled={!domainOk || looking} onClick={() => { finish(0); setStep(1); }}>{looking ? "Checking…" : "Next"}</button>}
       </>;
     }
     if (step === 1) {
@@ -225,7 +292,30 @@ export function NewWebsiteDialog({ sid }: { sid: string }) {
             </small>
           </label>
 
-          {domainOk && (
+          {domainOk && cover && plans && (
+            <div className="notice" style={{ margin: 0 }}>
+              <div className="dns-ready-head"><Cloud size={14} /> <b>{cover.zone.name} is in your Cloudflare account</b></div>
+              {cover.zone.status !== "active" && <div className="warn-text">Cloudflare isn't answering for this domain yet: where you bought it, set its nameservers to {cover.zone.nameServers.join(", ")}.</div>}
+              <table className="table dns-answers" style={{ marginTop: 6 }}>
+                <tbody>
+                  {plans.map((p) => (
+                    <tr key={p.name}>
+                      <td className="mono nowrap">{p.name}</td>
+                      <td>
+                        {p.state === "ok" ? <span className="ok-text"><CheckCircle2 size={12} /> already points here</span>
+                          : p.state === "create" ? <span>will be added → {address}</span>
+                          : p.state === "blocked" ? <span className="bad-text">{p.why}</span>
+                          : p.from === p.input.content ? <span className="warn-text">goes through Cloudflare's proxy; will be set to DNS only</span>
+                          : <span className="warn-text">points at {p.from}; will be changed to {address}</span>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {todo.length > 0 && <small className="faint">Saved without Cloudflare's proxy, so Let's Encrypt can reach the server directly.</small>}
+            </div>
+          )}
+          {domainOk && !looking && !cover && (
             <div className="notice" style={{ margin: 0 }}>
               <div className="dns-ready-head"><Globe size={14} /> <b>Add {names.length > 1 ? "these records" : "this record"} where {domain}'s DNS is managed (your registrar or DNS provider)</b></div>
               <table className="table dns-answers" style={{ marginTop: 6 }}>

@@ -1372,6 +1372,24 @@ export interface Domain { id: string; name: string; registrar: string | null; lo
 export interface DomainInput { name: string; registrar: string | null; loginUrl: string | null; expires: string | null; notes: string | null }
 export type DnsType = "A" | "AAAA" | "CNAME" | "TXT" | "MX";
 
+export interface CloudflareAccount { id: string; name: string; createdAt: string }
+/** A domain at Cloudflare. `status`: active, or pending until its nameservers are switched. */
+export interface DnsZone { id: string; name: string; status: string; nameServers: string[] }
+export interface DnsRecord {
+  id: string;
+  name: string;
+  /** May be a type Orbital only lists (SRV, NS, …). */
+  type: string;
+  content: string;
+  /** Seconds; 1 is automatic. */
+  ttl: number;
+  proxied: boolean;
+  proxiable: boolean;
+  priority: number | null;
+  comment: string | null;
+}
+export interface DnsRecordInput { type: DnsType; name: string; content: string; ttl: number; proxied: boolean; priority: number | null }
+
 export interface ResolverAnswer { resolver: string; status: string; values: string[]; ok: boolean; error: string | null; /** Seconds the resolver keeps serving this answer. */ ttl?: number | null }
 export interface DnsCheck { name: string; type: DnsType; expected: string[]; answers: ResolverAnswer[]; verified: boolean; checkedAt: string }
 
@@ -2161,6 +2179,19 @@ export const api = {
   openDomainLogin: (id: string) => invoke<void>("open_domain_login", { id }),
   /** `label` ("A www.example.com") is only for the activity log. */
   /** What public resolvers answer for a name; `expected` empty means any answer. */
+  /** Cloudflare's own token page, with the permissions Orbital needs chosen. */
+  openCloudflareTokens: () => invoke<void>("open_cloudflare_tokens"),
+  cloudflareAccounts: () => invoke<CloudflareAccount[]>("cloudflare_accounts"),
+  addCloudflareAccount: (name: string, token: string) => invoke<CloudflareAccount>("add_cloudflare_account", { name, token }),
+  removeCloudflareAccount: (id: string) => invoke<void>("remove_cloudflare_account", { id }),
+  cloudflareZones: (accountId: string) => invoke<DnsZone[]>("cloudflare_zones", { accountId }),
+  cloudflareRecords: (accountId: string, zoneId: string) => invoke<DnsRecord[]>("cloudflare_records", { accountId, zoneId }),
+  createDnsRecord: (accountId: string, zoneId: string, zone: string, input: DnsRecordInput) =>
+    invoke<DnsRecord>("create_dns_record", { accountId, zoneId, zone, input }),
+  updateDnsRecord: (accountId: string, zoneId: string, zone: string, recordId: string, input: DnsRecordInput) =>
+    invoke<DnsRecord>("update_dns_record", { accountId, zoneId, zone, recordId, input }),
+  deleteDnsRecord: (accountId: string, zoneId: string, recordId: string, label: string) =>
+    invoke<void>("delete_dns_record", { accountId, zoneId, recordId, label }),
   dnsCheck: (name: string, rtype: DnsType, expected: string[]) => invoke<DnsCheck>("dns_check", { name, rtype, expected }),
   serverPublicAddresses: (sessionId: string) => invoke<string[]>("server_public_addresses", { sessionId }),
   /** Do these names resolve to this server? */

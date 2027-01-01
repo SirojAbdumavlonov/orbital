@@ -1,6 +1,7 @@
 use base64::Engine as _;
 use orbital_core::audit::{AuditEvent, AuditFilter, VerifyReport};
 use orbital_core::certbot::{CertbotStatus, IssueRequest, RenewMode};
+use orbital_core::cloudflare;
 use orbital_core::config_edit::{SafeWriteReport, Validator};
 use orbital_core::cron::{CronChange, CronPreview, CronReport};
 use orbital_core::databases::{BackupFormat, DbKind, DbServer, RedisAction, RedisInfo};
@@ -1609,6 +1610,69 @@ pub fn open_domain_login(app: tauri::AppHandle, engine: Eng, id: String) -> R<()
     app.opener()
         .open_url(url, None::<&str>)
         .map_err(|e| orbital_core::Error::Other(e.to_string()))
+}
+
+/// Cloudflare's own "create a token" page (a fixed address).
+#[tauri::command]
+pub fn open_cloudflare_tokens(app: tauri::AppHandle) -> R<()> {
+    use tauri_plugin_opener::OpenerExt;
+    app.opener()
+        .open_url(cloudflare::TOKEN_PAGE, None::<&str>)
+        .map_err(|e| orbital_core::Error::Other(e.to_string()))
+}
+
+#[tauri::command]
+pub fn cloudflare_accounts(engine: Eng) -> R<Vec<cloudflare::Account>> {
+    engine.cloudflare_accounts()
+}
+
+#[tauri::command]
+pub async fn add_cloudflare_account(engine: Eng<'_>, name: String, token: String) -> R<cloudflare::Account> {
+    let token = orbital_core::secrets::Secret::new(token);
+    engine.add_cloudflare_account(&name, &token).await
+}
+
+#[tauri::command]
+pub async fn remove_cloudflare_account(engine: Eng<'_>, id: String) -> R<()> {
+    engine.remove_cloudflare_account(&id).await
+}
+
+#[tauri::command]
+pub async fn cloudflare_zones(engine: Eng<'_>, account_id: String) -> R<Vec<cloudflare::DnsZone>> {
+    engine.cloudflare_zones(&account_id).await
+}
+
+#[tauri::command]
+pub async fn cloudflare_records(engine: Eng<'_>, account_id: String, zone_id: String) -> R<Vec<cloudflare::DnsRecord>> {
+    engine.cloudflare_records(&account_id, &zone_id).await
+}
+
+#[tauri::command]
+pub async fn create_dns_record(
+    engine: Eng<'_>,
+    account_id: String,
+    zone_id: String,
+    zone: String,
+    input: cloudflare::RecordInput,
+) -> R<cloudflare::DnsRecord> {
+    engine.create_dns_record(&account_id, &zone_id, &zone, &input).await
+}
+
+#[tauri::command]
+pub async fn update_dns_record(
+    engine: Eng<'_>,
+    account_id: String,
+    zone_id: String,
+    zone: String,
+    record_id: String,
+    input: cloudflare::RecordInput,
+) -> R<cloudflare::DnsRecord> {
+    engine.update_dns_record(&account_id, &zone_id, &zone, &record_id, &input).await
+}
+
+#[tauri::command]
+pub async fn delete_dns_record(engine: Eng<'_>, account_id: String, zone_id: String, record_id: String, label: String) -> R<()> {
+    engine.delete_dns_record(&account_id, &zone_id, &record_id, &label).await
 }
 
 #[tauri::command]

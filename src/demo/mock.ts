@@ -77,7 +77,17 @@ const demoDomains: any[] = [
   demoDomain("example.uz", "Example Registrar", 19, "example.net", ["ns1.example.net", "ns2.example.net"], { loginUrl: "https://registrar.example.com/login", notes: "Paid with the company card" }),
   demoDomain("shop.example.org", "Namecheap", 212, "Namecheap", ["dns1.registrar-servers.com", "dns2.registrar-servers.com"]),
 ];
-const dnsRecs: any[] = [
+// Two connected Cloudflare accounts: one with domains, one still empty. Records "propagate" a few seconds after they change.
+const cfAccounts: any[] = [{ id: "cf1", name: "Personal", createdAt: "2026-11-01T10:00:00Z" }, { id: "cf2", name: "Work", createdAt: "2026-11-02T10:00:00Z" }];
+const cfZones: Record<string, any[]> = {
+  cf1: [
+    { id: "z1", name: "example.com", status: "active", nameServers: ["ada.ns.cloudflare.com", "bob.ns.cloudflare.com"] },
+    { id: "z2", name: "shop-demo.example", status: "pending", nameServers: ["kim.ns.cloudflare.com", "lou.ns.cloudflare.com"] },
+  ],
+  cf2: [],
+};
+const cfOut = ({ zone: _z, at: _a, ...r }: any) => ({ ...r });
+let dnsRecs: any[] = [
   { zone: "z1", id: "r1", name: "example.com", type: "A", content: "203.0.113.10", ttl: 1, proxied: true, proxiable: true, priority: null, comment: null, at: 0 },
   { zone: "z1", id: "r2", name: "www.example.com", type: "CNAME", content: "example.com", ttl: 1, proxied: true, proxiable: true, priority: null, comment: null, at: 0 },
   { zone: "z1", id: "r3", name: "shop.example.com", type: "A", content: "203.0.113.10", ttl: 300, proxied: false, proxiable: true, priority: null, comment: "nginx on prod-web-01", at: 0 },
@@ -2452,6 +2462,31 @@ export function install() {
         { id: "ports", title: "Open ports", same: 3, rows: [{ name: "6379", left: "this server only", right: "open to the network" }] },
         { id: "packages", title: "Packages", same: 612, rows: [{ name: "openssl", left: "3.0.13-0ubuntu3.4", right: "3.0.2-0ubuntu1.18" }, { name: "imagemagick", left: null, right: "8:6.9.12" }] },
       ];
+      case "open_cloudflare_tokens": return null;
+      case "cloudflare_accounts": return cfAccounts.map((a) => ({ ...a }));
+      case "add_cloudflare_account": {
+        await new Promise((r) => setTimeout(r, 600));
+        if (args.token.trim().length < 8) throw { kind: "PermissionDenied", message: "Cloudflare refused: Invalid API Token (1000). The token may be wrong, expired, or not allowed to do this; it needs Zone: Read and DNS: Edit" };
+        const a = { id: "cf" + Date.now(), name: args.name, createdAt: new Date().toISOString() };
+        cfAccounts.push(a);
+        cfZones[a.id] = args.token.includes("empty") ? [] : [{ id: "z9", name: "side-project.example", status: "active", nameServers: [] }];
+        return a;
+      }
+      case "remove_cloudflare_account": cfAccounts.splice(cfAccounts.findIndex((a) => a.id === args.id), 1); return null;
+      case "cloudflare_zones": await new Promise((r) => setTimeout(r, 300)); return cfZones[args.accountId] ?? [];
+      case "cloudflare_records": await new Promise((r) => setTimeout(r, 300)); return dnsRecs.filter((r) => r.zone === args.zoneId).map(cfOut);
+      case "create_dns_record": case "update_dns_record": {
+        await new Promise((r) => setTimeout(r, 400));
+        const i = args.input;
+        if (i.type === "A" && !/^\d+\.\d+\.\d+\.\d+$/.test(i.content.trim())) throw { kind: "InvalidInput", message: `not an IPv4 address for a A record: "${i.content}"` };
+        const typed = i.name.trim();
+        const name = !typed || typed === "@" ? args.zone : typed === args.zone || typed.endsWith(`.${args.zone}`) ? typed : `${typed}.${args.zone}`;
+        const proxiable = ["A", "AAAA", "CNAME"].includes(i.type);
+        const rec = { zone: args.zoneId, id: args.recordId ?? "r" + Date.now(), name, type: i.type, content: i.content.trim(), ttl: i.ttl, proxied: proxiable && i.proxied, proxiable, priority: i.type === "MX" ? i.priority ?? 10 : null, comment: null, at: Date.now() };
+        dnsRecs = [...dnsRecs.filter((r) => r.id !== rec.id), rec];
+        return cfOut(rec);
+      }
+      case "delete_dns_record": dnsRecs = dnsRecs.filter((r) => r.id !== args.recordId); return null;
       case "dns_check": await new Promise((r) => setTimeout(r, 400)); return dnsCheck(args.name.trim().toLowerCase(), args.rtype, args.expected);
       case "server_public_addresses": return args.sessionId === "s-p1" ? ["203.0.113.10", "2001:db8::1"] : args.sessionId === "s-p3" ? ["198.51.100.7"] : [];
       case "dns_points_here": {

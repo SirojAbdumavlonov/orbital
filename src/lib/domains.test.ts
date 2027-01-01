@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Domain } from "./api";
+import type { CloudflareAccount, DnsZone, Domain } from "./api";
 import { daysLeft, domainRows, dueWarnings, expiryLevel } from "./domains";
 
 const saved = (name: string, more: Partial<Domain> = {}): Domain => ({
@@ -15,6 +15,16 @@ describe("the domain list", () => {
       ["a.example.com", "Found Registrar", "2027-01-01"],
       ["b.example.com", "Typed", "2027-05-01"],
       ["c.example.com", null, null],
+    ]);
+  });
+  it("adds the domains of connected accounts, one row per name", () => {
+    const account: CloudflareAccount = { id: "cf", name: "Personal", createdAt: "" };
+    const zone = (name: string, status = "active"): DnsZone => ({ id: name, name, status, nameServers: [] });
+    const rows = domainRows([saved("a.example.com")], [account, { ...account, id: "broken" }], { cf: [zone("a.example.com"), zone("new.example.com"), zone("wait.example.com", "pending")], broken: { error: "refused" } });
+    expect(rows.map((r) => [r.name, !!r.saved, r.zone?.account.id, r.dnsAt])).toEqual([
+      ["a.example.com", true, "cf", "Cloudflare"],
+      ["new.example.com", false, "cf", "Cloudflare"],
+      ["wait.example.com", false, "cf", null],
     ]);
   });
   it("counts days and warns once a day about the ones close to expiry", () => {

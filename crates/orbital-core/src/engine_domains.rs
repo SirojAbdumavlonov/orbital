@@ -32,8 +32,9 @@ impl Engine {
         self.domain_endpoints.read().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
-    /// DNS provider accounts from older versions: Orbital no longer connects to
-    /// providers, so delete their saved tokens and drop the table. Safe to run
+    /// DNS provider accounts from versions before 3.5.0, which removed them and
+    /// promised their tokens are gone: delete those and drop the table. (Accounts
+    /// connected since then are in `cloudflare_accounts`.) Safe to run
     /// at every start.
     pub fn forget_dns_accounts(&self) -> Result<()> {
         let ids: Vec<String> = {

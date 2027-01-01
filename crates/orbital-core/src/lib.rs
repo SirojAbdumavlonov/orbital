@@ -16,6 +16,7 @@ pub mod bundle;
 pub mod caches;
 pub mod certbot;
 pub mod cleanup;
+pub mod cloudflare;
 pub mod compare;
 pub mod config_edit;
 pub mod confighistory;

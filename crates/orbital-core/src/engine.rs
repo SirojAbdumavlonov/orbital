@@ -60,6 +60,8 @@ mod ai_calls;
 mod engine_admin;
 #[path = "engine_backup.rs"]
 mod engine_backup;
+#[path = "engine_cloudflare.rs"]
+mod engine_cloudflare;
 #[path = "engine_domains.rs"]
 mod engine_domains;
 #[path = "engine_files.rs"]
@@ -127,6 +129,7 @@ pub struct Engine {
     log_streams: Mutex<HashMap<String, (String, Stream)>>,
     deploying: Mutex<HashSet<String>>,
     domain_endpoints: std::sync::RwLock<engine_domains::Endpoints>,
+    cloudflare: engine_cloudflare::Cloudflare,
     /// The resolvers asked when checking a name; tests point them at local servers.
     dns_resolvers: std::sync::RwLock<Vec<(String, String)>>,
     uptime: std::sync::Mutex<uptime::Runtime>,
@@ -235,6 +238,7 @@ impl Engine {
             log_streams: Mutex::new(HashMap::new()),
             deploying: Mutex::new(HashSet::new()),
             domain_endpoints: Default::default(),
+            cloudflare: Default::default(),
             dns_resolvers: std::sync::RwLock::new(dns::RESOLVERS.iter().map(|(l, u)| (l.to_string(), u.to_string())).collect()),
             uptime: Default::default(),
             uptime_listener: Default::default(),

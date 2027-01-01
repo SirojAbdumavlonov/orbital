@@ -1,14 +1,21 @@
-import { ExternalLink, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Cloud, ExternalLink, List, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { confirm, Modal, Rows } from "../components/ui";
-import { api, asApiError, Domain, DomainInput } from "../lib/api";
+import { api, asApiError, CloudflareAccount, DnsZone, Domain, DomainInput } from "../lib/api";
 import { daysLeft, DomainRow, expiryLevel, expiryText } from "../lib/domains";
 import { useStore } from "../store";
 
 const BADGE = { expired: "badge bad", urgent: "badge bad", soon: "badge warn", fine: "badge ok" } as const;
 
 /** Every domain in one list: where it is registered, when it expires, who serves its DNS. */
-export function MyDomains({ rows, onChanged }: { rows: DomainRow[]; onChanged: () => void }) {
+export function MyDomains({ rows, connected, onChanged, onConnect, onOpenZone }: {
+  rows: DomainRow[];
+  /** A Cloudflare account is connected. */
+  connected: boolean;
+  onChanged: () => void;
+  onConnect: () => void;
+  onOpenZone: (account: CloudflareAccount, zone: DnsZone) => void;
+}) {
   const toast = useStore((x) => x.toast);
   const [editing, setEditing] = useState<{ name: string; saved: Domain | null } | "new" | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -20,6 +27,20 @@ export function MyDomains({ rows, onChanged }: { rows: DomainRow[]; onChanged: (
     try {
       const fresh = await api.refreshDomain(d.id);
       if (fresh.found.error) toast({ kind: "info", title: `Couldn't look up ${d.name}`, body: fresh.found.error });
+      onChanged();
+    } catch (e) {
+      fail("Couldn't look up the domain")(e);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  /** A domain known only from Cloudflare: saving it looks up its registrar and expiry, and turns reminders on. */
+  async function lookUp(name: string) {
+    setBusy(name);
+    try {
+      const d = await api.addDomain({ name, registrar: null, loginUrl: null, expires: null, notes: null });
+      if (d.found.error) toast({ kind: "info", title: `Couldn't look up ${name}`, body: d.found.error });
       onChanged();
     } catch (e) {
       fail("Couldn't look up the domain")(e);
@@ -45,8 +66,9 @@ export function MyDomains({ rows, onChanged }: { rows: DomainRow[]; onChanged: (
       {rows.length === 0 ? (
         <div className="empty"><div>
           <h3>Keep every domain in one place</h3>
-          <p>Type a domain's name and Orbital looks up where it is registered, when it expires and who serves its DNS, and reminds you before it expires.</p>
-          <button className="btn primary" onClick={() => setEditing("new")}><Plus size={13} /> Add domain</button>
+          <p>Type a domain's name and Orbital looks up where it is registered, when it expires and who serves its DNS, and reminds you before it expires. Domains at Cloudflare appear by themselves once you connect it.</p>
+          <button className="btn primary" onClick={() => setEditing("new")}><Plus size={13} /> Add domain</button>{" "}
+          {!connected && <button className="btn" onClick={onConnect}><Cloud size={13} /> Connect Cloudflare</button>}
         </div></div>
       ) : (
         <div className="scroll">
@@ -71,8 +93,10 @@ export function MyDomains({ rows, onChanged }: { rows: DomainRow[]; onChanged: (
                     </td>
                     <td title={d?.found.nameservers.join("\n") || undefined}>{r.dnsAt ?? <span className="faint">unknown</span>}</td>
                     <td className="nowrap domains-actions">
+                      {r.zone && <button className="btn" onClick={() => onOpenZone(r.zone!.account, r.zone!.zone)}><List size={13} /> Records</button>}
                       {d?.loginUrl && <button className="icon-btn" aria-label={`Sign in to manage ${r.name}`} title={`Open ${d.loginUrl}`} onClick={() => api.openDomainLogin(d.id).catch(fail("Couldn't open the page"))}><ExternalLink size={14} /></button>}
                       <button className="icon-btn" aria-label={`Edit ${r.name}`} title="Edit details" onClick={() => setEditing({ name: r.name, saved: d })}><Pencil size={14} /></button>
+                      {!d && <button className="icon-btn" aria-label={`Look up ${r.name}`} title="Find out where it's registered and when it expires, and be reminded" disabled={busy === r.name} onClick={() => lookUp(r.name)}><RefreshCw size={14} className={busy === r.name ? "spin" : ""} /></button>}
                       {d && <button className="icon-btn" aria-label={`Look up ${r.name} again`} title="Look up again" onClick={() => refresh(d)}><RefreshCw size={14} className={busy === d.id ? "spin" : ""} /></button>}
                       {d && <button className="icon-btn" aria-label={`Remove ${r.name}`} title="Remove from the list" onClick={() => remove(d)}><Trash2 size={14} /></button>}
                     </td>
@@ -81,6 +105,13 @@ export function MyDomains({ rows, onChanged }: { rows: DomainRow[]; onChanged: (
               })}
             </Rows>
           </table>
+          {rows.some((r) => !r.zone) && (
+            <p className="footnote domains-foot">
+              {connected
+                ? "Domains without a Records button aren't in your Cloudflare account. To change their records here, add them at Cloudflare (free) and set the nameservers it gives you where you bought the domain."
+                : "To change DNS records here, connect Cloudflare. It works for domains bought anywhere, once they are added there (free)."}
+            </p>
+          )}
         </div>
       )}
       {editing && (

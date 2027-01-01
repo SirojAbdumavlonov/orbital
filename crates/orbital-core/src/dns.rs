@@ -1,8 +1,8 @@
 //! DNS: what the public resolvers answer for a name.
 //!
 //! Checking a name needs no account: it asks public DNS-over-HTTPS
-//! resolvers, the same answer a browser or Let's Encrypt would get. Orbital
-//! no longer connects to DNS providers or changes records.
+//! resolvers, the same answer a browser or Let's Encrypt would get. Records
+//! are changed in cloudflare.rs.
 
 use crate::error::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -72,7 +72,7 @@ impl RecordType {
 
 // ---------- names and values ----------
 
-fn valid_hostname(name: &str, wildcard: bool) -> bool {
+pub(crate) fn valid_hostname(name: &str, wildcard: bool) -> bool {
     if name.is_empty() || name.len() > 253 {
         return false;
     }
