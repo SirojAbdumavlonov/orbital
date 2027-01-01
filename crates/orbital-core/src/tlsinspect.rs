@@ -183,11 +183,19 @@ fn explain(e: &rustls::Error) -> String {
     }
 }
 
+/// The TLS algorithms every connection here uses. Deprecated in rustls only
+/// because ring has no post-quantum key exchange; moving to aws-lc-rs means
+/// moving lettre, reqwest and suppaftp too, so that only one is compiled in.
+#[allow(deprecated)]
+pub(crate) fn ring_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 /// Connect and look. `roots` are the trusted authorities (the public ones in the app).
 pub async fn inspect_with(host: &str, port: u16, roots: rustls::RootCertStore, timeout: Duration) -> Result<TlsReport> {
     validate_target(host, port)?;
     let bare = host.trim_start_matches('[').trim_end_matches(']').to_string();
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(ring_provider());
     let inner = rustls::client::WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider.clone())
         .build()
         .map_err(|e| Error::Other(e.to_string()))?;
@@ -287,7 +295,7 @@ mod tests {
     #[tokio::test]
     async fn inspects_a_local_server() {
         use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(ring_provider());
         let cfg = rustls::ServerConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .unwrap()

@@ -20,10 +20,10 @@ export default defineConfig({
   envPrefix: ["VITE_", "TAURI_ENV_*"],
   build: {
     target: "safari15", // WKWebView on macOS 12+
-    minify: !process.env.TAURI_ENV_DEBUG ? "esbuild" : false,
+    minify: !process.env.TAURI_ENV_DEBUG,
     sourcemap: !!process.env.TAURI_ENV_DEBUG,
     chunkSizeWarningLimit: 6000,
-    rollupOptions: {
+    rolldownOptions: {
       output: {
         // Pages load on demand, which would make every shared icon a file of its own.
         // (Not experimentalMinChunkSize: it merges editor languages into what every launch loads.)

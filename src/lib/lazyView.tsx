@@ -1,4 +1,4 @@
-import { ComponentProps, ComponentType, lazy, ReactNode, Suspense, useState } from "react";
+import { type JSX, ComponentProps, ComponentType, lazy, ReactNode, Suspense, useState } from "react";
 import { Skeleton } from "../components/ui";
 
 /**

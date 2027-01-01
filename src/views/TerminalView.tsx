@@ -2,7 +2,7 @@ import { tr } from "../i18n/translate";
 import { openContextMenu } from "../components/ContextMenu";
 import { openServerWindow } from "../lib/windows";
 import { TermLayoutsMenu } from "../components/TermLayoutsMenu";
-import { copySelection, copyText, handleClipboardKey, pasteInto, termOs } from "../lib/termClipboard";
+import { copySelection, copyText, handleAltArrow, handleClipboardKey, pasteInto, termOs } from "../lib/termClipboard";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { WebLinksAddon } from "@xterm/addon-web-links";
@@ -213,7 +213,7 @@ const REFIT_MS = 70;
 export const FIT_NOW = "orbital:term-fit";
 
 export function useDockDrag(
-  hostRef: React.RefObject<HTMLDivElement>,
+  hostRef: React.RefObject<HTMLDivElement | null>,
   rects: ReturnType<typeof place>,
   focus: string | null,
   layout: Layout | null,
@@ -499,7 +499,7 @@ export const TerminalPane = memo(function TerminalPane({ sid, tab, visible, labe
   visibleRef.current = visible;
   const labelRef = useRef(label);
   labelRef.current = label;
-  const marks = useRef<CommandMarks>();
+  const marks = useRef<CommandMarks>(undefined);
   const [commands, setCommands] = useState<Ran[] | null>(null);
   const commandsOpen = useRef(false);
   commandsOpen.current = !!commands;
@@ -513,10 +513,10 @@ export const TerminalPane = memo(function TerminalPane({ sid, tab, visible, labe
   const broadcasting = useBroadcast((b) => b.on && b.targets.includes(paneId));
   const others = useBroadcast((b) => b.targets.length - 1);
   const host = useRef<HTMLDivElement>(null);
-  const fitRef = useRef<FitAddon>();
-  const gpuRef = useRef<{ refresh(): void; shown(on: boolean): void; dispose(): void }>();
-  const termRef = useRef<Terminal>();
-  const tidRef = useRef<string>();
+  const fitRef = useRef<FitAddon>(undefined);
+  const gpuRef = useRef<{ refresh(): void; shown(on: boolean): void; dispose(): void }>(undefined);
+  const termRef = useRef<Terminal>(undefined);
+  const tidRef = useRef<string | undefined>(undefined);
   const [recording, setRecording] = useState(false);
   const toast = useStore((x) => x.toast);
   const theme = useResolvedTheme();
@@ -534,9 +534,9 @@ export const TerminalPane = memo(function TerminalPane({ sid, tab, visible, labe
   const highlight = useSettings((x) => x.terminalHighlight);
   // The cursor and selection follow the accent colour.
   const termTheme = () => ({ ...termColors(scheme, theme, textColor, background === "app" ? APP_TERM_BG[darkStyle] : undefined), cursor: accent, selectionBackground: `${accent}40` });
-  const highlighter = useRef<InputHighlighter>();
+  const highlighter = useRef<InputHighlighter>(undefined);
   const outputColours = useSettings((x) => x.terminalOutputColours);
-  const outputHL = useRef<OutputHighlighter>();
+  const outputHL = useRef<OutputHighlighter>(undefined);
   const outColors = useRef<() => OutColors | null>(() => null);
   outColors.current = () => {
     if (!outputColours) return null;
@@ -878,6 +878,7 @@ export const TerminalPane = memo(function TerminalPane({ sid, tab, visible, labe
       }
       if (handleClipboardKey(term, e)) return false;
       if (menuKeyRef.current(e)) return false;
+      if (handleAltArrow(term, e)) return false;
       if (e.type === "keydown" && e.key === "ArrowRight" && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && suggRef.current.length > 0) {
         accept(suggRef.current[0]);
         return false;
