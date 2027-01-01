@@ -2507,7 +2507,10 @@ async fn ai_sessions_start_report_and_stop() {
     }
     // Only a stand-in of ours is ever replaced or removed.
     let bin = "$HOME/.local/bin/claude";
-    if run(format!("[ -e {bin} ] && ! grep -q orbital-it {bin} && echo real")).await.contains("real") {
+    if run(format!("[ -e {bin} ] && ! grep -q orbital-it {bin} && echo real"))
+        .await
+        .contains("real")
+    {
         return;
     }
     let dir = format!("/tmp/orbital it {}", std::process::id());
@@ -2522,12 +2525,23 @@ clear; printf 'All done.\n> '
 while [ ! -e quit ]; do sleep 0.3; done
 echo bye"#;
     let q = orbital_core::shell::quote;
-    run(format!("mkdir -p ~/.local/bin {d}/.git && printf '%s' {} > {bin} && chmod +x {bin}", q(fake), d = q(&dir))).await;
+    run(format!(
+        "mkdir -p ~/.local/bin {d}/.git && printf '%s' {} > {bin} && chmod +x {bin}",
+        q(fake),
+        d = q(&dir)
+    ))
+    .await;
 
     let setup = engine.ai_setup(&a.id).await.unwrap();
-    assert!(setup.tmux && setup.programs.iter().any(|p| p.id == "claude" && p.installed), "{setup:?}");
+    assert!(
+        setup.tmux && setup.programs.iter().any(|p| p.id == "claude" && p.installed),
+        "{setup:?}"
+    );
     assert!(engine.start_ai_session(&a.id, "claude", "/no/such/folder", "").await.is_err());
-    assert!(engine.start_ai_session(&a.id, "antigravity", &dir, "").await.is_err(), "not installed");
+    assert!(
+        engine.start_ai_session(&a.id, "antigravity", &dir, "").await.is_err(),
+        "not installed"
+    );
 
     let task = "--help 'quoted' $(touch /tmp/orbital-it-bad) \"x\"\nsecond line";
     let s = engine.start_ai_session(&a.id, "claude", &dir, task).await.unwrap();
@@ -2563,7 +2577,10 @@ echo bye"#;
     until(AiState::Ready).await;
     touch("quit").await;
     let over = until(AiState::Ended).await;
-    assert!(over.screen.iter().any(|l| l.contains("bye")), "what it printed last stays: {over:?}");
+    assert!(
+        over.screen.iter().any(|l| l.contains("bye")),
+        "what it printed last stays: {over:?}"
+    );
 
     // A pane number that belongs to another session now is left alone.
     let still = engine.stop_ai_session(&a.id, &s.pane, "orbital-ai-claude-other").await.unwrap();
@@ -2571,7 +2588,10 @@ echo bye"#;
     let left = engine.stop_ai_session(&a.id, &s.pane, &s.session).await.unwrap();
     assert!(left.iter().all(|x| x.pane != s.pane), "{left:?}");
     let log = serde_json::to_string(&engine.audit_query(&AuditFilter::default()).unwrap()).unwrap();
-    assert!(log.contains("ai_session.start") && !log.contains("second line"), "the task stays out of the log");
+    assert!(
+        log.contains("ai_session.start") && !log.contains("second line"),
+        "the task stays out of the log"
+    );
     run(format!("rm -rf {} {bin}", q(&dir))).await;
 }
 
@@ -6476,7 +6496,9 @@ async fn podman_works_as_docker_after_its_docker_command_is_added() {
     let engine = engine();
     let s = sudo_session(&engine, &e).await;
     let sid = s.id.as_str();
-    let _ = engine.run_command(sid, "dnf remove -y -q podman-docker; rm -f /etc/containers/nodocker", true).await;
+    let _ = engine
+        .run_command(sid, "dnf remove -y -q podman-docker; rm -f /etc/containers/nodocker", true)
+        .await;
     let made = engine
         .run_command(
             sid,
@@ -6502,14 +6524,26 @@ async fn podman_works_as_docker_after_its_docker_command_is_added() {
     // Root's containers, seen by a login user who has none of their own.
     let list = engine.list_containers(sid).await.unwrap();
     let web = list.iter().find(|c| c.names == "web").unwrap();
-    assert!(web.state == "running" && web.ports.contains("8080->80") && web.compose_project.as_deref() == Some("shop"), "{web:?}");
+    assert!(
+        web.state == "running" && web.ports.contains("8080->80") && web.compose_project.as_deref() == Some("shop"),
+        "{web:?}"
+    );
     let idle = list.iter().find(|c| c.names == "idle").unwrap();
     assert!(idle.compose_project.is_none() && idle.state != "running", "{idle:?}");
-    assert!(engine.container_stats(sid).await.unwrap().iter().any(|c| c.name == "web" && c.mem_usage.contains('/')));
+    assert!(engine
+        .container_stats(sid)
+        .await
+        .unwrap()
+        .iter()
+        .any(|c| c.name == "web" && c.mem_usage.contains('/')));
     assert!(engine.container_action(sid, "web", ContainerAction::Restart).await.unwrap().ok());
     assert!(!engine.container_logs(sid, "web", 20, None, None).await.unwrap().is_empty());
     let st = engine.docker_storage(sid).await.unwrap();
-    let img = st.images.iter().find(|i| i.reference.as_deref().is_some_and(|r| r.contains("nginx"))).unwrap();
+    let img = st
+        .images
+        .iter()
+        .find(|i| i.reference.as_deref().is_some_and(|r| r.contains("nginx")))
+        .unwrap();
     assert!(img.used_by.contains(&"web".to_string()) && img.running, "{img:?}");
     assert!(st.error.is_none() && st.networks.iter().any(|n| n.name == "podman"), "{st:?}");
     assert!(engine.docker_audit(sid).await.unwrap().checked >= 1);
@@ -6520,12 +6554,25 @@ async fn podman_works_as_docker_after_its_docker_command_is_added() {
     assert!(engine.install_docker_plugins(sid).await.unwrap_err().to_string().contains("Podman"));
 
     // The login user's own containers, once root has none.
-    let own = engine.run_command(sid, "podman rm -af >/dev/null; su - orbital -c 'podman create --name mine docker.io/library/alpine true'", true).await.unwrap();
+    let own = engine
+        .run_command(
+            sid,
+            "podman rm -af >/dev/null; su - orbital -c 'podman create --name mine docker.io/library/alpine true'",
+            true,
+        )
+        .await
+        .unwrap();
     assert!(own.ok(), "{own:?}");
     engine.docker_version(sid).await.unwrap();
     let list = engine.list_containers(sid).await.unwrap();
     assert_eq!(list.iter().map(|c| c.names.as_str()).collect::<Vec<_>>(), ["mine"]);
-    assert!(engine.docker_storage(sid).await.unwrap().images.iter().any(|i| i.used_by == ["mine"]));
+    assert!(engine
+        .docker_storage(sid)
+        .await
+        .unwrap()
+        .images
+        .iter()
+        .any(|i| i.used_by == ["mine"]));
     let _ = engine.container_action(sid, "mine", ContainerAction::ForceRemove).await;
 }
 

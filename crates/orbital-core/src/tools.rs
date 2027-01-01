@@ -623,9 +623,15 @@ garbage line\n";
     fn podman_is_one_tab_with_docker() {
         let bare = "@@tool docker\n@@tool podman\nbin=/usr/bin/podman\n";
         assert_eq!(parse_detect(bare)[0].id, "podman");
-        let shim = format!("{}@@podman-docker\n", bare.replace("@@tool docker\n", "@@tool docker\nbin=/usr/bin/docker\n"));
+        let shim = format!(
+            "{}@@podman-docker\n",
+            bare.replace("@@tool docker\n", "@@tool docker\nbin=/usr/bin/docker\n")
+        );
         let t = parse_detect(&shim);
-        assert_eq!((t.len(), t[0].id.as_str(), t[0].name.as_str(), t[0].running), (1, "docker", "Podman", true));
+        assert_eq!(
+            (t.len(), t[0].id.as_str(), t[0].name.as_str(), t[0].running),
+            (1, "docker", "Podman", true)
+        );
         let both = parse_detect("@@tool docker\nbin=/usr/bin/docker\nproc=dockerd\n@@tool podman\nbin=/usr/bin/podman\n");
         assert_eq!((both.len(), both[0].name.as_str()), (1, "Docker"));
     }

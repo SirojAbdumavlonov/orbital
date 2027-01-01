@@ -4819,14 +4819,16 @@ impl Engine {
         let s = self.session(sid).await?;
         let what = crate::aisessions::describe(program, folder);
         let run = s.start_ai_session(program, folder, task);
-        self.audited(&s, Category::Terminal, "ai_session.start", Some(&what), None, run).await
+        self.audited(&s, Category::Terminal, "ai_session.start", Some(&what), None, run)
+            .await
     }
 
     /// Stop one, by its tmux pane. Returns those still running.
     pub async fn stop_ai_session(&self, sid: &str, pane: &str, session: &str) -> Result<Vec<crate::aisessions::AiSession>> {
         let s = self.session(sid).await?;
         let run = s.stop_ai_session(pane, session);
-        self.audited(&s, Category::Terminal, "ai_session.stop", Some(session), None, run).await
+        self.audited(&s, Category::Terminal, "ai_session.stop", Some(session), None, run)
+            .await
     }
 
     pub(crate) async fn terminal_session(&self, tid: &str) -> Result<String> {

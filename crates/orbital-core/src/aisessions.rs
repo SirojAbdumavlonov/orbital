@@ -308,8 +308,7 @@ fn pane_id(pane: &str) -> Result<&str> {
     let ok = pane
         .strip_prefix('%')
         .is_some_and(|n| !n.is_empty() && n.len() < 10 && n.bytes().all(|b| b.is_ascii_digit()));
-    ok.then_some(pane)
-        .ok_or_else(|| Error::InvalidInput("not a tmux pane".into()))
+    ok.then_some(pane).ok_or_else(|| Error::InvalidInput("not a tmux pane".into()))
 }
 
 /// The folder as shell text: absolute, or under the home folder.
@@ -400,7 +399,10 @@ impl SshSession {
             return Err(Error::Other(if said("no-tmux") {
                 "tmux is not installed on this server".into()
             } else if said("no-folder") {
-                format!("there is no folder {folder} on this server, or {} can't open it", self.profile.username)
+                format!(
+                    "there is no folder {folder} on this server, or {} can't open it",
+                    self.profile.username
+                )
             } else if said("no-program") {
                 format!("{} is not installed for {} on this server", p.name, self.profile.username)
             } else {
@@ -451,16 +453,23 @@ mod tests {
             pane 9|bad|@9|990|400|claude|||/srv|x\n";
         let l = parse_list(out);
         assert_eq!(l.len(), 3, "{l:?}");
-        assert_eq!((l[0].pane.as_str(), l[0].window, l[0].ours, l[0].state), ("%3", 4, true, AiState::Working));
+        assert_eq!(
+            (l[0].pane.as_str(), l[0].window, l[0].ours, l[0].state),
+            ("%3", 4, true, AiState::Working)
+        );
         assert_eq!(l[0].title.as_deref(), Some("Fix the | checkout"));
         assert_eq!(l[0].screen, ["hello", " esc to interrupt"]);
-        assert_eq!((l[1].name.as_str(), l[1].ours, l[1].state, &l[1].title), ("Codex", false, AiState::Ready, &None));
+        assert_eq!(
+            (l[1].name.as_str(), l[1].ours, l[1].state, &l[1].title),
+            ("Codex", false, AiState::Ready, &None)
+        );
         assert_eq!(l[2].state, AiState::Ended);
     }
 
     #[test]
     fn knows_a_question_from_an_answer() {
-        let claude = " Bash command\n   npm test\n Do you want to proceed?\n ❯ 1. Yes\n   2. Yes, and don't ask again\n   3. No\n Esc to cancel";
+        let claude =
+            " Bash command\n   npm test\n Do you want to proceed?\n ❯ 1. Yes\n   2. Yes, and don't ask again\n   3. No\n Esc to cancel";
         let codex = "  Would you like to run the following command?\n  $ make\n› 1. Yes, proceed (y)\n  2. No, and tell Codex what to do differently (esc)";
         let boxed = "│ Allow execution? │\n│ ● 1. Yes, allow once │\n│   2. No │";
         let second = "  1. Yes\n❯ 2. No";

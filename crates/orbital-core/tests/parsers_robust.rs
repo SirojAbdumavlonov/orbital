@@ -380,7 +380,9 @@ fn parsers_never_panic_on_odd_output() {
             "findservers::parse_*",
             Box::new(|s| {
                 drop(findservers::parse_tailscale(s));
-                drop(findservers::parse_proxmox(&format!("@@proxmox\n@@list {s}\n@@vm 1 {s}\n@@ct 2 {s}")));
+                drop(findservers::parse_proxmox(&format!(
+                    "@@proxmox\n@@list {s}\n@@vm 1 {s}\n@@ct 2 {s}"
+                )));
             }),
         ),
         (
@@ -388,7 +390,9 @@ fn parsers_never_panic_on_odd_output() {
             Box::new(|s| {
                 drop(aisessions::parse_setup(s));
                 drop(aisessions::parse_list(s));
-                drop(aisessions::parse_list(&format!("now {s}\nhost {s}\npane %1|a|@1|1|1|claude|claude||{s}\n {s}\npane {s}")));
+                drop(aisessions::parse_list(&format!(
+                    "now {s}\nhost {s}\npane %1|a|@1|1|1|claude|claude||{s}\n {s}\npane {s}"
+                )));
             }),
         ),
         (

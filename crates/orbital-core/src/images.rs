@@ -445,7 +445,10 @@ Build Cache|512.5MB
     #[test]
     fn podman_images_in_use_are_not_offered_as_unused() {
         let st = parse("@@images\n{\"ID\":\"sha256:aa\",\"Repository\":\"docker.io/library/nginx\",\"Tag\":\"alpine\",\"Size\":\"69.8 MB\",\"CreatedSince\":\"3 weeks ago\"}\n@@uses\naa|web|true||podman,\n@@networks\nbb|podman|\n@@df\n@@end\n");
-        assert_eq!((st.images[0].used_by.as_slice(), st.images[0].running, st.unused_bytes()), (&["web".to_string()][..], true, 0));
+        assert_eq!(
+            (st.images[0].used_by.as_slice(), st.images[0].running, st.unused_bytes()),
+            (&["web".to_string()][..], true, 0)
+        );
         assert_eq!(st.images[0].size, 69_800_000);
     }
 

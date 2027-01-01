@@ -100,7 +100,11 @@ pub fn parse_tailscale(json: &str) -> Tailnet {
             let name = if short.is_empty() { text(p, "HostName") } else { short.clone() };
             Some(FoundServer {
                 name: if name.is_empty() { host.clone() } else { name },
-                also: ips.into_iter().chain([dns, short]).filter(|a| !a.is_empty() && *a != host).collect(),
+                also: ips
+                    .into_iter()
+                    .chain([dns, short])
+                    .filter(|a| !a.is_empty() && *a != host)
+                    .collect(),
                 host: Some(host),
                 online: p.get("Online").and_then(Value::as_bool).unwrap_or(false),
                 detail: os,
@@ -116,7 +120,11 @@ pub fn parse_tailscale(json: &str) -> Tailnet {
 }
 
 fn sort(s: &mut [FoundServer]) {
-    s.sort_by(|a, b| b.online.cmp(&a.online).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    s.sort_by(|a, b| {
+        b.online
+            .cmp(&a.online)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
 }
 
 /// An IP address another machine can reach.
@@ -208,7 +216,10 @@ fn guest_addresses(json: &str) -> Vec<String> {
         .flatten()
         .filter(|i| {
             let n = i.get("name").and_then(Value::as_str).unwrap_or("");
-            n != "lo" && !["docker", "br-", "veth", "cni", "flannel", "virbr"].iter().any(|p| n.starts_with(p))
+            n != "lo"
+                && !["docker", "br-", "veth", "cni", "flannel", "virbr"]
+                    .iter()
+                    .any(|p| n.starts_with(p))
         })
         .filter_map(|i| i.get("ip-addresses")?.as_array())
         .flatten()
@@ -254,11 +265,20 @@ mod tests {
         let g = parse_proxmox(out).unwrap();
         assert_eq!(g.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["dns", "web", "old"]);
         assert_eq!(g[0].host.as_deref(), Some("192.0.2.11"));
-        assert_eq!((g[1].host.as_deref(), &g[1].also), (Some("192.0.2.10"), &vec!["2001:db8::5".to_string()]));
-        assert_eq!((g[2].host.as_deref(), g[2].online, g[2].detail.as_str()), (None, false, "vm 102 on pve2"));
+        assert_eq!(
+            (g[1].host.as_deref(), &g[1].also),
+            (Some("192.0.2.10"), &vec!["2001:db8::5".to_string()])
+        );
+        assert_eq!(
+            (g[2].host.as_deref(), g[2].online, g[2].detail.as_str()),
+            (None, false, "vm 102 on pve2")
+        );
         assert!(parse_proxmox("").is_none());
         assert_eq!(parse_proxmox("@@proxmox\n@@list \n"), Some(vec![]));
-        let o = std::process::Command::new("sh").args(["-n", "-c", &proxmox_script()]).output().unwrap();
+        let o = std::process::Command::new("sh")
+            .args(["-n", "-c", &proxmox_script()])
+            .output()
+            .unwrap();
         assert!(o.status.success());
     }
 }

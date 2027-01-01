@@ -2068,12 +2068,23 @@ pub async fn ai_sessions(engine: Eng<'_>, session_id: String) -> R<Vec<orbital_c
 }
 
 #[tauri::command]
-pub async fn start_ai_session(engine: Eng<'_>, session_id: String, program: String, folder: String, task: String) -> R<orbital_core::aisessions::AiSession> {
+pub async fn start_ai_session(
+    engine: Eng<'_>,
+    session_id: String,
+    program: String,
+    folder: String,
+    task: String,
+) -> R<orbital_core::aisessions::AiSession> {
     engine.start_ai_session(&session_id, &program, &folder, &task).await
 }
 
 #[tauri::command]
-pub async fn stop_ai_session(engine: Eng<'_>, session_id: String, pane: String, session: String) -> R<Vec<orbital_core::aisessions::AiSession>> {
+pub async fn stop_ai_session(
+    engine: Eng<'_>,
+    session_id: String,
+    pane: String,
+    session: String,
+) -> R<Vec<orbital_core::aisessions::AiSession>> {
     engine.stop_ai_session(&session_id, &pane, &session).await
 }
 

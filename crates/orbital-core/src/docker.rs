@@ -188,7 +188,11 @@ pub fn parse_ps(out: &str) -> Vec<Container> {
             let compose_service = label("com.docker.compose.service").or_else(|| given(&p.service));
             Container {
                 // Podman 3 writes "Created".
-                state: p.state.filter(|s| !s.is_empty()).map(|s| s.to_lowercase()).unwrap_or_else(|| infer_state(&p.status)),
+                state: p
+                    .state
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.to_lowercase())
+                    .unwrap_or_else(|| infer_state(&p.status)),
                 id: p.id,
                 names: p.names,
                 image: p.image,
@@ -257,7 +261,12 @@ impl SshSession {
     }
 
     /// Runs a script of docker commands as the user whose containers Orbital shows.
-    pub(crate) async fn docker_script(&self, cmd: &str, input: Option<&[u8]>, timeout: std::time::Duration) -> Result<(String, ExecOutput)> {
+    pub(crate) async fn docker_script(
+        &self,
+        cmd: &str,
+        input: Option<&[u8]>,
+        timeout: std::time::Duration,
+    ) -> Result<(String, ExecOutput)> {
         if self.container_runtime().await != Runtime::PodmanRoot {
             let o = self.exec_with_input(cmd, input, timeout).await?;
             if !(is_socket_denied(&o) && self.elevation_needed()) {
@@ -295,8 +304,16 @@ impl SshSession {
             Runtime::Docker
         } else {
             let any = |o: &ExecOutput| o.ok() && !o.stdout.trim().is_empty();
-            let root = self.elevation_needed() && self.exec_inspect("podman ps -aq | head -n 1").await.is_ok_and(|(o, as_root)| as_root && any(&o));
-            if root { Runtime::PodmanRoot } else { Runtime::PodmanUser }
+            let root = self.elevation_needed()
+                && self
+                    .exec_inspect("podman ps -aq | head -n 1")
+                    .await
+                    .is_ok_and(|(o, as_root)| as_root && any(&o));
+            if root {
+                Runtime::PodmanRoot
+            } else {
+                Runtime::PodmanUser
+            }
         };
         *self.runtime.lock().unwrap() = Some(r);
         Ok(Some(r))
