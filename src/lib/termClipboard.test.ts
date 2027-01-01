@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clipboardKey } from "./termClipboard";
+import { altArrow, clipboardKey } from "./termClipboard";
 
 const key = (code: string, mods: string = "") => ({ code, ctrlKey: mods.includes("c"), shiftKey: mods.includes("s"), altKey: mods.includes("a"), metaKey: mods.includes("m") });
 
@@ -23,5 +23,21 @@ describe("terminal copy and paste keys", () => {
     expect(clipboardKey(key("Insert", "s"), "linux", false)).toBe("paste");
     expect(clipboardKey(key("KeyV", "ca"), "windows", false)).toBeNull();
     expect(clipboardKey(key("KeyC"), "windows", true)).toBeNull();
+  });
+});
+
+describe("Alt with an arrow", () => {
+  const press = (k: string, more = {}) => ({ key: k, altKey: true, ctrlKey: false, shiftKey: false, metaKey: false, ...more });
+  it("moves by a word, as shells expect it on each system", () => {
+    expect(altArrow(press("ArrowLeft"), "mac")).toBe("\x1bb");
+    expect(altArrow(press("ArrowRight"), "mac")).toBe("\x1bf");
+    expect(altArrow(press("ArrowUp"), "mac")).toBeNull();
+    expect(altArrow(press("ArrowLeft"), "linux")).toBe("\x1b[1;5D");
+    expect(altArrow(press("ArrowDown"), "windows")).toBe("\x1b[1;5B");
+  });
+  it("leaves every other combination to the terminal", () => {
+    expect(altArrow(press("ArrowLeft", { altKey: false }), "mac")).toBeNull();
+    expect(altArrow(press("ArrowLeft", { shiftKey: true }), "linux")).toBeNull();
+    expect(altArrow(press("b"), "mac")).toBeNull();
   });
 });

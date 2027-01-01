@@ -37,7 +37,7 @@ fn err(e: FtpError) -> Error {
 pub(crate) fn tls_connector() -> AsyncRustlsConnector {
     use tokio_rustls::rustls;
     let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let config = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(crate::tlsinspect::ring_provider()))
         .with_safe_default_protocol_versions()
         .expect("TLS versions")
         .with_root_certificates(roots)

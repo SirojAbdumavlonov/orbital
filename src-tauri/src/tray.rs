@@ -77,9 +77,7 @@ fn build(app: &AppHandle, open: &str, quit: &str) -> tauri::Result<Icon> {
     let mut b = TrayIconBuilder::with_id("orbital").tooltip("Orbital").menu(&menu);
     #[cfg(target_os = "macos")]
     {
-        b = b
-            .icon(tauri::image::Image::from_bytes(include_bytes!("../icons/tray-macos.png"))?)
-            .icon_as_template(true);
+        b = b.icon_templated(tauri::image::Image::from_bytes(include_bytes!("../icons/tray-macos.png"))?);
     }
     #[cfg(not(target_os = "macos"))]
     if let Some(icon) = app.default_window_icon() {

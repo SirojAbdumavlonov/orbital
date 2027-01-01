@@ -58,6 +58,26 @@ export async function pasteInto(term: Terminal) {
   term.focus();
 }
 
+/**
+ * What Alt (Option) with an arrow sends: the keys shells know for moving by a
+ * word. xterm.js did this itself until version 6. Pure; tested.
+ */
+export function altArrow(e: Pick<KeyboardEvent, "key" | "ctrlKey" | "shiftKey" | "altKey" | "metaKey">, os: TermOs): string | null {
+  if (!e.altKey || e.ctrlKey || e.shiftKey || e.metaKey) return null;
+  if (os === "mac") return e.key === "ArrowLeft" ? "\x1bb" : e.key === "ArrowRight" ? "\x1bf" : null;
+  const end = ({ ArrowLeft: "D", ArrowRight: "C", ArrowUp: "A", ArrowDown: "B" } as Record<string, string>)[e.key];
+  return end ? `\x1b[1;5${end}` : null;
+}
+
+/** Handles Alt with an arrow. True when it was one: the terminal must then ignore it. */
+export function handleAltArrow(term: Terminal, e: KeyboardEvent): boolean {
+  const keys = altArrow(e, termOs);
+  if (!keys) return false;
+  e.preventDefault();
+  if (e.type === "keydown") term.input(keys);
+  return true;
+}
+
 /** Handles a copy or paste key. True when it was one: the terminal must then ignore it. */
 export function handleClipboardKey(term: Terminal, e: KeyboardEvent): boolean {
   const act = clipboardKey(e, termOs, term.hasSelection());

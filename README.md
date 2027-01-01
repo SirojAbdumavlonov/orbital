@@ -108,7 +108,7 @@ After that Orbital updates itself, without any warning: it checks for a new vers
 | SSH / SFTP | `russh` + `russh-sftp` | Pure-Rust SSH2 implementation, async (tokio), with agent support. No OpenSSL or libssh2 to ship. |
 | Secrets | Encrypted vault (ChaCha20-Poly1305) in a hidden data folder | Keyed to the Mac; no Keychain prompts, even for unsigned or rebuilt apps. |
 | Local data | **SQLite** (`rusqlite`, bundled) | Profiles (no secrets), pinned host keys, the audit log and settings. One file, `0600`. |
-| UI | React 18 + TypeScript + Vite, Zustand; Radix Dialog, Sonner, cmdk, NumberFlow | Plain CSS with theme variables (light and dark). |
+| UI | React 19 + TypeScript + Vite, Zustand; Radix Dialog, Sonner, cmdk, NumberFlow | Plain CSS with theme variables (light and dark). |
 | Editor | Monaco, self-hosted | Works offline and under a strict CSP. |
 | Terminal | xterm.js | |
 | Type | The system font (Mono look) or IBM Plex Sans (Orbital look) + JetBrains Mono, bundled | |

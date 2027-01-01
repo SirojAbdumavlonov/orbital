@@ -3,6 +3,13 @@
 What each release was checked with, and what was not verified at the time.
 Old entries are records, not the current state.
 
+## Status (library updates; unreleased, 2027-01-01)
+- Moved together, because one at a time they refuse each other: React 19, Vite 8 with plugin-react 6 and Vitest 4, xterm.js 6 with its add-ons, Monaco 0.58, the Tauri crates and their npm halves, suppaftp 13, rustls 0.23.49 and the other minor Rust updates.
+- xterm.js 6 no longer turns Alt+arrow into word jumps (`altArrow` in `lib/termClipboard.ts` does it now, tested) and draws its own scrollbar (styled in `styles.css`). Vitest stays at 4: version 5 refuses Node 25.
+- rustls calls its ring provider deprecated (no post-quantum key exchange). Kept in one place, `tlsinspect::ring_provider`: switching means lettre, reqwest and suppaftp too.
+- 615 vitest tests, typecheck, build (1.05 MB at startup), 568 engine tests, clippy, live storage tests (FTP, WebDAV, S3), all 97 live SSH tests on Ubuntu 24.04 (the firewalld and Mosh servers were not started, so those did nothing). In the demo: all server tabs, the terminal, the editor and its diff, without console errors; the production build too.
+- **Not yet verified**: the built app on macOS, Windows and Linux (the demo runs in Chromium).
+
 ## Status (Cloudflare domains again; unreleased, 2026-12-31)
 - Engine, commands, Domains page, New website, demo. `dns_mock.rs` runs connect, list, create, change, delete, audit and the Touch ID gate against a fake Cloudflare. In the demo: connecting (wrong token, empty account), records, look-up, New website saving two records and reading them back.
 - The real API refuses made-up tokens the way the client expects. Tried by hand with a real Cloudflare account in the development build on 2026-12-31: reported working.

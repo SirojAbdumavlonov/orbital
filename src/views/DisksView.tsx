@@ -1,3 +1,4 @@
+import type { JSX } from "react";
 import { AlertTriangle, CheckCircle2, HardDrive, RefreshCw, XCircle } from "lucide-react";
 import { BlockDevice, api, DiskReport } from "../lib/api";
 import { bytes } from "../lib/format";

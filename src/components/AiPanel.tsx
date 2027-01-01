@@ -7,7 +7,7 @@ import { tr } from "../i18n/translate";
 import { api, asApiError } from "../lib/api";
 import { AiRun, useAiPanel } from "../lib/askAi";
 import { codeFont, useAccentColor, useResolvedTheme, useSettings, useTermBase } from "../lib/settings";
-import { copyText, handleClipboardKey } from "../lib/termClipboard";
+import { copyText, handleAltArrow, handleClipboardKey } from "../lib/termClipboard";
 import { APP_TERM_BG, termColors } from "../lib/termThemes";
 import { keySender } from "../lib/typeahead";
 import { confirm } from "./ui";
@@ -59,7 +59,7 @@ export function AiPanel() {
 
 function Conversation({ run }: { run: AiRun }) {
   const host = useRef<HTMLDivElement>(null);
-  const term = useRef<Terminal>();
+  const term = useRef<Terminal>(undefined);
   const [ended, setEnded] = useState(false);
   const [folder] = useState(() => folderNote(run.program.id));
   const theme = useResolvedTheme();
@@ -93,7 +93,7 @@ function Conversation({ run }: { run: AiRun }) {
     refit();
     const send = keySender((d) => (tid ? api.terminalWrite(tid, d) : Promise.resolve()));
     const input = t.onData((d) => send(d));
-    t.attachCustomKeyEventHandler((e) => !handleClipboardKey(t, e));
+    t.attachCustomKeyEventHandler((e) => !handleClipboardKey(t, e) && !handleAltArrow(t, e));
     const select = t.onSelectionChange(() => {
       const picked = t.getSelection();
       if (picked && useSettings.getState().terminalCopyOnSelect) void copyText(picked);

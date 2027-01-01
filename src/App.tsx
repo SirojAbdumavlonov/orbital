@@ -3,7 +3,7 @@ import { useDomainWatch } from "./lib/domainWatch";
 import { closing } from "./lib/closing";
 import { ShortcutSheet } from "./components/Shortcuts";
 import { ArrowLeft, PanelRightClose } from "lucide-react";
-import { memo, useEffect, useRef, useState } from "react";
+import { type JSX, memo, useEffect, useRef, useState } from "react";
 import { Modal } from "./components/ui";
 import { useNavigationGestures } from "./lib/navigation";
 import { useSidebarFold } from "./lib/sidebarFold";

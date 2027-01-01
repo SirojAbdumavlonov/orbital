@@ -2642,3 +2642,6 @@ body.file-dragging { user-select: none; cursor: grabbing; }
 .log-groups > div { display: grid; grid-template-columns: 64px 1fr; gap: 12px; padding: 3px 0; border-bottom: 1px solid var(--row-line); white-space: pre-wrap; }
 .log-groups b { text-align: right; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--ink); }
 .peek-values { align-self: flex-start; }
+
+/* The terminal draws its own scrollbar (xterm.js 6): as slim and round as the system's. */
+.xterm .xterm-scrollable-element > .scrollbar > .slider { box-sizing: border-box; border: 4px solid transparent; border-radius: 7px; background-clip: padding-box !important; }
