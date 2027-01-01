@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 3.21.0 (2027-01-01)
+
 - **AI sessions**: start Claude Code, Codex, OpenCode or Antigravity CLI on a server with one click, in the folder you choose and with a first task if you like. It goes on when you disconnect or close Orbital. The new AI sessions tab shows which ones work, wait for your answer or are done, and a message tells you when one needs you. Orbital asks for no API key: each program signs in with your own account.
 - **Seven more apps to install**: Immich (photos), Jellyfin (films and music), Paperless-ngx (documents), Open WebUI with Ollama (private AI chat without an API key), FreshRSS, Stirling PDF and Actual Budget. As before, each app is open only to the server itself until you publish it.
 - **Find my servers**: Orbital lists the servers in your Tailscale network, and the virtual machines and containers of a Proxmox server you are connected to. Add opens the form with the name and address filled in, and machines behind Proxmox connect through it. No key is needed.
