@@ -178,6 +178,12 @@ fn parsers_never_panic_on_odd_output() {
         ),
         ("cleanup::parse_scan", Box::new(|s| drop(cleanup::parse_scan(s)))),
         ("deploy::parse_checkout", Box::new(|s| drop(deploy::parse_checkout(s)))),
+        (
+            "project::parse",
+            Box::new(|s| drop(project::plan("/srv/x", &project::parse(s), &[]))),
+        ),
+        ("project::parse_check", Box::new(|s| drop(project::parse_check(s)))),
+        ("project::parse_env", Box::new(|s| drop(project::parse_env(s)))),
         ("docker::parse_ps", Box::new(|s| drop(docker::parse_ps(s)))),
         ("docker::parse_stats", Box::new(|s| drop(docker::parse_stats(s)))),
         ("cron::parse_schedule", Box::new(|s| drop(cron::parse_schedule(s)))),

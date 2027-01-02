@@ -4,7 +4,7 @@ import { askAbout } from "../lib/askAbout";
 import { OPEN_COMMANDS } from "../lib/commands";
 import { Command } from "cmdk";
 import { useOfferSshImport } from "../lib/sshImportable";
-import { BookOpen, Boxes, FileText, Activity, ArrowRightLeft, Cable, HeartPulse, SquareCode, ArrowLeft, ArrowRight, Download, FileInput, FolderTree, Globe, Gauge, Home, KeyRound, LifeBuoy, ListChecks, MessageSquare, Moon, Plug, Plus, RefreshCw, Server, Settings, Sparkles, SquareTerminal, Sun, Unplug, Video, Lock, Radar } from "lucide-react";
+import { BookOpen, Boxes, FileText, Activity, ArrowRightLeft, Cable, HeartPulse, SquareCode, ArrowLeft, ArrowRight, Download, FileInput, FolderTree, Globe, Gauge, Home, KeyRound, LifeBuoy, ListChecks, MessageSquare, Moon, Plug, Plus, RefreshCw, Server, Settings, Sparkles, SquareTerminal, Sun, Unplug, Video, Lock, Radar, Rocket } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, asApiError } from "../lib/api";
 import { confirm } from "./ui";
@@ -115,6 +115,9 @@ export function CommandMenu() {
               const Icon = toolIcon(t);
               return <Command.Item key={`open-${t.id}`} value={`open ${t.name} ${t.category}`} onSelect={run(() => { st.setActive(s.info.id); st.openTool(s.info.id, t.id); })}><Icon size={14} /> Open {t.name}<span className="cmdk-hint">{t.category}</span></Command.Item>;
             })}
+            {s.info.protocol === "sftp" && (
+              <Command.Item value="put my project online deploy host website app github git node python docker" onSelect={run(() => { st.setActive(s.info.id); st.openTool(s.info.id, "deploy"); st.setPutOnline(s.info.id); })}><Rocket size={14} /> Put my project online…<span className="cmdk-hint">Deploy</span></Command.Item>
+            )}
             {s.tools?.some((t) => t.id === "nginx") && (
               <Command.Item value="new website site domain nginx https" onSelect={run(() => { st.setActive(s.info.id); st.openTool(s.info.id, "nginx"); st.setNewWebsite(s.info.id); })}><Globe size={14} /> New website…<span className="cmdk-hint">nginx</span></Command.Item>
             )}

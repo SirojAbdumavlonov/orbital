@@ -1787,6 +1787,7 @@ async fn tunnels_logs_and_deploys() {
                 build: "cat VERSION > built.txt".into(),
                 restart_kind: RestartKind::Command,
                 restart_target: Some("touch restarted".into()),
+                local_folder: None,
             },
         )
         .unwrap();
@@ -1868,7 +1869,10 @@ async fn new_website_server_block_is_written_validated_and_rolled_back() {
     let input = WebsiteInput {
         domain: domain.clone(),
         include_www: true,
-        site: SiteKind::Static { root: root.clone() },
+        site: SiteKind::Static {
+            root: root.clone(),
+            spa: false,
+        },
     };
 
     // Bad input is refused before anything is sent.
@@ -1878,7 +1882,10 @@ async fn new_website_server_block_is_written_validated_and_rolled_back() {
     };
     assert!(matches!(engine.create_website(&s.id, &bad).await, Err(Error::InvalidInput(_))));
     let bad = WebsiteInput {
-        site: SiteKind::Static { root: "/etc".into() },
+        site: SiteKind::Static {
+            root: "/etc".into(),
+            spa: false,
+        },
         ..input.clone()
     };
     assert!(matches!(engine.website_plan(&s.id, &bad).await, Err(Error::InvalidInput(_))));
@@ -1936,6 +1943,16 @@ async fn new_website_server_block_is_written_validated_and_rolled_back() {
         .unwrap();
     assert!(page.stdout.contains(&format!("{domain} is served by nginx")), "{page:?}");
 
+    // Hidden files in the folder aren't given to visitors.
+    root_ok(&engine, &s.id, &format!("echo PASSWORD=x > {root}/.env && chmod 644 {root}/.env")).await;
+    let hidden = root_ok(
+        &engine,
+        &s.id,
+        &format!("curl -s -o /dev/null -w '%{{http_code}}' -H 'Host: {domain}' http://127.0.0.1/.env"),
+    )
+    .await;
+    assert_eq!(hidden, "404");
+
     // A second time it's refused: the file exists and the name is served.
     let again = engine.website_plan(&s.id, &input).await.unwrap();
     assert!(again.blockers.len() >= 2, "{:?}", again.blockers);
@@ -1981,7 +1998,7 @@ async fn new_website_server_block_is_written_validated_and_rolled_back() {
             "{}",
             view.file
         );
-        assert_eq!(view.routes.len(), 1, "{:?}", view.routes);
+        assert_eq!(view.routes.len(), 2, "the pages, and hidden files refused: {:?}", view.routes);
         let original = engine.run_command(&s.id, &format!("cat {}", view.file), true).await.unwrap().stdout;
         let redirect = Route {
             path: "/old".into(),
@@ -3357,6 +3374,7 @@ async fn new_service_runs_keeps_secrets_out_and_is_removed() {
         workdir: Some("/tmp".into()),
         user: None,
         restart: Restart::Always,
+        env_file: None,
         env: vec![("API_TOKEN".into(), "not-a-real-secret-123".into())],
     };
     let (active, out) = engine.create_service(&s.id, &spec).await.unwrap();
@@ -4821,6 +4839,7 @@ async fn service_limits_are_written_applied_and_removed() {
         workdir: None,
         user: None,
         restart: Restart::No,
+        env_file: None,
         env: vec![],
     };
     engine.create_service(&s.id, &spec).await.unwrap();
@@ -5551,6 +5570,7 @@ async fn a_git_push_is_deployed_by_the_server() {
                 build: "grep -qv broken version\ncp version ../running".into(),
                 restart_kind: RestartKind::None,
                 restart_target: None,
+                local_folder: None,
             },
         )
         .unwrap();
@@ -7441,4 +7461,231 @@ async fn how_long_opening_takes() {
         file.push(t.elapsed().as_millis());
     }
     println!("open a server, ms: {open:?}; open a file, ms: {file:?}");
+}
+
+// ---------- put my project online ----------
+
+fn start_spec(name: &str, w: &orbital_core::project::Way) -> orbital_core::project::StartSpec {
+    orbital_core::project::StartSpec {
+        name: name.into(),
+        sub: String::new(),
+        kind: w.kind,
+        build: w.build.clone(),
+        start: w.start.clone(),
+        port: w.port,
+        inner_port: w.inner_port,
+        output: w.output.clone(),
+        node: w.node,
+        needs: w.needs.iter().map(|n| n.id.clone()).collect(),
+        swap_mb: None,
+        env: vec![],
+        branch: None,
+        local_folder: None,
+    }
+}
+
+/// Removes what a project test made (also what an earlier, failed run left).
+async fn forget_project(engine: &Engine, sid: &str, name: &str) {
+    root_ok(
+        engine,
+        sid,
+        &format!("systemctl disable --now {name}.service 2>/dev/null; if [ -f /srv/{name}/compose.orbital.yaml ]; then docker compose -f /srv/{name}/compose.orbital.yaml down --rmi local 2>/dev/null; fi; rm -rf /srv/{name} /etc/orbital/projects/{name} /etc/orbital/env/{name}.env /etc/systemd/system/{name}.service ~{u}/.ssh/orbital_{name}*; systemctl daemon-reload", u = env().unwrap().user),
+    )
+    .await;
+}
+
+const PY_APP: &str = r#"import http.server, os, sys
+if len(os.environ.get("TOKEN", "")) != 9:
+    sys.exit("TOKEN is missing")
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.end_headers(); self.wfile.write(b"VERSION one")
+http.server.HTTPServer(("127.0.0.1", int(os.environ["PORT"])), H).serve_forever()
+"#;
+
+#[tokio::test]
+async fn a_private_repository_is_put_online() {
+    use orbital_core::project::Kind;
+    let Some(e) = env() else { return };
+    if std::env::var("ORBITAL_IT_USERS").is_err() {
+        return;
+    }
+    let engine = engine();
+    let s = sudo_session(&engine, &e).await;
+    let name = "it-proj-git";
+    forget_project(&engine, &s.id, name).await;
+    let sh = |cmd: String| {
+        let (engine, sid) = (&engine, s.id.clone());
+        async move {
+            let o = engine.run_command(&sid, &cmd, false).await.unwrap();
+            assert_eq!(o.exit_code, 0, "{cmd}\n{}\n{}", o.stdout, o.stderr);
+            o.stdout
+        }
+    };
+    // The "git host" is this server itself: an account that lets in only a known key.
+    sh(format!(
+        "rm -rf ~/it-proj && mkdir -p ~/it-proj ~/.ssh && cd ~/it-proj && git init -q --bare -b main origin.git && git clone -q origin.git work 2>/dev/null && cd work && cat > main.py <<'PY'\n{PY_APP}PY\nprintf 'TOKEN=\\n' > .env.example && git add . && git -c user.email=t@example.com -c user.name=t commit -qm first && git push -q origin HEAD:main && cp ~/.ssh/config ~/it-proj/config.before 2>/dev/null; printf 'Host it-git\\n  HostName 127.0.0.1\\n  Port %s\\n' \"$(echo $SSH_CONNECTION | awk '{{print $4}}')\" >> ~/.ssh/config && chmod 600 ~/.ssh/config"
+    ))
+    .await;
+    let url = format!("{}@it-git:it-proj/origin.git", e.user);
+
+    assert!(engine.project_fetch(&s.id, "../x", Some(&url), None, false, None).await.is_err());
+    let key = engine
+        .project_fetch(&s.id, name, Some(&url), Some("main"), false, None)
+        .await
+        .unwrap()
+        .key
+        .expect("a private repository asks for a key");
+    assert!(key.public.starts_with("ssh-ed25519 "), "{key:?}");
+    sh(format!(
+        "touch ~/.ssh/authorized_keys; cp ~/.ssh/authorized_keys ~/it-proj/keys.before; echo '{}' >> ~/.ssh/authorized_keys",
+        key.public
+    ))
+    .await;
+    let again = engine
+        .project_fetch(&s.id, name, Some(&url), Some("main"), true, None)
+        .await
+        .unwrap();
+    assert!(again.key.is_none(), "{again:?}");
+
+    let r = engine.project_read(&s.id, name, "", None).await.unwrap();
+    let w = &r.plan.ways[0];
+    assert_eq!((w.kind, w.start.as_str()), (Kind::Service, ".venv/bin/python main.py"), "{r:?}");
+    assert_eq!(r.plan.settings.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["TOKEN"]);
+    assert_eq!(r.plan.branch.as_deref(), Some("main"));
+
+    // Without its setting the program stops: that is told, with its own words.
+    let mut spec = start_spec(name, w);
+    spec.branch = r.plan.branch.clone();
+    let d = engine.project_start(&s.id, &spec, |_| {}).await.unwrap();
+    assert!(!d.ok && d.output.contains("TOKEN is missing"), "{d:?}");
+    // One that never worked may be fetched again, as after a fix in the code.
+    engine.project_fetch(&s.id, name, Some(&url), None, true, None).await.unwrap();
+    // Corrected, the same call goes on.
+    spec.env = vec![("TOKEN".into(), "it's here".into())];
+    let d = engine.project_start(&s.id, &spec, |_| {}).await.unwrap();
+    assert!(d.ok && d.http == Some(200) && d.port == w.port && !d.open && !d.moved, "{d:?}");
+    assert_eq!(
+        sh(format!("stat -c '%a %U' /srv/{name}/.env")).await.trim(),
+        format!("600 {}", e.user)
+    );
+    let apps = engine.list_apps(&s.profile_id).unwrap();
+    assert_eq!(apps.len(), 1, "one app, not one per try");
+    let trail = engine.audit_query(&AuditFilter::default()).unwrap();
+    assert!(!format!("{trail:?}").contains("s here"), "a setting's value is in the activity log");
+    // Now it runs, its folder can't be replaced any more.
+    assert!(engine.project_fetch(&s.id, name, Some(&url), None, true, None).await.is_err());
+
+    // A push, then Deploy.
+    sh("cd ~/it-proj/work && sed -i 's/VERSION one/VERSION two/' main.py && git -c user.email=t@example.com -c user.name=t commit -qam second && git push -q origin HEAD:main".into()).await;
+    let rec = engine.run_deploy(&s.id, &apps[0].id, None, |_| {}).await.unwrap();
+    assert_eq!(rec.summary.as_deref(), Some("1 new commit"), "{rec:?}");
+    let got = sh(format!(
+        "for i in 1 2 3 4 5 6 7 8; do curl -s http://127.0.0.1:{}/ && break; sleep 1; done",
+        d.port.unwrap()
+    ))
+    .await;
+    assert_eq!(got, "VERSION two");
+
+    sh("cp ~/it-proj/keys.before ~/.ssh/authorized_keys; if [ -f ~/it-proj/config.before ]; then cp ~/it-proj/config.before ~/.ssh/config; else rm -f ~/.ssh/config; fi; rm -rf ~/it-proj".into()).await;
+    forget_project(&engine, &s.id, name).await;
+}
+
+#[tokio::test]
+async fn a_folder_of_this_computer_is_put_online() {
+    use orbital_core::project::Kind;
+    let Some(e) = env() else { return };
+    if std::env::var("ORBITAL_IT_USERS").is_err() {
+        return;
+    }
+    let engine = engine();
+    let s = sudo_session(&engine, &e).await;
+    let name = "it-proj-node";
+    forget_project(&engine, &s.id, name).await;
+    let local = tempfile::tempdir().unwrap();
+    let put = |n: &str, t: &str| {
+        let p = local.path().join(n);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, t).unwrap();
+    };
+    put(
+        "package.json",
+        r#"{"name":"x","version":"1.0.0","scripts":{"start":"node server.js"}}"#,
+    );
+    // It ignores PORT, as beginners' programs often do, and is open to everyone.
+    put(
+        "server.js",
+        "require('http').createServer((q, r) => r.end('v1 ' + process.env.GREETING + ' ' + process.version)).listen(4567)",
+    );
+    put(".env", "GREETING=hello there\n");
+    put("node_modules/junk/index.js", "");
+    let folder = local.path().to_string_lossy().into_owned();
+    let f = engine.project_fetch(&s.id, name, None, None, false, Some(&folder)).await.unwrap();
+    assert!(f.key.is_none());
+    let here = root_ok(&engine, &s.id, &format!("ls -A /srv/{name}")).await;
+    assert_eq!(here.split_whitespace().collect::<Vec<_>>(), ["package.json", "server.js"]);
+
+    let r = engine.project_read(&s.id, name, "", Some(&folder)).await.unwrap();
+    assert_eq!(r.plan.settings[0].value, "hello there");
+    let mut spec = start_spec(name, &r.plan.ways[0]);
+    assert_eq!(spec.kind, Kind::Service);
+    spec.env = r.plan.settings.iter().map(|x| (x.name.clone(), x.value.clone())).collect();
+    spec.local_folder = Some(folder.clone());
+    let d = engine.project_start(&s.id, &spec, |_| {}).await.unwrap();
+    assert!(d.ok && d.moved && d.open && d.port == Some(4567) && d.http == Some(200), "{d:?}");
+    let get = "for i in 1 2 3 4 5 6 7 8; do curl -s http://127.0.0.1:4567/ && break; sleep 1; done";
+    let said = root_ok(&engine, &s.id, get).await;
+    assert!(said.starts_with("v1 hello there v"), "{said}");
+
+    put("server.js", "require('http').createServer((q, r) => r.end('v2')).listen(4567)");
+    let app = engine.list_apps(&s.profile_id).unwrap().remove(0);
+    let rec = engine.run_deploy(&s.id, &app.id, None, |_| {}).await.unwrap();
+    assert_eq!(rec.outcome, "success", "{rec:?}");
+    assert_eq!(root_ok(&engine, &s.id, get).await, "v2");
+    forget_project(&engine, &s.id, name).await;
+}
+
+#[tokio::test]
+async fn pages_and_a_dockerfile_are_put_online() {
+    use orbital_core::project::Kind;
+    let Some(e) = env() else { return };
+    if std::env::var("ORBITAL_IT_USERS").is_err() {
+        return;
+    }
+    let engine = engine();
+    let s = sudo_session(&engine, &e).await;
+    let (pages, boxed) = ("it-proj-pages", "it-proj-docker");
+    forget_project(&engine, &s.id, pages).await;
+    forget_project(&engine, &s.id, boxed).await;
+
+    let local = tempfile::tempdir().unwrap();
+    std::fs::create_dir(local.path().join("public")).unwrap();
+    std::fs::write(local.path().join("public/index.html"), "<h1>hi</h1>").unwrap();
+    let folder = local.path().to_string_lossy().into_owned();
+    engine.project_fetch(&s.id, pages, None, None, false, Some(&folder)).await.unwrap();
+    let r = engine.project_read(&s.id, pages, "", Some(&folder)).await.unwrap();
+    let d = engine
+        .project_start(&s.id, &start_spec(pages, &r.plan.ways[0]), |_| {})
+        .await
+        .unwrap();
+    assert!(d.ok && d.root.as_deref() == Some("/srv/it-proj-pages/public"), "{d:?}");
+    forget_project(&engine, &s.id, pages).await;
+
+    let local = tempfile::tempdir().unwrap();
+    std::fs::write(
+        local.path().join("Dockerfile"),
+        "FROM busybox:1.37\nEXPOSE 8080\nCMD mkdir -p /w && echo \"$WORD\" > /w/index.html && exec httpd -f -p 8080 -h /w\n",
+    )
+    .unwrap();
+    let folder = local.path().to_string_lossy().into_owned();
+    engine.project_fetch(&s.id, boxed, None, None, false, Some(&folder)).await.unwrap();
+    let r = engine.project_read(&s.id, boxed, "", None).await.unwrap();
+    let mut spec = start_spec(boxed, &r.plan.ways[0]);
+    assert_eq!((spec.kind, spec.inner_port), (Kind::Docker, Some(8080)));
+    spec.env = vec![("WORD".into(), "from a box".into())];
+    let d = engine.project_start(&s.id, &spec, |_| {}).await.unwrap();
+    assert!(d.ok && d.http == Some(200) && d.port == spec.port && !d.open, "{d:?}");
+    let said = root_ok(&engine, &s.id, &format!("curl -s http://127.0.0.1:{}/", d.port.unwrap())).await;
+    assert_eq!(said.trim(), "from a box");
+    forget_project(&engine, &s.id, boxed).await;
 }

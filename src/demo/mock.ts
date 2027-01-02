@@ -1397,6 +1397,52 @@ export function install() {
       case "app_checkout": return { head, branch: "main", remote: "git@github.com:example/shop.git", dirty: [], recent: commits };
       case "deploy_history": return deploys.filter((d) => d.appId === args.appId);
       case "deploy_log": return "$ git fetch --prune origin main\n$ git merge --ff-only FETCH_HEAD\nUpdating c07a9b1..4be81d0\nFast-forward\n$ npm ci && npm run build\nadded 812 packages in 21s\n✓ built in 9.4s\n$ systemctl restart shop-api.service\n";
+      case "project_fetch": {
+        await progress(args.progress, [[0, "step", `Making /srv/${args.name} …`], [500, "step", args.url ? "Getting the code …" : "Copying your files …"], [900, "line", "Receiving objects: 100% (412/412), done."]]);
+        if (args.url && /private/.test(args.url) && !args.withKey) return { key: { public: `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDemoKeyDemoKeyDemoKeyDemoKeyDemoKeyDemo orbital-${args.name}`, url: `git@github.com:example/${args.name}.git`, page: "https://github.com/example/private-shop/settings/keys/new" } };
+        return { key: null };
+      }
+      case "project_read": {
+        const pre = "PATH=/opt/orbital/node-24/bin:$PATH ";
+        const next = { kind: "service", title: "Next.js", build: `${pre}npm ci\n${pre}npm run build`, start: "npx next start -H 127.0.0.1 -p 3000", port: 3000, innerPort: null, output: "", node: 24, needs: [{ id: "node:24", title: "Node.js 24 from nodejs.org, in /opt/orbital" }], warnings: [], blocker: null };
+        const box = { kind: "docker", title: "Dockerfile", build: "", start: "", port: 3000, innerPort: 8080, output: "", node: null, needs: [], warnings: [], blocker: null };
+        const page = { kind: "pages", title: "React", build: `${pre}npm ci\n${pre}npm run build`, start: "", port: null, innerPort: null, output: "dist", node: 24, needs: next.needs, warnings: [], blocker: null };
+        const two = /mono/.test(args.name) && !args.sub;
+        return {
+          plan: {
+            dir: `/srv/${args.name}`, ways: two ? [] : /react/.test(args.name) ? [page] : [next, box], envTracked: /tracked/.test(args.name), folders: /mono/.test(args.name) && !args.sub ? ["web", "api"] : [], branch: args.folder ? null : "main", user: "deploy", swapMb: 2048, memoryMb: 640,
+            settings: two ? [] : [{ name: "DATABASE_URL", example: "postgres://user:password@localhost/shop", value: args.folder ? "postgres://shop:secret@localhost/shop" : "" }, { name: "NEXTAUTH_SECRET", example: "", value: "" }, { name: "SITE_LANGUAGE", example: "en", value: "" }, { name: "STRIPE_SECRET_KEY", example: "sk_test_...", value: "" }],
+          },
+          unknown: two ? "Orbital didn't find a package.json, requirements.txt, Dockerfile or index.html here." : null,
+        };
+      }
+      case "project_start": {
+        const ev = (m: any) => args.onEvent.onmessage(m);
+        const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+        const sp = args.spec;
+        const fails = /broken/.test(sp.name) && !sp.env.some(([k]: [string, string]) => k === "DATABASE_URL");
+        const list: [string, string[]][] = [
+          ...(sp.node ? [[`Install Node.js ${sp.node}`, ["Downloading node-v24.4.1-linux-x64.tar.gz …", "node-v24.4.1-linux-x64.tar.gz: OK", "v24.4.1"]] as [string, string[]]] : []),
+          ...(sp.swapMb ? [[`Add ${sp.swapMb} MB of swap`, ["Setting up swapspace version 1"]] as [string, string[]]] : []),
+          ["Save the settings", []],
+          ...sp.build.split("\n").filter(Boolean).map((b: string) => [b, ["added 812 packages in 21s", "✓ built in 9.4s"]] as [string, string[]]),
+          ...(sp.kind === "service" ? [[`Start ${sp.name}.service`, ["active"]] as [string, string[]]] : []),
+        ];
+        for (const [name, out] of list) {
+          ev({ type: "step", name });
+          for (const o of out) { await wait(250); ev({ type: "output", text: o + "\n" }); }
+          await wait(200);
+          ev({ type: "stepEnd", ok: true, code: 0 });
+        }
+        const check = sp.kind === "pages" ? "Find the pages" : "Check that it works";
+        ev({ type: "step", name: check });
+        await wait(600);
+        const said = fails ? "Error: DATABASE_URL is not set\n    at Object.<anonymous> (/srv/shop/lib/db.js:4:9)\nIt stopped right after the start.\n" : sp.kind === "pages" ? `The pages are in /srv/${sp.name}/${sp.output}\n` : `It answers on port ${sp.port} (HTTP 200)\n`;
+        ev({ type: "output", text: said });
+        ev({ type: "stepEnd", ok: !fails, code: null });
+        if (!apps.some((a) => a.path === `/srv/${sp.name}`)) apps = [...apps, { id: "app" + (apps.length + 2), profileId: String(args.sessionId).replace(/^s-/, ""), createdAt: new Date().toISOString(), name: sp.name, path: `/srv/${sp.name}`, branch: sp.branch ?? "main", build: sp.build, restartKind: sp.kind === "service" ? "service" : "none", restartTarget: sp.kind === "service" ? `${sp.name}.service` : null, localFolder: sp.localFolder } as any];
+        return { ok: !fails, failed: fails ? check : null, output: fails ? said : "", appId: "app2", unit: null, port: fails || sp.kind === "pages" ? null : sp.port, moved: false, open: false, http: fails || sp.kind === "pages" ? null : 200, root: sp.kind === "pages" ? `/srv/${sp.name}/${sp.output}` : null };
+      }
       case "run_deploy": {
         const ev = (m: any) => args.onEvent.onmessage(m);
         const target = args.rollbackTo ?? commits[0].id;

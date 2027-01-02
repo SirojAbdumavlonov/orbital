@@ -114,7 +114,7 @@ function AddToolMenu({ s }: { s: SessionState }) {
   // `docker` there is Podman's: Compose can't be added to it.
   const podman = !!s.tools?.some((t) => t.id === "docker" && t.name === "Podman");
   const missing = (id: string) =>
-    (id === "stacks" && !(hasDocker && compose !== false)) || (id === "deploy" && s.tools !== null && !s.tools.some((t) => t.id === "git"));
+    (id === "stacks" && !(hasDocker && compose !== false));
   const builtin = ALWAYS_TOOLS.filter((id) => !s.toolTabs.includes(id) && !missing(id));
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   const hit = (...texts: string[]) => words.every((w) => texts.some((t) => t.toLowerCase().includes(w)));

@@ -21,7 +21,7 @@ export const FEATURE_OF: Record<string, string> = {
   container_action: "container_action", compose_action: "compose_action", safe_update: "safe_update", safe_update_back: "safe_update", image_action: "image_action", move_container: "move_container",
   service_action: "service_action", create_service: "new_service",
   install_software: "install_software", install_updates: "install_updates", package_change: "package_change",
-  run_deploy: "deploy", create_stack: "stack_action", stack_action: "stack_action",
+  run_deploy: "deploy", project_start: "deploy", create_stack: "stack_action", stack_action: "stack_action",
   backup_database: "backup", run_backup: "backup", save_backup_job: "backup_schedule", restore_backup: "restore", restore_scheduled_backup: "restore",
   cron_change: "cron_change", ufw_add: "firewall_rule", ufw_delete: "firewall_rule", firewalld_add: "firewall_rule", firewalld_remove: "firewall_rule",
   fail2ban_ban: "ban_address", block_address: "ban_address", harden_ssh: "harden_ssh", security_audit: "security_audit",

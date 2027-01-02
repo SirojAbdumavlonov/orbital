@@ -296,6 +296,8 @@ const MIGRATIONS: &[&str] = &[
         created_at TEXT NOT NULL
     );
     "#,
+    // v19: an app copied from a folder on this computer, not from a repository.
+    "ALTER TABLE apps ADD COLUMN local_folder TEXT;",
 ];
 
 impl Database {

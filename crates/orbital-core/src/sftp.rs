@@ -711,6 +711,16 @@ impl SshSession {
     /// Upload a local file, or a folder with everything in it, to `remote`.
     /// Symlinks inside a folder are skipped rather than followed.
     pub async fn upload_tree(&self, local: &std::path::Path, remote: &str) -> Result<TransferReport> {
+        self.upload_tree_without(local, remote, |_| false).await
+    }
+
+    /// The same, without the files and folders whose name `skip` says.
+    pub async fn upload_tree_without(
+        &self,
+        local: &std::path::Path,
+        remote: &str,
+        skip: impl Fn(&str) -> bool + Send,
+    ) -> Result<TransferReport> {
         validate_path(remote)?;
         let mut report = TransferReport::default();
         if !tokio::fs::metadata(local).await?.is_dir() {
@@ -734,6 +744,9 @@ impl SshSession {
                     )));
                 }
                 let name = entry.file_name().to_string_lossy().into_owned();
+                if skip(&name) {
+                    continue;
+                }
                 let dst = join(&dst_dir, &name);
                 validate_path(&dst)?;
                 // `file_type` does not follow symlinks.

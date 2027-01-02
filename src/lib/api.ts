@@ -735,7 +735,7 @@ export interface AppInstalled { name: string; app: string; port: number; started
 
 // ---------- services made by Orbital ----------
 export type RestartPolicy = "always" | "onFailure" | "no";
-export interface ServiceSpec { name: string; description: string; command: string; workdir: string | null; user: string | null; restart: RestartPolicy; env: [string, string][] }
+export interface ServiceSpec { name: string; description: string; command: string; workdir: string | null; user: string | null; restart: RestartPolicy; env: [string, string][]; envFile?: string | null }
 
 // ---------- scheduled backups ----------
 export type BackupSource = { kind: "folder"; path: string } | { kind: "database"; engine: DbKind; name: string; container?: string | null };
@@ -785,7 +785,7 @@ export type LogSource = { type: "file"; path: string } | { type: "unit"; unit: s
 export type LogMessage = { type: "data"; text: string } | { type: "end"; code: number | null };
 
 export type RestartKind = "none" | "service" | "compose" | "command";
-export interface AppInput { name: string; path: string; branch: string; build: string; restartKind: RestartKind; restartTarget: string | null }
+export interface AppInput { name: string; path: string; branch: string; build: string; restartKind: RestartKind; restartTarget: string | null; /** The folder on this computer it is copied from, when it has no repository. */ localFolder?: string | null }
 export interface App extends AppInput { id: string; profileId: string; createdAt: string }
 export interface Commit { id: string; short: string; author: string; when: string; subject: string }
 export interface Checkout { head: string | null; branch: string | null; remote: string | null; dirty: string[]; recent: Commit[] }
@@ -805,6 +805,66 @@ export type DeployEvent =
   | { type: "output"; text: string }
   | { type: "stepEnd"; ok: boolean; code: number | null }
   | { type: "done"; ok: boolean; record: DeployRecord };
+
+// ---------- put my project online (orbital_core::project) ----------
+export type ProjectKind = "service" | "docker" | "compose" | "pages";
+/** One way to run a project, as Orbital suggests it. */
+export interface ProjectWay {
+  kind: ProjectKind;
+  title: string;
+  build: string;
+  start: string;
+  port: number | null;
+  innerPort: number | null;
+  output: string;
+  node: number | null;
+  needs: { id: string; title: string }[];
+  warnings: string[];
+  blocker: string | null;
+}
+export interface ProjectSetting { name: string; example: string; value: string }
+export interface ProjectPlan {
+  dir: string;
+  ways: ProjectWay[];
+  settings: ProjectSetting[];
+  envTracked: boolean;
+  folders: string[];
+  branch: string | null;
+  user: string;
+  /** A swap file to offer, in MB, when memory is short for a build. */
+  swapMb: number | null;
+  memoryMb: number | null;
+}
+export interface ProjectRead { plan: ProjectPlan; unknown: string | null }
+export interface ProjectKey { public: string; url: string; page: string | null }
+export interface ProjectSpec {
+  name: string;
+  sub: string;
+  kind: ProjectKind;
+  build: string;
+  start: string;
+  port: number | null;
+  innerPort: number | null;
+  output: string;
+  node: number | null;
+  needs: string[];
+  swapMb: number | null;
+  env: [string, string][];
+  branch: string | null;
+  localFolder: string | null;
+}
+export interface ProjectStarted {
+  ok: boolean;
+  failed: string | null;
+  output: string;
+  appId: string | null;
+  unit: string | null;
+  port: number | null;
+  moved: boolean;
+  open: boolean;
+  http: number | null;
+  root: string | null;
+}
 
 // ---------- scheduled jobs ----------
 
@@ -1198,7 +1258,7 @@ export interface Fail2banStatus {
 
 // ---------- new website ----------
 
-export type SiteKind = { kind: "static"; root: string } | { kind: "proxy"; port: number };
+export type SiteKind = { kind: "static"; root: string; spa?: boolean } | { kind: "proxy"; port: number };
 export interface WebsiteInput { domain: string; includeWww: boolean; site: SiteKind }
 export type SiteLayout = "sitesAvailable" | "confD";
 export interface WebsitePlan {
@@ -1978,6 +2038,16 @@ export const api = {
     const ch = new Channel<DeployEvent>();
     ch.onmessage = onEvent;
     return invoke<DeployRecord>("run_deploy", { sessionId, appId, rollbackTo, onEvent: ch });
+  },
+  /** Puts a project's code into /srv/<name>, from a git address or a folder here; `key` is set when the repository needs one. */
+  projectFetch: (sessionId: string, a: { name: string; url: string | null; branch: string | null; withKey: boolean; folder: string | null }, onProgress?: OnProgress) =>
+    invoke<{ key: ProjectKey | null }>("project_fetch", { sessionId, ...a, progress: progressChannel(onProgress) }),
+  projectRead: (sessionId: string, name: string, sub: string, folder: string | null) => invoke<ProjectRead>("project_read", { sessionId, name, sub, folder }),
+  /** Installs, builds, starts and checks it. A failed step is in the answer, not an error. */
+  projectStart: (sessionId: string, spec: ProjectSpec, onEvent: (e: DeployEvent) => void) => {
+    const ch = new Channel<DeployEvent>();
+    ch.onmessage = onEvent;
+    return invoke<ProjectStarted>("project_start", { sessionId, spec, onEvent: ch });
   },
   cronReport: (sessionId: string) => invoke<CronReport>("cron_report", { sessionId }),
   /** Changes a user's crontab through `crontab -u USER -`; the change names the line it replaces. */

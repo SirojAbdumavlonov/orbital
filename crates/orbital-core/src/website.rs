@@ -25,7 +25,12 @@ pub const NGINX_DIR: &str = "/etc/nginx";
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum SiteKind {
     /// Files from a folder on the server.
-    Static { root: String },
+    Static {
+        root: String,
+        /// A one-page app: an address it makes up itself gets index.html, not "not found".
+        #[serde(default)]
+        spa: bool,
+    },
     /// An app listening on this port on the server itself (127.0.0.1).
     Proxy { port: u16 },
 }
@@ -148,7 +153,8 @@ pub fn validate(input: &WebsiteInput) -> Result<WebsiteInput> {
         domain: validate_domain(&input.domain)?,
         include_www: input.include_www,
         site: match &input.site {
-            SiteKind::Static { root } => SiteKind::Static {
+            SiteKind::Static { root, spa } => SiteKind::Static {
+                spa: *spa,
                 root: validate_root(root)?,
             },
             SiteKind::Proxy { port } => SiteKind::Proxy {
@@ -173,8 +179,9 @@ pub fn names(input: &WebsiteInput) -> Vec<String> {
 pub fn render(input: &WebsiteInput) -> String {
     let names = names(input).join(" ");
     let body = match &input.site {
-        SiteKind::Static { root } => {
-            format!("    root {root};\n    index index.html index.htm;\n\n    location / {{\n        try_files $uri $uri/ =404;\n    }}\n")
+        SiteKind::Static { root, spa } => {
+            let other = if *spa { "/index.html" } else { "=404" };
+            format!("    root {root};\n    index index.html index.htm;\n\n    location / {{\n        try_files $uri $uri/ {other};\n    }}\n\n    # Hidden files (.git, .env) are never served.\n    location ~ /\\.(?!well-known) {{\n        return 404;\n    }}\n")
         }
         SiteKind::Proxy { port } => format!(
             "    location / {{\n        proxy_pass http://127.0.0.1:{port};\n        proxy_http_version 1.1;\n        \
@@ -417,7 +424,7 @@ pub fn plan(input: &WebsiteInput, probe: &Probe, cfg: &NginxConfig) -> Result<We
     }
     blockers.extend(conflicts(cfg, &names));
     let root = match &input.site {
-        SiteKind::Static { root } => Some(root.clone()),
+        SiteKind::Static { root, .. } => Some(root.clone()),
         SiteKind::Proxy { .. } => None,
     };
     Ok(WebsitePlan {
@@ -449,7 +456,7 @@ impl SshSession {
     pub async fn website_plan(&self, input: &WebsiteInput) -> Result<WebsitePlan> {
         let v = validate(input)?;
         let root = match &v.site {
-            SiteKind::Static { root } => Some(root.as_str()),
+            SiteKind::Static { root, .. } => Some(root.as_str()),
             SiteKind::Proxy { .. } => None,
         };
         let (o, _) = self.exec_inspect(&probe_script(&v.domain, root)).await?;
@@ -766,7 +773,10 @@ mod tests {
         let bad_root = WebsiteInput {
             domain: "example.com".into(),
             include_www: false,
-            site: SiteKind::Static { root: "/etc".into() },
+            site: SiteKind::Static {
+                root: "/etc".into(),
+                spa: false,
+            },
         };
         assert!(validate(&bad_root).is_err());
     }
@@ -777,6 +787,7 @@ mod tests {
             domain: "example.com".into(),
             include_www: true,
             site: SiteKind::Static {
+                spa: false,
                 root: "/var/www/example.com".into(),
             },
         })
@@ -888,6 +899,7 @@ mod tests {
             domain: "example.com".into(),
             include_www: true,
             site: SiteKind::Static {
+                spa: false,
                 root: "/var/www/example.com".into(),
             },
         })

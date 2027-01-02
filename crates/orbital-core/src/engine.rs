@@ -74,6 +74,8 @@ mod local_ai_calls;
 mod more;
 #[path = "engine_notify.rs"]
 mod notify_calls;
+#[path = "engine_project.rs"]
+mod project_calls;
 #[path = "engine_safe_update.rs"]
 mod safe_update_calls;
 #[path = "engine_watch.rs"]
@@ -2707,10 +2709,18 @@ impl Engine {
             deploy::validate_commit(c)?;
         }
         // Pre-flight: the checkout exists and has no uncommitted changes to tracked files.
-        let checkout = self
-            .app_checkout(&s.id, &app.id)
-            .await
-            .map_err(|e| self.refused_as(s, Category::Config, &action, &app.name, e))?;
+        // A project copied from this computer has no commits: its files are copied again.
+        if app.local_folder.is_some() && rollback_to.is_some() {
+            let e = Error::InvalidInput("a project copied from this computer has no earlier versions to go back to".into());
+            return Err(self.refused_as(s, Category::Config, &action, &app.name, e));
+        }
+        let checkout = match app.local_folder {
+            Some(_) => Checkout::default(),
+            None => self
+                .app_checkout(&s.id, &app.id)
+                .await
+                .map_err(|e| self.refused_as(s, Category::Config, &action, &app.name, e))?,
+        };
         if !checkout.dirty.is_empty() {
             let e = Error::PreflightFailed {
                 check: "uncommitted changes".into(),
@@ -2728,6 +2738,22 @@ impl Engine {
 
         let mut ok = true;
         let mut failed_step = String::new();
+        if let Some(folder) = &app.local_folder {
+            let name = "Copy the files from this computer".to_string();
+            sink(DeployEvent::Step { name: name.clone() });
+            let r = self.project_upload(s, folder, crate::project::upload_root(&app.path)).await;
+            let text = match &r {
+                Ok(t) => format!("{} files copied\n", t.files),
+                Err(e) => format!("{e}\n"),
+            };
+            log.lock().unwrap_or_else(|p| p.into_inner()).push_str(&text);
+            sink(DeployEvent::Output { text });
+            ok = r.is_ok();
+            sink(DeployEvent::StepEnd { ok, code: None });
+            if !ok {
+                failed_step = name;
+            }
+        }
         let mut steps: Vec<(String, String, bool)> = vec![(
             if rollback_to.is_some() {
                 "Check out the earlier version".into()
@@ -2737,6 +2763,9 @@ impl Engine {
             deploy::update_command(&app.path, &app.branch, rollback_to.as_deref())?,
             false,
         )];
+        if app.local_folder.is_some() {
+            steps.clear();
+        }
         for (name, cmd) in deploy::build_steps(&app.path, &app.build)? {
             steps.push((name, cmd, false));
         }
@@ -2749,6 +2778,9 @@ impl Engine {
             _ => {}
         }
         for (name, cmd, privileged) in steps {
+            if !ok {
+                break;
+            }
             if !self.deploy_step(s, &name, &cmd, privileged, &sink, &log).await {
                 ok = false;
                 failed_step = name;

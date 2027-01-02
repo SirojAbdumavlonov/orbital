@@ -269,6 +269,7 @@ mod tests {
             build: build.into(),
             restart_kind: RestartKind::None,
             restart_target: None,
+            local_folder: None,
             created_at: String::new(),
         }
     }

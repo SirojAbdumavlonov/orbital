@@ -4,6 +4,11 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+- **Put my project online**: give Orbital a GitHub or GitLab address or a folder on your computer, and it puts the project on your server step by step. It sees what the project is (Node.js, Python, plain pages, a Dockerfile or a Compose file), asks for the settings it needs, installs what is missing, builds it, keeps it running and checks that it answers. Then it helps you connect a domain with HTTPS. Private repositories get a read-only key, and when something fails Orbital says what to do about it.
+- **Deploy from a folder**: a project that came from your computer is updated with the same Deploy button. Orbital copies the folder again, builds it and restarts it.
+- **One-page apps in New website**: a checkbox for React, Vue and similar apps makes every address of the site open the app.
+- **Hidden files stay private**: new websites made from a folder no longer give files such as .env or .git to visitors.
+
 ## 3.21.0 (2027-01-01)
 
 - **AI sessions**: start Claude Code, Codex, OpenCode or Antigravity CLI on a server with one click, in the folder you choose and with a first task if you like. It goes on when you disconnect or close Orbital. The new AI sessions tab shows which ones work, wait for your answer or are done, and a message tells you when one needs you. Orbital asks for no API key: each program signs in with your own account.

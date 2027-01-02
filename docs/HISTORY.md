@@ -3,6 +3,11 @@
 What each release was checked with, and what was not verified at the time.
 Old entries are records, not the current state.
 
+## Status (put my project online; unreleased, 2027-01-02)
+- Live on the Ubuntu test server: a private repository by its key (Python service, a setting missing and then corrected, code fetched again), a folder of this computer put online and deployed again, a page project built with a downloaded Node.js 24, a Dockerfile project; also the deploy, service and website tests, with a hidden file refused by the new site.
+- The window was looked at in the demo: key, settings, failure and done, in Mono light and Orbital dark, in English, Russian and Uzbek.
+- **Not yet verified**: a private repository at the real GitHub or GitLab; real Next.js, Django and other framework projects; adding swap on a server that is short of memory; Rocky Linux and other Red Hat systems; the window in the built app.
+
 ## Status (more apps, Find my servers, Podman, remote desktop; unreleased, 2027-01-02)
 - Apps: FreshRSS, Actual Budget, Stirling PDF, Jellyfin, Paperless-ngx and Immich were started from their catalogue files in Docker and their pages answered. Pi-hole and AdGuard Home are left out on purpose: they need port 53 open to everyone, which makes a rented server an open resolver.
 - Podman: live test `podman_works_as_docker_after_its_docker_command_is_added` on Rocky Linux 9 (`it-docker.sh podman`, Podman 5.8), root's containers and the login user's own; the formats also on Podman 3.4 (Ubuntu 22.04) and 4.9 (24.04). Podman 3.4 lists no networks.

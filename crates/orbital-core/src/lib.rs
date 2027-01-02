@@ -75,6 +75,7 @@ pub mod procs;
 pub mod profile_tags;
 pub mod profiles;
 pub mod progress;
+pub mod project;
 pub mod proxy;
 pub mod recording;
 pub mod releasenotes;

@@ -2,7 +2,7 @@
 //!
 //! Orbital writes /etc/systemd/system/<name>.service (marked as its own on the
 //! first line), checks it with `systemd-analyze verify` (rolled back if that
-//! fails), then `daemon-reload` and `enable --now`. The command runs through
+//! fails), then `daemon-reload`, `enable` and `restart` (so a changed one takes effect). The command runs through
 //! `/bin/sh -c`, escaped for systemd, so pipes and `&&` work. Environment
 //! variables go into /etc/orbital/env/<name>.env (root only, 0600), never into
 //! the world-readable unit file or the activity log. A unit Orbital didn't
@@ -43,6 +43,10 @@ pub struct ServiceSpec {
     pub restart: Restart,
     #[serde(default)]
     pub env: Vec<(String, String)>,
+    /// A file with more variables, read at each start if it is there (a
+    /// project's own `.env`). `env` wins over it.
+    #[serde(default)]
+    pub env_file: Option<String>,
 }
 
 static NAME: Lazy<Regex> = Lazy::new(|| Regex::new(r"^[a-z0-9][a-z0-9_.@-]{0,62}$").unwrap());
@@ -78,6 +82,11 @@ pub fn validate(s: &ServiceSpec) -> Result<ServiceSpec> {
         Some(u) => Some(crate::users::validate_user(u)?.to_string()),
         None => None,
     };
+    let env_file = match s.env_file.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
+        Some(f) if DIR.is_match(f) && !f.split('/').any(|p| p == "..") => Some(f.to_string()),
+        Some(f) => return bad(format!("{f:?} isn't a file's full path")),
+        None => None,
+    };
     let mut env = Vec::new();
     for (k, v) in &s.env {
         let k = k.trim();
@@ -103,6 +112,7 @@ pub fn validate(s: &ServiceSpec) -> Result<ServiceSpec> {
         user,
         restart: s.restart,
         env,
+        env_file,
     })
 }
 
@@ -141,6 +151,9 @@ pub fn render_unit(s: &ServiceSpec) -> String {
     }
     if let Some(user) = &s.user {
         u.push_str(&format!("User={user}\n"));
+    }
+    if let Some(f) = &s.env_file {
+        u.push_str(&format!("EnvironmentFile=-{}\n", f.replace('%', "%%")));
     }
     if !s.env.is_empty() {
         u.push_str(&format!("EnvironmentFile={}\n", env_path(&s.name)));
@@ -185,7 +198,9 @@ pub fn write_env_command(name: &str) -> String {
 
 pub fn start_command(name: &str) -> String {
     let u = quote(&format!("{name}.service"));
-    format!("systemctl daemon-reload && systemctl enable --now -- {u} 2>&1 && sleep 2 && systemctl is-active -- {u}")
+    format!(
+        "systemctl daemon-reload && systemctl enable -- {u} 2>&1 && {{ systemctl reset-failed -- {u} 2>/dev/null; systemctl restart -- {u} 2>&1; }} && sleep 2 && systemctl is-active -- {u}"
+    )
 }
 
 /// Stops and removes an Orbital-made service (refused for any other unit).
@@ -216,6 +231,7 @@ mod tests {
                 ("DB_PASSWORD".into(), "p\"a$s%".into()),
                 ("".into(), "".into()),
             ],
+            env_file: None,
         }
     }
 

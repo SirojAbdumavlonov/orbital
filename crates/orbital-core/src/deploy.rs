@@ -58,6 +58,10 @@ pub struct AppInput {
     pub restart_kind: RestartKind,
     /// The unit (service), or the command (command).
     pub restart_target: Option<String>,
+    /// The folder on this computer the code is copied from, for a project
+    /// without a repository. Then there are no commits to go back to.
+    #[serde(default)]
+    pub local_folder: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -71,6 +75,7 @@ pub struct App {
     pub build: String,
     pub restart_kind: RestartKind,
     pub restart_target: Option<String>,
+    pub local_folder: Option<String>,
     pub created_at: String,
 }
 
@@ -143,6 +148,7 @@ fn app_row(r: &Row) -> rusqlite::Result<App> {
         build: r.get("build")?,
         restart_kind: RestartKind::parse(&r.get::<_, String>("restart_kind")?),
         restart_target: r.get("restart_target")?,
+        local_folder: r.get("local_folder")?,
         created_at: r.get("created_at")?,
     })
 }
@@ -164,10 +170,11 @@ pub fn get_app(db: &Database, id: &str) -> Result<App> {
 pub fn save_app(db: &Database, profile_id: &str, id: Option<&str>, input: &AppInput) -> Result<App> {
     validate(input)?;
     let target = input.restart_target.as_deref().map(str::trim).filter(|t| !t.is_empty());
+    let folder = input.local_folder.as_deref().map(str::trim).filter(|f| !f.is_empty());
     let id = match id {
         Some(id) => {
             let n = db.conn().execute(
-                "UPDATE apps SET name=?2, path=?3, branch=?4, build=?5, restart_kind=?6, restart_target=?7 WHERE id=?1 AND profile_id=?8",
+                "UPDATE apps SET name=?2, path=?3, branch=?4, build=?5, restart_kind=?6, restart_target=?7, local_folder=?9 WHERE id=?1 AND profile_id=?8",
                 params![
                     id,
                     input.name.trim(),
@@ -176,7 +183,8 @@ pub fn save_app(db: &Database, profile_id: &str, id: Option<&str>, input: &AppIn
                     input.build,
                     input.restart_kind.as_str(),
                     target,
-                    profile_id
+                    profile_id,
+                    folder
                 ],
             )?;
             if n == 0 {
@@ -187,8 +195,8 @@ pub fn save_app(db: &Database, profile_id: &str, id: Option<&str>, input: &AppIn
         None => {
             let id = uuid::Uuid::new_v4().to_string();
             db.conn().execute(
-                "INSERT INTO apps(id, profile_id, name, path, branch, build, restart_kind, restart_target, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-                params![id, profile_id, input.name.trim(), input.path, input.branch, input.build, input.restart_kind.as_str(), target, chrono::Utc::now().to_rfc3339()],
+                "INSERT INTO apps(id, profile_id, name, path, branch, build, restart_kind, restart_target, created_at, local_folder) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+                params![id, profile_id, input.name.trim(), input.path, input.branch, input.build, input.restart_kind.as_str(), target, chrono::Utc::now().to_rfc3339(), folder],
             )?;
             id
         }
@@ -425,6 +433,7 @@ mod tests {
             build: "# install\nnpm ci\n\nnpm run build\n".into(),
             restart_kind: RestartKind::Service,
             restart_target: Some("shop.service".into()),
+            local_folder: None,
         }
     }
 
@@ -484,15 +493,18 @@ mod tests {
             },
             AppInput {
                 restart_target: Some("x; reboot".into()),
+                local_folder: None,
                 ..input()
             },
             AppInput {
                 restart_target: None,
+                local_folder: None,
                 ..input()
             },
             AppInput {
                 restart_kind: RestartKind::Command,
                 restart_target: Some("a\nb".into()),
+                local_folder: None,
                 ..input()
             },
             AppInput {

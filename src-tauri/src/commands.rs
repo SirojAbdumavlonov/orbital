@@ -1309,6 +1309,51 @@ pub async fn run_deploy(
         .await
 }
 
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn project_fetch(
+    engine: Eng<'_>,
+    session_id: String,
+    name: String,
+    url: Option<String>,
+    branch: Option<String>,
+    with_key: bool,
+    folder: Option<String>,
+    progress: Channel<ProgressEvent>,
+) -> R<orbital_core::project::Fetched> {
+    progress::run_job(
+        progress.id(),
+        sink(progress),
+        engine.project_fetch(&session_id, &name, url.as_deref(), branch.as_deref(), with_key, folder.as_deref()),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn project_read(
+    engine: Eng<'_>,
+    session_id: String,
+    name: String,
+    sub: String,
+    folder: Option<String>,
+) -> R<orbital_core::project::ProjectRead> {
+    engine.project_read(&session_id, &name, &sub, folder.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn project_start(
+    engine: Eng<'_>,
+    session_id: String,
+    spec: orbital_core::project::StartSpec,
+    on_event: Channel<DeployEvent>,
+) -> R<orbital_core::project::Started> {
+    engine
+        .project_start(&session_id, &spec, move |ev| {
+            let _ = on_event.send(ev);
+        })
+        .await
+}
+
 #[derive(Clone, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum TermMessage {

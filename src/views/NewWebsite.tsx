@@ -145,6 +145,7 @@ export function NewWebsiteDialog({ sid }: { sid: string }) {
   const appPort = useStore.getState().newWebsitePort;
   const [kind, setKind] = useState<SiteKind["kind"]>(appPort ? "proxy" : "static");
   const [root, setRoot] = useState(() => useStore.getState().newWebsiteRoot ?? "");
+  const [spa, setSpa] = useState(() => useStore.getState().newWebsiteSpa);
   const [port, setPort] = useState(String(appPort ?? 3000));
   const [plan, setPlan] = useState<WebsitePlan | null>(null);
   const [planRev, setPlanRev] = useState(0);
@@ -152,7 +153,7 @@ export function NewWebsiteDialog({ sid }: { sid: string }) {
   const [creating, setCreating] = useState(false);
   const [report, setReport] = useState<WebsiteReport | null>(null);
   const rootValue = root || `/var/www/${domain}`;
-  const input: WebsiteInput = { domain, includeWww: www, site: kind === "static" ? { kind: "static", root: rootValue } : { kind: "proxy", port: Number(port) || 0 } };
+  const input: WebsiteInput = { domain, includeWww: www, site: kind === "static" ? { kind: "static", root: rootValue, spa } : { kind: "proxy", port: Number(port) || 0 } };
   const inputKey = JSON.stringify(input);
 
   useEffect(() => {
@@ -356,10 +357,11 @@ export function NewWebsiteDialog({ sid }: { sid: string }) {
             </div>
           </div>
           {kind === "static"
-            ? <label className="field"><span>Folder</span>
-                <input className="input mono" value={rootValue} onChange={(e) => setRoot(e.target.value)} />
+            ? <div className="field"><span>Folder</span>
+                <input className="input mono" aria-label="Folder" value={rootValue} onChange={(e) => setRoot(e.target.value)} />
                 <small className="hint">{plan?.root && !plan.rootExists ? "Doesn't exist yet: it's created with a placeholder index.html." : "nginx serves the files in this folder."}</small>
-              </label>
+                <label className="check"><input type="checkbox" checked={spa} onChange={(e) => setSpa(e.target.checked)} /><span>A one-page app (React, Vue): every address opens index.html</span></label>
+              </div>
             : <label className="field"><span>Port the app listens on</span>
                 <input className="input mono" style={{ maxWidth: 120 }} inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value.replace(/\D/g, "").slice(0, 5))} />
                 <small className="hint">nginx forwards requests to http://127.0.0.1:{port || "…"}, with WebSocket support.</small>

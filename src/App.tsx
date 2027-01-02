@@ -108,6 +108,7 @@ const RequestsView = lazyView(() => import("./views/RequestsView").then((m) => m
 const LoginsView = lazyView(() => import("./views/LoginsView").then((m) => m.LoginsView));
 const MonitorView = lazyView(() => import("./views/MonitorView").then((m) => m.MonitorView));
 const NetworkView = lazyView(() => import("./views/NetworkView").then((m) => m.NetworkView));
+const PutOnlineDialog = lazyView(() => import("./views/PutOnline").then((m) => m.PutOnlineDialog), null);
 const NewWebsiteDialog = lazyView(() => import("./views/NewWebsite").then((m) => m.NewWebsiteDialog), null);
 const NginxView = lazyView(() => import("./views/NginxView").then((m) => m.NginxView));
 const NotesView = lazyView(() => import("./views/NotesView").then((m) => m.NotesView));
@@ -337,7 +338,7 @@ function MainWindowJobs() {
 }
 
 export default function App() {
-  const { loadProfiles, order, sessions, active, globalView, setEditing, setGlobalView, newWebsite } = useStoreKeys("loadProfiles", "order", "sessions", "active", "globalView", "setEditing", "setGlobalView", "newWebsite");
+  const { loadProfiles, order, sessions, active, globalView, setEditing, setGlobalView, newWebsite, putOnline } = useStoreKeys("loadProfiles", "order", "sessions", "active", "globalView", "setEditing", "setGlobalView", "newWebsite", "putOnline");
   useNavigationGestures();
   useEffect(() => { watchStrayErrors((title, body) => { countUse("crashes", "background"); useStore.getState().toast({ kind: "error", title, body }); }); }, []);
   useApplyTheme();
@@ -466,6 +467,7 @@ export default function App() {
       {aiOpen && <CrashGuard name="AI panel" wrap={(m) => <aside className="ai-panel">{m}</aside>}><AiPanel /></CrashGuard>}
       {asking && <CrashGuard name="Ask AI" layer onDismiss={() => useAskAi.getState().close()}><AskAiDialog /></CrashGuard>}
       <CrashGuard name="Confirmations" layer><ConfirmHost /></CrashGuard>
+      {putOnline && sessions[putOnline] && <CrashGuard name="Put online" layer onDismiss={() => useStore.getState().setPutOnline(null)}><PutOnlineDialog sid={putOnline} /></CrashGuard>}
       {newWebsite && sessions[newWebsite] && <CrashGuard name="New website" layer onDismiss={() => useStore.getState().setNewWebsite(null)}><NewWebsiteDialog sid={newWebsite} /></CrashGuard>}
     </div>
     {/* Outside the grid: these draw floating layers, not columns. */}

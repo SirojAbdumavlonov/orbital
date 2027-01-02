@@ -145,6 +145,10 @@ interface State {
   /** New website opened for an app on this port (Apps → Publish): starts as a proxy to it. */
   newWebsitePort: number | null;
   newWebsiteRoot: string | null;
+  /** That folder holds a one-page app: every address opens its index.html. */
+  newWebsiteSpa: boolean;
+  /** "Put my project online" is open for this session. */
+  putOnline: string | null;
   /** Session whose Files tab should open "Send to server" (from ⌘K). */
   sendRequest: string | null;
   /** A line for the editor to go to, once it shows that file (search results). */
@@ -192,7 +196,8 @@ interface State {
   setImportingSsh(open: boolean): void;
   setGlobalView(v: State["globalView"]): void;
   showWorkspace(id: string | null): void;
-  setNewWebsite(sessionId: string | null, port?: number, root?: string): void;
+  setNewWebsite(sessionId: string | null, port?: number, root?: string, spa?: boolean): void;
+  setPutOnline(sessionId: string | null): void;
 }
 
 const toolTabsKey = (profileId: string) => `orbital.toolTabs.${profileId}`;
@@ -232,6 +237,8 @@ export const useStore = create<State>((set, get) => ({
   newWebsite: null,
   newWebsitePort: null,
   newWebsiteRoot: null,
+  newWebsiteSpa: false,
+  putOnline: null,
   sendRequest: null,
   gotoLine: null,
   websiteRev: 0,
@@ -588,8 +595,12 @@ export const useStore = create<State>((set, get) => ({
     set({ findingServers });
   },
 
-  setNewWebsite(newWebsite, port, root) {
-    set({ newWebsite, newWebsitePort: newWebsite ? port ?? null : null, newWebsiteRoot: newWebsite ? root ?? null : null });
+  setPutOnline(putOnline) {
+    set({ putOnline });
+  },
+
+  setNewWebsite(newWebsite, port, root, spa) {
+    set({ newWebsite, newWebsitePort: newWebsite ? port ?? null : null, newWebsiteRoot: newWebsite ? root ?? null : null, newWebsiteSpa: !!newWebsite && !!spa });
   },
 
   showWorkspace(id) {
@@ -695,6 +706,7 @@ function takeOver(oldId: string, info: SessionInfo) {
       order: st.order.map((id) => (id === oldId ? info.id : id)),
       active: st.active === oldId ? info.id : st.active,
       newWebsite: st.newWebsite === oldId ? info.id : st.newWebsite,
+      putOnline: st.putOnline === oldId ? info.id : st.putOnline,
       reconnectAsk: st.reconnectAsk === oldId ? null : st.reconnectAsk,
       navBack: st.navBack.map((l) => movedLoc(l, oldId, info.id)),
       navFwd: st.navFwd.map((l) => movedLoc(l, oldId, info.id)),
