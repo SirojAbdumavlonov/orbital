@@ -50,6 +50,14 @@ jobs:
         run: |
           source /tmp/it-env
           cargo test -p orbital-core -- --test-threads=1
+      # Disposable servers' own words: what nginx and sshd said when a live test fails.
+      - name: What the servers said
+        if: failure()
+        run: |
+          sudo ss -ltnp || true
+          sudo tail -n 60 /var/log/nginx/error.log || true
+          sudo journalctl -u nginx -u apache2 --no-pager -n 60 || true
+          sudo tail -n 60 /tmp/orbital-sshd.log || true
 
   frontend:
     name: Frontend (types, unit tests, build)

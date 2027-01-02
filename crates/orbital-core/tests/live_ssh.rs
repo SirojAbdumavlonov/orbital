@@ -7524,7 +7524,7 @@ async fn a_private_repository_is_put_online() {
     };
     // The "git host" is this server itself: an account that lets in only a known key.
     sh(format!(
-        "rm -rf ~/it-proj && mkdir -p ~/it-proj ~/.ssh && cd ~/it-proj && git init -q --bare -b main origin.git && git clone -q origin.git work 2>/dev/null && cd work && cat > main.py <<'PY'\n{PY_APP}PY\nprintf 'TOKEN=\\n' > .env.example && git add . && git -c user.email=t@example.com -c user.name=t commit -qm first && git push -q origin HEAD:main && cp ~/.ssh/config ~/it-proj/config.before 2>/dev/null; printf 'Host it-git\\n  HostName 127.0.0.1\\n  Port %s\\n' \"$(echo $SSH_CONNECTION | awk '{{print $4}}')\" >> ~/.ssh/config && chmod 600 ~/.ssh/config"
+        "set -e; rm -rf ~/it-proj; mkdir -p ~/it-proj ~/.ssh; cd ~/it-proj; git init -q --bare -b main origin.git && git clone -q origin.git work 2>/dev/null && cd work && cat > main.py <<'PY'\n{PY_APP}PY\nprintf 'TOKEN=\\n' > .env.example && git add . && git -c user.email=t@example.com -c user.name=t commit -qm first && git push -q origin HEAD:main && {{ cp ~/.ssh/config ~/it-proj/config.before 2>/dev/null || true; }}; printf 'Host it-git\\n  HostName 127.0.0.1\\n  Port %s\\n' \"$(echo $SSH_CONNECTION | awk '{{print $4}}')\" >> ~/.ssh/config && chmod 600 ~/.ssh/config"
     ))
     .await;
     let url = format!("{}@it-git:it-proj/origin.git", e.user);
@@ -7546,7 +7546,13 @@ async fn a_private_repository_is_put_online() {
         .project_fetch(&s.id, name, Some(&url), Some("main"), true, None)
         .await
         .unwrap();
-    assert!(again.key.is_none(), "{again:?}");
+    if again.key.is_some() {
+        let why = engine
+            .run_command(&s.id, &format!("ls -la ~ ~/.ssh ~/it-proj; cat ~/.ssh/config; GIT_SSH_COMMAND=\"ssh -v -i $HOME/.ssh/orbital_{name} -o IdentitiesOnly=yes -o BatchMode=yes\" git ls-remote '{url}' 2>&1 | tail -40"), false)
+            .await
+            .unwrap();
+        panic!("the key is refused: {}", why.stdout);
+    }
 
     let r = engine.project_read(&s.id, name, "", None).await.unwrap();
     let w = &r.plan.ways[0];
