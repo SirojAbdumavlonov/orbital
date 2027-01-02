@@ -4,6 +4,8 @@ All notable changes to Orbital are listed here. The format follows [Keep a Chang
 
 ## Unreleased
 
+## 3.22.0 (2027-01-02)
+
 - **Put my project online**: give Orbital a GitHub or GitLab address or a folder on your computer, and it puts the project on your server step by step. It sees what the project is (Node.js, Python, plain pages, a Dockerfile or a Compose file), asks for the settings it needs, installs what is missing, builds it, keeps it running and checks that it answers. Then it helps you connect a domain with HTTPS. Private repositories get a read-only key, and when something fails Orbital says what to do about it.
 - **Deploy from a folder**: a project that came from your computer is updated with the same Deploy button. Orbital copies the folder again, builds it and restarts it.
 - **One-page apps in New website**: a checkbox for React, Vue and similar apps makes every address of the site open the app.
