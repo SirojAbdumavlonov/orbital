@@ -7537,6 +7537,7 @@ async fn a_private_repository_is_put_online() {
         .key
         .expect("a private repository asks for a key");
     assert!(key.public.starts_with("ssh-ed25519 "), "{key:?}");
+    assert_eq!(sh(format!("stat -c %a ~/.ssh/orbital_{name}")).await.trim(), "600");
     sh(format!(
         "touch ~/.ssh/authorized_keys; cp ~/.ssh/authorized_keys ~/it-proj/keys.before; echo '{}' >> ~/.ssh/authorized_keys",
         key.public

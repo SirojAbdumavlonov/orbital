@@ -5,6 +5,8 @@ Old entries are records, not the current state.
 
 ## Status (put my project online; unreleased, 2027-01-02)
 - Live on the Ubuntu test server: a private repository by its key (Python service, a setting missing and then corrected, code fetched again), a folder of this computer put online and deployed again, a page project built with a downloaded Node.js 24, a Dockerfile project; also the deploy, service and website tests, with a hidden file refused by the new site.
+- On GitHub's runner the home folder has a default ACL, which overrules umask: the project key was readable by others and ssh ignored it. `key_script` now sets the modes itself (the live test checks 600).
+- Known random failure there, older than this feature: nginx sometimes stops taking a new configuration, and four live tests (certificate, fail2ban, new website, why is it down) fail together. A failed run now prints the logs of nginx.
 - The window was looked at in the demo: key, settings, failure and done, in Mono light and Orbital dark, in English, Russian and Uzbek.
 - **Not yet verified**: a private repository at the real GitHub or GitLab; real Next.js, Django and other framework projects; adding swap on a server that is short of memory; Rocky Linux and other Red Hat systems; the window in the built app.
 

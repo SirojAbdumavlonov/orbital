@@ -189,11 +189,13 @@ pub fn clone_script(name: &str, url: &str, branch: Option<&str>, with_key: bool)
 }
 
 /// A key of this project alone, made on the server as the login user; prints its public half.
+/// The modes are set as well: a default ACL on the home folder overrules umask, and ssh
+/// ignores a key that others can read.
 pub fn key_script(name: &str) -> Result<String> {
     validate_name(name)?;
     let f = key_file(name);
     Ok(format!(
-        "set -e; umask 077; mkdir -p \"$HOME/.ssh\"; [ -f \"{f}\" ] || ssh-keygen -q -t ed25519 -N '' -C 'orbital-{name}' -f \"{f}\"; cat \"{f}.pub\""
+        "set -e; umask 077; mkdir -p \"$HOME/.ssh\"; chmod 700 \"$HOME/.ssh\"; [ -f \"{f}\" ] || ssh-keygen -q -t ed25519 -N '' -C 'orbital-{name}' -f \"{f}\"; chmod 600 \"{f}\"; cat \"{f}.pub\""
     ))
 }
 
